@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from codify.embed.client import EmbeddingClient
+from codify.jurisdictions import try_load_config
 from codify.storage.retrieval import RRF_K, hybrid_search
 from codify.storage.versions import (
     VersionScope,
@@ -112,10 +113,16 @@ async def retrieve(
 
     query_vec = await embedding_client.embed_one(query, task="query")
 
+    config = (
+        try_load_config(jurisdiction_code)
+        if jurisdiction_code and not (doctype or language or version_id or law_id)
+        else None
+    )
     rows = await hybrid_search(
         session,
         query_vec=query_vec,
         query_text=query,
+        primary_doctypes=tuple(config.primary_doctypes) if config else (),
         version_ids=version_ids,
         k=k,
         candidate_pool=candidate_pool,

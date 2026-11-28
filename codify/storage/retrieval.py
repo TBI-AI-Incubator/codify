@@ -9,6 +9,7 @@ silently.
 
 from __future__ import annotations
 
+import time
 import uuid
 from dataclasses import replace
 from typing import Any
@@ -17,6 +18,7 @@ from pydantic import BaseModel
 from sqlalchemy import bindparam, select, text
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from codify.quality.sentinels import DOTTED_PLACEHOLDER_PATTERN
@@ -91,9 +93,9 @@ _HYBRID_TEMPLATE = """
       FROM (SELECT id, rn FROM fts UNION ALL SELECT id, rn FROM vec) t
       GROUP BY id
     )
-    SELECT p.id, p.akn_eid, p.text, fused.rrf_score
+    SELECT p.id, p.akn_eid, p.text, fused.rrf_score{law_id}
     FROM fused
-    JOIN provisions p ON p.id = fused.id
+    JOIN provisions p ON p.id = fused.id {law_join}
     ORDER BY fused.rrf_score DESC, fused.id
     LIMIT :k
 """
@@ -159,6 +161,7 @@ def _hybrid_sql(
     partitioned: bool = True,
     scope_first: bool = False,
     include_drafts: bool = False,
+    with_law: bool = False,
 ) -> tuple[str, dict[str, Any]]:
     fts_join, fts_pred, params = scope_filter(
         scope, "p.version_id", enacted_ids_only=not include_drafts
@@ -172,7 +175,13 @@ def _hybrid_sql(
     else:
         in_scope, lexical = "", f"SELECT p.id, p.{_SCORE} AS score {rows}"
     body, dense_params = _dense_body(scope, partitioned, include_drafts)
-    sql = _HYBRID_TEMPLATE.format(in_scope=in_scope, lexical=lexical, dense_body=body)
+    sql = _HYBRID_TEMPLATE.format(
+        in_scope=in_scope,
+        lexical=lexical,
+        dense_body=body,
+        law_id=", v.law_id" if with_law else "",
+        law_join="JOIN versions v ON v.id = p.version_id" if with_law else "",
+    )
     return sql, params | dense_params
 
 
@@ -318,6 +327,28 @@ async def _dense_only(
     return [(row[0], row[1], row[2], float(row[3])) for row in result.all()]
 
 
+_LawHit = tuple[uuid.UUID, str, str, float, uuid.UUID]
+
+
+def _prefer_primary_laws(general: list[_LawHit], primary: list[_LawHit], k: int) -> list[_LawHit]:
+    first: dict[uuid.UUID, _LawHit] = {}
+    for row in primary:
+        first.setdefault(row[4], row)
+    by_law = list(first.values())
+    seen: set[uuid.UUID] = set()
+    ranked = []
+    for row in [*by_law[:15], *general[:20], *by_law[15:]]:
+        if row[4] not in seen:
+            seen.add(row[4])
+            ranked.append(row)
+        if len(ranked) == min(k, 20):
+            break
+    if k > 20:
+        ids = {row[0] for row in ranked}
+        ranked.extend(row for row in general if row[0] not in ids)
+    return ranked[:k]
+
+
 async def hybrid_search(
     session: AsyncSession,
     *,
@@ -331,6 +362,7 @@ async def hybrid_search(
     akn_type: str | None = None,
     include_non_normative: bool = False,
     include_drafts: bool = False,
+    primary_doctypes: tuple[str, ...] = (),
 ) -> list[tuple[uuid.UUID, str, str, float]]:
     """RRF-fused dense + BM25.
 
@@ -341,6 +373,7 @@ async def hybrid_search(
     Normative only unless `include_non_normative`: an elucidation cannot be a
     legal basis, so it does not compete with law for a first page. On the flag
     alone, never on where a provision sits, because a normative annex is law."""
+    deadline = time.monotonic() + 8
     scope = version_ids
     if include_drafts and isinstance(scope, CurrentScope):
         scope = replace(scope, include_drafts=True)
@@ -370,14 +403,17 @@ async def hybrid_search(
             include_drafts,
         )
     scope_first = await _reads_scope_first(session, scope)
-    sql, params = _hybrid_sql(scope, jurisdiction_ids is not None, scope_first, include_drafts)
+    prefer_primary = bool(primary_doctypes) and isinstance(scope, CurrentScope)
+    sql, params = _hybrid_sql(
+        scope, jurisdiction_ids is not None, scope_first, include_drafts, with_law=prefer_primary
+    )
     params |= {
         "query_vec": query_vec,
         "query_tokens": " ".join(tokens),
         # ORed: the tokens span every language in the searched set, so an
         # AND would demand one language's stem and another's at once.
         "query_match": " | ".join(tokens),
-        "k": k,
+        "k": max(k, 20) if prefer_primary else k,
         "pool": candidate_pool,
         "rrf_k": rrf_k,
         "model_id": model_id,
@@ -387,7 +423,43 @@ async def hybrid_search(
     if jurisdiction_ids is not None:
         params["jurisdiction_ids"] = jurisdiction_ids
     result = await session.execute(scoped_text(sql, params), params)
-    return [(row[0], row[1], row[2], float(row[3])) for row in result.all()]
+    rows = result.all()
+    if prefer_primary and isinstance(scope, CurrentScope) and rows:
+        primary_sql, narrowed = _hybrid_sql(
+            replace(scope, primary_doctypes=primary_doctypes),
+            jurisdiction_ids is not None,
+            scope_first,
+            include_drafts,
+            with_law=True,
+        )
+        narrowed = params | narrowed | {"k": 100, "pool": 50}
+        prior_ms = int(
+            (
+                await session.execute(
+                    text("SELECT setting FROM pg_settings WHERE name = 'statement_timeout'")
+                )
+            ).scalar_one()
+        )
+        remaining = min(int((deadline - time.monotonic()) * 1000), prior_ms or 8000)
+        if remaining > 0:
+            timeout_sql = text("SELECT set_config('statement_timeout', :ms, true)")
+            try:
+                async with session.begin_nested():
+                    await session.execute(timeout_sql, {"ms": str(remaining)})
+                    primary = await session.execute(scoped_text(primary_sql, narrowed), narrowed)
+                    await session.execute(timeout_sql, {"ms": str(prior_ms)})
+                ordered = _prefer_primary_laws(
+                    [(r[0], r[1], r[2], float(r[3]), r[4]) for r in rows],
+                    [(r[0], r[1], r[2], float(r[3]), r[4]) for r in primary.all()],
+                    k,
+                )
+                return [(pid, eid, body, score) for pid, eid, body, score, _ in ordered]
+            except DBAPIError as exc:
+                if getattr(exc.orig, "sqlstate", None) != "57014" or "statement timeout" not in str(
+                    exc.orig
+                ):
+                    raise
+    return [(row[0], row[1], row[2], float(row[3])) for row in rows[:k]]
 
 
 class ProvisionContext(BaseModel):

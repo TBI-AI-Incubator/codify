@@ -146,3 +146,14 @@ async def test_empty_resolution_short_circuits_embedding(
     )
     assert matches == []
     mock_client.embed_one.assert_not_awaited()
+
+
+def test_primary_pool_keeps_one_provision_per_law() -> None:
+    from codify.storage.retrieval import _prefer_primary_laws
+
+    ids = [uuid.uuid4() for _ in range(34)]
+    laws = [uuid.uuid4() for _ in range(32)]
+    primary = [(pid, "s", "primary", 0.05, law) for pid, law in zip(ids, [laws[0], *laws])]
+    general = [(ids[-1], "s", "other", 0.07, laws[-1])]
+    hits = _prefer_primary_laws(general, primary, 20)
+    assert [row[0] for row in hits] == [ids[0], *ids[2:16], ids[-1], *ids[16:20]]

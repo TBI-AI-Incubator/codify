@@ -321,3 +321,29 @@ async def test_metadata_order_omits_drafts(session: AsyncSession) -> None:
         )
         == {}
     )
+
+
+async def test_primary_law_can_enter_from_below_the_general_pool(
+    session: AsyncSession,
+) -> None:
+    code = f"q{uuid.uuid4().hex[:6]}"
+    await _law(session, code, ["deposit deposit deposit"] * 5, doctype="order")
+    await _law(session, code, ["deposit register with other matters"], doctype="statute")
+    scope = await current_scope(session, jurisdictions=(code,))
+
+    async def first(doctypes: tuple[str, ...]) -> str:
+        rows = await hybrid_search(
+            session,
+            query_vec=[1.0] + [0.0] * 767,
+            query_text="deposit",
+            version_ids=scope,
+            k=1,
+            candidate_pool=1,
+            rrf_k=60,
+            model_id="no-such-model",
+            primary_doctypes=doctypes,
+        )
+        return rows[0][2]
+
+    assert await first(()) == "deposit deposit deposit"
+    assert await first(("statute",)) == "deposit register with other matters"

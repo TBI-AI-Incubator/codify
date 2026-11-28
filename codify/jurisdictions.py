@@ -1889,6 +1889,9 @@ class JurisdictionConfig(BaseModel):
         default_factory=dict,
         description=("The instrument types the jurisdiction issues, keyed by doctype."),
     )
+    primary_doctypes: list[str] = Field(
+        default_factory=list, description="Instrument types prioritised in jurisdiction searches."
+    )
     default_document_class: str = Field(
         default="act",
         description=(

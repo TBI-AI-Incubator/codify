@@ -350,6 +350,8 @@ class CurrentScope:
     undated: bool = True
     include_drafts: bool = False
 
+    primary_doctypes: tuple[str, ...] = ()
+
     def __bool__(self) -> bool:
         """False when it names no jurisdiction, so `if not scope` reads as for a list."""
         return self.jurisdiction_ids != ()
@@ -426,6 +428,9 @@ def _law_filters(scope: CurrentScope) -> tuple[list[str], dict[str, Any]]:
     if scope.doctype:
         preds.append("sl.doctype = :scope_doctype")
         params["scope_doctype"] = scope.doctype
+    if scope.primary_doctypes:
+        preds.append("sl.doctype = ANY(CAST(:primary_doctypes AS text[]))")
+        params["primary_doctypes"] = list(scope.primary_doctypes)
     return preds, params
 
 
