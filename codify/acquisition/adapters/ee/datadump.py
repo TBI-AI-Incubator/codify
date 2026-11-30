@@ -412,6 +412,11 @@ def _directory_of(path: Path | str) -> str:
     return os.path.realpath(Path(path).absolute().parent)
 
 
+def _index_directory(index: Path | str) -> str:
+    """The directory of the file `index` names, through a symlink on the file itself."""
+    return os.path.dirname(os.path.realpath(Path(index).absolute()))
+
+
 def archive_relative_to(archive: Path | str, index: Path | str) -> str:
     """`archive` as an index written at `index` records it: relative to the index's
     directory in forward slashes, or absolute when no relative path joins them (another
@@ -419,7 +424,7 @@ def archive_relative_to(archive: Path | str, index: Path | str) -> str:
     where it sits, not by where it points."""
     target = os.path.join(_directory_of(archive), Path(archive).name)
     try:
-        return Path(os.path.relpath(target, _directory_of(index))).as_posix()
+        return Path(os.path.relpath(target, _index_directory(index))).as_posix()
     except ValueError:
         return target
 
@@ -430,7 +435,7 @@ def _archive_from_index(archive: str, index: Path | str) -> Path:
     path = Path(archive)
     if path.is_absolute():
         return path
-    return Path(_directory_of(index)) / path
+    return Path(_index_directory(index)) / path
 
 
 def index_remote_ee_archive(

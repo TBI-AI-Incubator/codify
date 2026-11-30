@@ -679,3 +679,20 @@ async def test_an_index_named_through_a_link_and_dotdot_reads_its_own_archive(
     index = link / ".." / "index.json"
     assert list(EeDatadumpAcquirer(_adapter(), index_path=index)._load_index()) == ["123122022025"]
     assert await _fetched_from(index) == _SYNTHETIC_EE_XML
+
+
+async def test_an_index_file_that_is_a_symlink_reads_beside_its_target(tmp_path: Path) -> None:
+    (tmp_path / "real").mkdir()
+    _archive_in(tmp_path / "real")
+    with zipfile.ZipFile(tmp_path / "xml.2026.zip", "w") as zf:
+        zf.writestr(_MEMBER, _DECOY_XML)
+    real = tmp_path / "real" / "index.json"
+    entries = {"123122022025": {"member": _MEMBER}}
+    real.write_text(json.dumps({"archive": "xml.2026.zip", "entries": entries}))
+    link = tmp_path / "index.json"
+    try:
+        link.symlink_to(real)
+    except OSError as exc:  # Windows without the symlink privilege
+        pytest.skip(f"cannot create a symlink here: {exc}")
+    assert archive_relative_to(tmp_path / "real" / "xml.2026.zip", link) == "xml.2026.zip"
+    assert await _fetched_from(link) == _SYNTHETIC_EE_XML
