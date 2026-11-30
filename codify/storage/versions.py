@@ -6,6 +6,7 @@ import copy
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import date
 from types import EllipsisType
 from typing import Any
 
@@ -126,6 +127,24 @@ async def latest_version_for_law(
 
 
 _VERSION_LINEAGE_DEPTH = 100
+
+
+async def version_as_at(
+    session: AsyncSession,
+    law_id: uuid.UUID,
+    as_at: date,
+    language: str | None = None,
+) -> Version | None:
+    """Latest stored expression on or before `as_at`, preferring `language` and
+    otherwise using the law's base language. A future expression is never used."""
+    winner = current_version_sql(
+        ":law_id", allow_future=False, as_at=":as_at", language=bool(language)
+    )
+    stmt = select(Version).where(Version.id == text(winner))
+    params: dict[str, Any] = {"law_id": law_id, "as_at": as_at}
+    if language:
+        params["language"] = language
+    return (await session.execute(stmt, params)).scalar_one_or_none()
 
 
 async def version_lineage(session: AsyncSession, version_id: uuid.UUID) -> list[Version]:
@@ -775,6 +794,7 @@ __all__ = [
     "latest_versions_for_jurisdiction",
     "latest_versions_global",
     "list_versions",
+    "version_as_at",
     "mark_version_acquis_chapter",
     "mark_version_embedded",
     "scope_filter",

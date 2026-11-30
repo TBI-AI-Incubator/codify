@@ -94,6 +94,7 @@ async def test_the_tool_set_is_exactly_the_reads() -> None:
         "list_laws",
         "get_law",
         "get_version",
+        "get_version_state",
         "list_jurisdictions",
         "get_jurisdiction",
         "compare_versions",
@@ -358,6 +359,111 @@ async def test_get_version_respects_the_xml_cap(monkeypatch: pytest.MonkeyPatch)
     assert out["akn_xml_truncated"] is True
     assert out["akn_xml_length"] == len(xml)
     assert missing.is_error and "no version" in missing.content[0].text
+
+
+async def test_get_version_state_selects_stored_text_and_lists_later_effects(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+
+    import codify.storage
+    import codify.storage.laws as laws
+
+    law = _law()
+    version = _version(law.id, "<akomaNtoso>consolidated text</akomaNtoso>")
+    version.expression_date = date(2025, 9, 30)
+    selected: list[tuple[uuid.UUID, date, str | None]] = []
+    effects = [
+        SimpleNamespace(
+            target_akn_wid="art_2__para_1",
+            akn_action="substitution",
+            in_force_date=date(2026, 1, 1),
+            applied=True,
+        ),
+        SimpleNamespace(
+            target_akn_wid="art_3",
+            akn_action="repeal",
+            in_force_date=date(2025, 1, 1),
+            applied=True,
+        ),
+    ]
+
+    async def fake_law(session: Any, law_id: uuid.UUID) -> tuple[Law, str] | None:
+        return (law, "eu") if law_id == law.id else None
+
+    async def fake_version_as_at(
+        session: Any, law_id: uuid.UUID, as_at: date, language: str | None = None
+    ) -> Version | None:
+        selected.append((law_id, as_at, language))
+        return version
+
+    async def fake_effects(session: Any, version_id: uuid.UUID) -> list[Any]:
+        assert version_id == version.id
+        return effects
+
+    monkeypatch.setattr(laws, "get_law_with_jurisdiction", fake_law)
+    monkeypatch.setattr(codify.storage, "version_as_at", fake_version_as_at)
+    monkeypatch.setattr(codify.storage, "effects_for_version", fake_effects)
+
+    result = await _call(
+        create_server(sessions=_no_session, xml_cap=100),
+        "get_version_state",
+        law_id=str(law.id),
+        as_at="2025-10-20",
+        language="eng",
+    )
+
+    assert not result.is_error
+    out = result.structured_content
+    assert out["law"] == {
+        "id": str(law.id),
+        "title": law.title,
+        "work_uri": law.frbr_work_uri,
+        "jurisdiction": "eu",
+    }
+    assert out["as_at"] == "2025-10-20"
+    assert out["text_basis"] == "latest stored expression dated on or before as_at"
+    assert out["version"]["expression_date"] == "2025-09-30"
+    assert out["akn_xml"] == version.akn_xml
+    assert out["akn_xml_truncated"] is False
+    assert out["upcoming_effects"] == [
+        {
+            "target_eid": "art_2__para_1",
+            "action": "substitution",
+            "in_force_date": "2026-01-01",
+            "applied": True,
+        }
+    ]
+    assert selected == [(law.id, date(2025, 10, 20), "eng")]
+
+
+async def test_get_version_state_requires_a_stored_expression_and_valid_date(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import codify.storage
+    import codify.storage.laws as laws
+
+    law = _law()
+
+    async def fake_law(session: Any, law_id: uuid.UUID) -> tuple[Law, str]:
+        return law, "eu"
+
+    async def no_version(
+        session: Any, law_id: uuid.UUID, as_at: date, language: str | None = None
+    ) -> None:
+        return None
+
+    monkeypatch.setattr(laws, "get_law_with_jurisdiction", fake_law)
+    monkeypatch.setattr(codify.storage, "version_as_at", no_version)
+    server = create_server(sessions=_no_session)
+
+    missing = await _call(server, "get_version_state", law_id=str(law.id), as_at="2025-10-20")
+    malformed = await _call(
+        server, "get_version_state", law_id=str(law.id), as_at="20 October 2025"
+    )
+
+    assert missing.is_error and "no stored version" in missing.content[0].text
+    assert malformed.is_error and "YYYY-MM-DD" in malformed.content[0].text
 
 
 async def test_get_version_under_the_cap_is_whole_and_says_so(
