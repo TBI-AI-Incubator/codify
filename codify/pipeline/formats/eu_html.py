@@ -12,8 +12,10 @@ which reads every cross-reference to an article as an article.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from itertools import islice
+from typing import Self
 
 from lxml import etree, html
 
@@ -182,41 +184,117 @@ class _Point:
     def add_text(self, blocks: list[str]) -> None:
         (self.wrap if self.points else self.lead).extend(blocks)
 
-    def text(self) -> str:
-        return " ".join([f"({self.num})", *self.lead, *(p.text() for p in self.points), *self.wrap])
+    def raw(self) -> str:
+        """Every source character the tree holds, without the separators it adds."""
+        lines = [*self.lead, *(p.raw() for p in self.points), *self.wrap]
+        return " ".join([f"({self.num})", *(getattr(t, "raw", t) for t in lines)])
 
 
-class _Block(str):
+class _Line(str):
+    """A block's text as emitted, and its characters as the source holds them."""
+
+    raw: str
+
+    def __new__(cls, text: str, raw: str) -> _Line:
+        line = super().__new__(cls, text)
+        line.raw = raw
+        return line
+
+
+class _Item(str):
+    """A list item's own table row, and where in its text each nested item's text
+    starts: an article or signature run in there is that item's text, not a heading."""
+
+    starts: frozenset[int]
+
+    def __new__(cls, text: str, starts: frozenset[int] = frozenset()) -> Self:
+        item = super().__new__(cls, text)
+        item.starts = starts
+        return item
+
+
+class _Block(_Item):
     """A point row's flat text, which every pass reads, and the tree of its sub-points."""
 
     point: _Point
 
-    def __new__(cls, text: str, point: _Point) -> _Block:
-        block = super().__new__(cls, text)
+    def __new__(cls, text: str, point: _Point, starts: frozenset[int] = frozenset()) -> _Block:
+        block = super().__new__(cls, text, starts)
         block.point = point
         return block
+
+
+# Marks where a nested list item's text starts while a row is flattened; see `_unmark`.
+_MARK = "\ue000"
+
+
+def _unmark(text: str) -> tuple[str, frozenset[int]]:
+    """The text without its marks, and the offsets they stood at."""
+    pieces = text.split(_MARK)
+    starts: set[int] = set()
+    at = 0
+    for piece in pieces[:-1]:
+        at += len(piece)
+        starts.add(at)
+    return "".join(pieces), frozenset(starts)
 
 
 def _is_list_label(text: str) -> bool:
     return bool(_LIST_LABEL.match(text) or _POINT_LABEL.match(text.removeprefix("\u2018")))
 
 
+def _rows(table: etree._Element) -> Iterator[etree._Element]:
+    """A table's own rows, lazily, whether or not the page wraps them in `<tbody>`."""
+    for child in table:
+        if child.tag == "tr":
+            yield child
+        elif child.tag in ("thead", "tbody", "tfoot"):
+            yield from child.iterchildren("tr")
+
+
 def _only_row(tr: etree._Element) -> bool:
     section = tr.getparent()
     table = section if section.tag == "table" else section.getparent()
-    parts = (table, *table.iterchildren("thead", "tbody", "tfoot"))
-    rows = (row for part in parts for row in part.iterchildren("tr"))
-    return len(list(islice(rows, 2))) == 1  # a second row settles it
+    return len(list(islice(_rows(table), 2))) == 1  # a second row settles it
 
 
-def _flat_row(tr: etree._Element) -> str:
+def _list_item(tr: etree._Element, cells: list[etree._Element]) -> bool:
+    """A list item's own table: one row of a label cell and a text cell, no header."""
+    if len(cells) != 2 or any(c.tag != "td" for c in cells):
+        return False
+    return _is_list_label(_text(cells[0])) and _only_row(tr)
+
+
+def _flat_row(tr: etree._Element, mark: bool = False) -> str:
     """A row on one line. The XHTML gives each list item a table of its own, so a
     lone row with a list label reads as the label then its text; other rows keep
     their cells apart."""
-    cells = [_text(c) for c in _cells(tr)]
-    if len(cells) == 2 and all(cells) and _is_list_label(cells[0]) and _only_row(tr):
-        return " ".join(cells)
+    elements = _cells(tr)
+    cells = [_cell_text(c, mark) for c in elements]
+    if all(cells) and _list_item(tr, elements):
+        return f"{cells[0]} {_MARK if mark else ''}{cells[1]}"
     return " | ".join(c for c in cells if c)
+
+
+def _cell_text(cell: etree._Element, mark: bool = False) -> str:
+    """A cell's text, a table inside it keeping its cell separators as one outside does.
+    A cell with text outside its blocks reads as plain text, so none is lost."""
+    blocks = [el for el in cell.iter(*_BLOCK_TAGS) if not _inside_block(el, cell)]
+    raw = [_text(el) for el in blocks]
+    text = _text(cell)
+    if _SPACE.sub("", "".join(raw)) != _SPACE.sub("", text):
+        return text
+    lines = (
+        _flat_row(el, mark) if el.tag == "tr" else line
+        for el, line in zip(blocks, raw, strict=True)
+    )
+    return " ".join(line for line in lines if line)
+
+
+def _quoted_item(tr: etree._Element) -> bool:
+    cells = _cells(tr)
+    label = _text(cells[0]) if cells else ""
+    return label.startswith("\u2018") and _is_list_label(label)
 
 
 def _point_tree(tr: etree._Element) -> _Point | None:
@@ -224,8 +302,12 @@ def _point_tree(tr: etree._Element) -> _Point | None:
     and text after a nested point stays with it, except after the last."""
     cells = _cells(tr)
     m = _POINT_LABEL.match(_text(cells[0])) if len(cells) == 2 else None
-    if m is None:
-        return None
+    if m is None or not _list_item(tr, cells):
+        return None  # a data table's rows are not sub-points, whatever their labels
+    if any(_quoted_item(row) for row in cells[1].iter("tr") if not _inside_block(row, cells[1])):
+        # A point quoting replacement points is amending text: they stay in its text.
+        text = _text(cells[1])
+        return _Point(m.group(1), lead=[_Line(_cell_text(cells[1]), text)] if text else [])
     point = _Point(m.group(1))
     after: list[str] = []
     for el in cells[1].iter(*_BLOCK_TAGS):
@@ -233,9 +315,10 @@ def _point_tree(tr: etree._Element) -> _Point | None:
             continue
         child = _point_tree(el) if el.tag == "tr" else None
         if child is None:
-            text = _flat_row(el) if el.tag == "tr" else _text(el)
+            text = _text(el)
             if text:
-                (after if point.points else point.lead).append(text)
+                line = _Line(_flat_row(el), text) if el.tag == "tr" else text
+                (after if point.points else point.lead).append(line)
             continue
         if after:
             point.points[-1].add_text(after)
@@ -245,17 +328,23 @@ def _point_tree(tr: etree._Element) -> _Point | None:
     return point
 
 
-_UNCOUNTED = re.compile(r"[\s|]")
+_SPACE = re.compile(r"\s")
 
 
 def _row_block(tr: etree._Element) -> str:
     """A table row is one block; a point row holding point rows also keeps their tree."""
-    flat = _flat_row(tr)
+    text = _text(tr)
+    if _MARK in text:  # the source holds the mark's character: no marks, no offsets
+        flat, starts = _flat_row(tr), frozenset[int]()
+    else:
+        flat, starts = _unmark(_flat_row(tr, mark=True))
     point = _point_tree(tr)
-    # Only a tree holding every character of the row, in order, replaces the flat text.
-    if point and point.points and _UNCOUNTED.sub("", point.text()) == _UNCOUNTED.sub("", flat):
-        return _Block(flat, point)
-    return flat
+    # Only a tree holding every source character of the row, in order, replaces the
+    # flat text: loose text between the nested tables, a bare `|` included, keeps it flat.
+    if point and point.points and _SPACE.sub("", point.raw()) == _SPACE.sub("", text):
+        return _Block(flat, point, starts)
+    # A row of a longer list table still knows where its nested items start.
+    return _Item(flat, starts) if starts or _list_item(tr, _cells(tr)) else flat
 
 
 def _uncaptured_chars(container: etree._Element) -> int:
@@ -323,6 +412,7 @@ def _split_run_in(blocks: list[str]) -> list[str]:
             last = int(strict.group(1))
             out.append(block)
             continue
+        starts = block.starts if isinstance(block, _Item) else frozenset()
         # `SECTION IV` alone, then `Its title Article 19 ...`: the title may run in.
         after_division = bool(_DIVISION.match(out[-1])) and len(out[-1].split()) <= 3
         start = 0
@@ -330,6 +420,8 @@ def _split_run_in(blocks: list[str]) -> list[str]:
             number = int(m.group(1))
             if number not in (last + 1, last + 2) and not (number == last and m.group(2)):
                 continue
+            if m.start() in starts:
+                continue  # `(b) a record of: (i) Article 2 ...`: a nested item cites it
             before = block[start : m.start()].strip()
             after = block[m.end() :].lstrip()
             if not _may_precede_heading(before, after_division and start == 0):
@@ -343,10 +435,12 @@ def _split_run_in(blocks: list[str]) -> list[str]:
             start, last = m.end(), number
         rest = block[start:].strip()
         parts = _RUN_IN_DONE_AT.split(rest, maxsplit=1) if last else [rest]
+        signature = len(block.rstrip()) - len(parts[-1])  # where a run-in "Done at" starts
         # A signature run into the text starts the conclusions only after the last article.
-        # Nor does one after a bare list label: `(b) Done at sea ...` is a point.
+        # Nor does one after a bare list label, or one opening a nested list item.
         if len(parts) == 2 and (
             _is_list_label(parts[0].strip())
+            or signature in starts
             or _heading_ahead([parts[1], *blocks[index + 1 :]], last)
         ):
             parts = [rest]
@@ -457,7 +551,9 @@ _POINT = re.compile(rf"^\(({_POINT_NUM})\)\s+(.*)$", re.DOTALL)
 def _split_inline_first_item(blocks: list[str]) -> list[str]:
     out: list[str] = []
     for block in blocks:
-        m = None if _NUMBERED_PARA.match(block) else _INLINE_FIRST_ITEM.match(block)
+        # A list item's `Choose: 1. Main` is its own text, not the paragraph's first item.
+        first = block.split(maxsplit=1)[:1]
+        m = None if first and _is_list_label(first[0]) else _INLINE_FIRST_ITEM.match(block)
         out.extend([m.group(1), m.group(2)] if m else [block])
     return out
 

@@ -1225,3 +1225,291 @@ def test_a_long_dash_led_table_reads_each_row_once() -> None:
     _, _, root = _convert(page)
     assert time.perf_counter() - began < 2.0  # rescanning the table per row took 9 s
     assert _texts(root, ".//a:article[@eId='art_1']//a:p")[-1] == "- | 1"
+
+
+def test_a_sub_point_citing_an_article_does_not_start_one() -> None:
+    _, _, root = _convert(
+        _with_points(
+            _point_table(
+                "(b)",
+                _p("a record of:"),
+                _point_table("(i)", _p("Article 2 Member States shall keep lamps lit.")),
+            )
+        )
+    )
+    assert [a.get("eId") for a in root.iterfind(".//a:body/a:article", NS)] == ["art_1", "art_2"]
+    point = _point(root, "art_1__para_1__point_b__point_i")
+    assert _texts(point, "a:content/a:p") == ["Article 2 Member States shall keep lamps lit."]
+
+
+def test_a_point_whose_text_holds_a_numbered_item_stays_a_point() -> None:
+    _, _, root = _convert(
+        _with_points(
+            _point_table("(a)", _p("Choose: 1. Main"), _point_table("(i)", _p("the wick;")))
+        )
+    )
+    paras = [p.get("eId") for p in root.iterfind(".//a:article[@eId='art_1']/a:paragraph", NS)]
+    assert paras == ["art_1__para_1"]
+    assert _texts(_point(root, "art_1__para_1__point_a"), "a:intro/a:p") == ["Choose: 1. Main"]
+    assert _texts(_point(root, "art_1__para_1__point_a__point_i"), "a:content/a:p") == ["the wick;"]
+
+
+def test_a_data_table_inside_a_point_is_not_its_sub_points() -> None:
+    fees = (
+        f"<table><tbody><tr><td>{_p('(i)')}</td><td>{_p('10')}</td></tr>"
+        f"<tr><td>{_p('(ii)')}</td><td>{_p('20')}</td></tr></tbody></table>"
+    )
+    _, _, root = _convert(_with_points(_point_table("(a)", _p("the fees:"), fees)))
+    point = _point(root, "art_1__para_1__point_a")
+    assert point.find("a:point", NS) is None
+    assert _texts(point, "a:content/a:p") == ["the fees: (i) | 10 (ii) | 20"]
+
+
+def test_a_one_row_data_table_with_a_header_cell_keeps_its_cells_apart() -> None:
+    _, _, root = _convert(
+        _with_points(after="<table><tbody><tr><th>-</th><td>100</td></tr></tbody></table>")
+    )
+    assert _texts(root, ".//a:article[@eId='art_1']//a:p")[-1] == "- | 100"
+
+
+def test_a_literal_bar_after_the_last_sub_point_is_kept() -> None:
+    _, _, root = _convert(
+        _with_points(
+            _point_table("(b)", _p("a record:"), _point_table("(i)", _p("the wick;")), " |")
+        )
+    )
+    text = " ".join(" ".join(root.find(".//a:article[@eId='art_1']", NS).itertext()).split())
+    assert text.endswith("the wick; |")
+
+
+def test_a_long_data_table_of_numbered_rows_reads_each_row_once() -> None:
+    # Rows straight under `<table>`, with no `<tbody>`, as older pages print them.
+    rows = "".join(f"<tr><td>({n})</td><td>{n}</td></tr>" for n in range(1, 60001))
+    page = _with_points(after=f"<table>{rows}</table>")
+    began = time.perf_counter()
+    _, _, root = _convert(page)
+    assert time.perf_counter() - began < 3.0
+    assert _texts(root, ".//a:article[@eId='art_1']//a:p")[-1] == "(60000) | 60000"
+
+
+@pytest.mark.parametrize("label", ["(1)", "-"])
+def test_a_numbered_or_dashed_item_holding_a_numbered_item_stays_in_its_paragraph(
+    label: str,
+) -> None:
+    _, _, root = _convert(_with_points(_point_table(label, _p("Choose: 1. Main"))))
+    paras = [p.get("eId") for p in root.iterfind(".//a:article[@eId='art_1']/a:paragraph", NS)]
+    assert paras == ["art_1__para_1"]
+    assert _texts(root, ".//a:paragraph[@eId='art_1__para_1']/a:content/a:p")[-1] == (
+        f"{label} Choose: 1. Main"
+    )
+
+
+_RUN_IN_AFTER_A_NUMBER = _cellar_page(
+    "<p>COMMISSION DECISION of 14 January 2042 concerning lantern oil (42/999/EU)</p>"
+    "<p> HAS ADOPTED THIS DECISION: </p><p>Article 1</p>"
+    "<p> 1. Lantern oil shall be labelled. </p>"
+    "<p> 2. The label shall name the refinery referred to in paragraph 1. Article 2 The"
+    " Member States shall amend their rules. </p>"
+    "<p>Article 3</p><p> This Decision shall apply as set out in Article 1. Done at"
+    " Brussels, 14 January 2042. For the Commission</p>"
+)
+
+
+def test_a_sentence_ending_in_a_number_still_precedes_a_run_in_heading_and_signature() -> None:
+    _, _, root = _convert(_RUN_IN_AFTER_A_NUMBER)
+    articles = [a.get("eId") for a in root.iterfind(".//a:body/a:article", NS)]
+    assert articles == ["art_1", "art_2", "art_3"]
+    assert _texts(root, ".//a:conclusions/a:p")[0].startswith("Done at Brussels")
+
+
+def test_a_parenthesised_acronym_still_precedes_a_run_in_heading_and_signature() -> None:
+    _, _, root = _convert(
+        _cellar_page(
+            "<p>COMMISSION DECISION of 14 January 2042 concerning lantern oil (42/999/EU)</p>"
+            "<p> HAS ADOPTED THIS DECISION: </p><p>Article 1</p>"
+            "<p>Lantern oil shall be labelled.</p>"
+            "<p>CHAPTER II Statistical system (ESS) Article 2 The Member States shall amend"
+            " their rules.</p>"
+            "<p>This Decision is addressed to the States of the Area (EEA) Done at Brussels,"
+            " 14 January 2042.</p>"
+        )
+    )
+    articles = [a.get("eId") for a in root.iterfind(".//a:body/a:article", NS)]
+    assert articles == ["art_1", "art_2"]
+    assert _texts(root, ".//a:conclusions/a:p")[0].startswith("Done at Brussels")
+
+
+def test_numbered_sub_items_citing_an_article_or_opening_done_at_stay_in_their_point() -> None:
+    page = _with_points(
+        _point_table(
+            "(b)",
+            _p("a record of:"),
+            _point_table("1.", _p("the wick;")),
+            _point_table("2.", _p("Article 2 Member States shall keep lamps lit.")),
+        )
+    ).replace(
+        '<p class="oj-normal">The form is set out below.</p>',
+        _point_table(
+            "(a)",
+            _p("The form records:"),
+            _point_table("1.", _p("the date;")),
+            _point_table("2.", _p("Done at sea, the record is closed.")),
+        ),
+    )
+    _, _, root = _convert(page)
+    assert [a.get("eId") for a in root.iterfind(".//a:body/a:article", NS)] == ["art_1", "art_2"]
+    text = " ".join(" ".join(_point(root, "art_1__para_1__point_b").itertext()).split())
+    assert text.endswith("2. Article 2 Member States shall keep lamps lit.")
+    assert _texts(root, ".//a:conclusions/a:p")[0] == "Done at Brussels, January 2042."
+
+
+@pytest.mark.parametrize(
+    "table",
+    [
+        "<table><tr><td><p>(a)</p></td><td><p>a logbook;</p></td></tr>"
+        "<tr><td></td><td><p>kept daily.</p></td></tr></table>",
+        "<table><tr><td></td><td><p>(a)</p></td><td><p>a logbook;</p></td></tr></table>",
+        "<table><tr><th>(a)</th><td><p>a logbook;</p></td></tr></table>",
+    ],
+    ids=["continued", "spacer-column", "header-label"],
+)
+def test_a_point_in_a_table_of_another_shape_is_still_a_point(table: str) -> None:
+    _, _, root = _convert(_with_points(table, _point_table("(b)", _p("a stamp."))))
+    assert "a logbook;" in " ".join(_point(root, "art_1__para_1__point_a").itertext())
+    assert _texts(_point(root, "art_1__para_1__point_b"), "a:content/a:p") == ["a stamp."]
+
+
+_RUN_IN_ITEM = (
+    "<p>COUNCIL DIRECTIVE of 4 February 2042 on lanterns (42/9/EU)</p>"
+    "<p> HAS ADOPTED THIS DIRECTIVE: </p><p>Article 1</p>"
+    "<p>Member States shall ensure:</p>"
+    "<table><tr><td>(a)</td><td>that lamps are lit. Article 2 This Directive is"
+    " addressed to the Member States. Done at Brussels, 4 February 2042.</td></tr></table>"
+    "<p>For the Council</p>"
+)
+
+
+@pytest.mark.parametrize(
+    "after",
+    [
+        "",
+        "<p>ANNEX</p><p>Model certificate</p><p>Done at ..., on ...</p><p>Signature</p>",
+        "<p>ANNEX</p><p>MODEL AGREEMENT</p><p>Article 2</p><p>The parties shall agree.</p>",
+        "<p>ANNEX TO THE DIRECTIVE</p><p>Model certificate</p><p>Done at ..., on ...</p>",
+        "<p>ANNEX — MODEL AGREEMENT</p><p>Article 2</p><p>The parties shall agree.</p>"
+        "<p>Done at ..., on ...</p>",
+        "<p>Joint statement by the Council</p><p>Done at Brussels, 4 February 2042.</p>",
+    ],
+    ids=[
+        "no-annex",
+        "annex-signature",
+        "annex-article",
+        "titled-annex",
+        "titled-annex-article",
+        "statement",
+    ],
+)
+def test_a_real_heading_and_signature_run_into_a_list_item_still_split(after: str) -> None:
+    _, _, root = _convert(_cellar_page(_RUN_IN_ITEM + after))
+    articles = [a.get("eId") for a in root.iterfind(".//a:body/a:article", NS)]
+    assert articles == ["art_1", "art_2"]
+    assert _texts(root, ".//a:conclusions/a:p")[0] == "Done at Brussels, 4 February 2042."
+
+
+def test_a_list_item_citing_an_article_is_told_from_a_suffixed_heading() -> None:
+    page = (
+        _RUN_IN_ITEM.replace(" Done at Brussels, 4 February 2042.", "")
+        + "<p>Article 2a</p><p>Lamps shall be blue.</p><p>Done at Brussels, 4 February 2042.</p>"
+    )
+    _, _, root = _convert(_cellar_page(page))
+    articles = [a.get("eId") for a in root.iterfind(".//a:body/a:article", NS)]
+    assert articles == ["art_1", "art_2", "art_2a"]
+
+
+def test_a_point_quoting_replacement_points_stays_flat() -> None:
+    _, _, root = _convert(
+        _with_points(
+            _point_table(
+                "(b)",
+                _p("point (c) is replaced by the following:"),
+                _point_table("\u2018(c)", _p("new text:")),
+                _point_table("(i)", _p("x;")),
+                _point_table("(ii)", _p("y;\u2019")),
+            )
+        )
+    )
+    point = _point(root, "art_1__para_1__point_b")
+    assert point.find("a:point", NS) is None
+    assert _texts(point, "a:content/a:p") == [
+        "point (c) is replaced by the following: \u2018(c) new text: (i) x; (ii) y;\u2019"
+    ]
+
+
+def test_a_sub_point_quoting_a_replacement_point_stays_a_point_of_its_own() -> None:
+    _, _, root = _convert(
+        _with_points(
+            _point_table(
+                "(b)",
+                _p("paragraph 2 is amended as follows:"),
+                _point_table("(i)", _p("point (d) is deleted;")),
+                _point_table(
+                    "(ii)",
+                    _p("point (a) is replaced by:"),
+                    _point_table("\u2018(a)", _p("new text;\u2019")),
+                ),
+                _point_table("(iii)", _p("point (e) is added.")),
+            )
+        )
+    )
+    eid = "art_1__para_1__point_b"
+    assert _texts(_point(root, f"{eid}__point_i"), "a:content/a:p") == ["point (d) is deleted;"]
+    assert _texts(_point(root, f"{eid}__point_ii"), "a:content/a:p") == [
+        "point (a) is replaced by: \u2018(a) new text;\u2019"
+    ]
+    assert _texts(_point(root, f"{eid}__point_iii"), "a:content/a:p") == ["point (e) is added."]
+
+
+@pytest.mark.parametrize(
+    "ending",
+    ["in paragraph 1.", "listed in point 3.", "in Section 2.1.", "System (ESS)", "lit. (1)"],
+)
+def test_a_list_item_ending_a_sentence_still_lets_a_real_heading_and_signature_split(
+    ending: str,
+) -> None:
+    item = (
+        f"that lamps meet the conditions {ending} Article 2 This Directive is addressed"
+        f" to the Member States {ending} Done at Brussels, 4 February 2042."
+    )
+    _, _, root = _convert(
+        _cellar_page(
+            "<p>COUNCIL DIRECTIVE of 4 February 2042 on lanterns (42/9/EU)</p>"
+            "<p> HAS ADOPTED THIS DIRECTIVE: </p><p>Article 1</p>"
+            f"<p>Member States shall ensure:</p><table><tr><td>(a)</td><td>{item}</td></tr>"
+            "</table><p>For the Council</p>"
+        )
+    )
+    articles = [a.get("eId") for a in root.iterfind(".//a:body/a:article", NS)]
+    assert articles == ["art_1", "art_2"]
+    assert _texts(root, ".//a:conclusions/a:p")[0] == "Done at Brussels, 4 February 2042."
+
+
+def test_a_private_use_character_in_the_source_is_kept() -> None:
+    _, _, root = _convert(
+        _with_points(
+            _point_table("(a)", _p("the lamp \ue000 symbol;")), _point_table("(b)", _p("the wick."))
+        )
+    )
+    assert _texts(_point(root, "art_1__para_1__point_a"), "a:content/a:p") == [
+        "the lamp \ue000 symbol;"
+    ]
+
+
+def test_a_sub_point_in_a_list_of_several_rows_citing_an_article_does_not_start_one() -> None:
+    nested = _point_table("(i)", _p("Article 2 Member States shall keep it."))
+    _, _, root = _convert(
+        _with_points(
+            "<table><tr><td><p>(a)</p></td><td><p>the wick;</p></td></tr>"
+            f"<tr><td><p>(b)</p></td><td><p>a record of:</p>{nested}</td></tr></table>"
+        )
+    )
+    assert [a.get("eId") for a in root.iterfind(".//a:body/a:article", NS)] == ["art_1", "art_2"]

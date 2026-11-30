@@ -171,13 +171,25 @@ Fixed:
   Regulation (EU) 2021/241 was one `p` reading "(i) … (ii) …". A point whose
   cell holds point tables now has its lead-in as `intro`, each sub-point as a
   `point` (`art_22__para_2__point_c__point_i`) and text after the last as
-  `wrapUp`. A cell with text outside its blocks keeps the flat text, so none is
-  lost. A table whose one row starts with a list label (`(a)`, `(1)`, `2.`, a
-  dash) reads as the label then its text, so a point's text no longer starts
-  with `| `. Tables of more rows keep the separator. A list item citing an
-  article (`2. Article 5 Member States ...`) or opening with "Done at" no
-  longer starts an article or the signature. Existing eIds are unchanged. Only converting an act again from its
-  stored HTML picks this up: a re-derive rebuilds rows from the stored AKN.
+  `wrapUp`. A list item is a table of one row, a label cell and a text cell;
+  only such a table with a letter or roman label (`(c)`, `(iv)`) inside a point
+  becomes a sub-point, so a data table there stays text, and a point quoting
+  replacement points (`‘(c) …’`) keeps them in its own text, at any depth. A
+  cell with text outside its blocks, a bare `|` included, keeps the flat text,
+  so none is lost. A list item reads as its label then its text, so a point's
+  text no longer starts with `| `. Other tables keep the separator, now also
+  inside another table's cell, unless that cell holds loose text too. A list
+  item nested in another no longer starts an article or the signature when its
+  text cites one or opens "Done at" (`(i) Article 5 ...`, `2. Done at sea
+  ...`), unless loose text in the outer cell flattens it, and nor does a
+  paragraph opening with a bare label (`2. Article 5 ...`). A paragraph or list
+  item opening with a label and reading `Choose: 1. Main` no longer opens a
+  numbered paragraph. Where the converter read such a false article or
+  paragraph before, the eIds after it change: the real Article 5, which took
+  `art_5_dup2`, now takes `art_5`, and `para_1_dup2` goes, so data keyed by the
+  old eIds is replaced, not carried across. Elsewhere, existing eIds are
+  unchanged. Only converting an act again from its stored HTML picks this up: a
+  re-derive rebuilds rows from the stored AKN.
 
 ## 0.7.0 (2026-11-13)
 
