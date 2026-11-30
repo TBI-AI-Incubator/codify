@@ -1034,22 +1034,11 @@ def _emit_paragraph(
             _serialize_inline(child, p)
 
 
-def _prose_text(
-    element: etree._Element,
-    emitted_apart: list[etree._Element],
-    spaced: list[etree._Element] | None = None,
-) -> str:
-    """The element's text, leaving out the children emitted as their own nodes.
-
-    A child in `spaced` leaves a space, so the words either side of it do not fuse.
-    """
-    gaps = spaced or []
+def _prose_text(element: etree._Element, emitted_apart: list[etree._Element]) -> str:
+    """The element's text, leaving out the children emitted as their own nodes."""
     parts = [element.text or ""]
     for child in element:
-        if child in emitted_apart:
-            parts.append(" " if child in gaps else "")
-        else:
-            parts.append(_prose_text(child, emitted_apart, gaps))
+        parts.append("" if child in emitted_apart else _prose_text(child, emitted_apart))
         parts.append(child.tail or "")
     return " ".join("".join(parts).split())
 
@@ -1131,9 +1120,9 @@ def _emit_quoted(
     Walked with the same emitters as the body, so a quoted article keeps its own
     number and heading rather than arriving as a paragraph of prose.
     """
-    # `mod` is inline, so it rides a block of its own; numbered off the parent,
-    # because several branches feed one item.
-    leaf = f"mod_{len(parent.findall('.//{%s}mod' % AKN_NS)) + 1}"
+    # `mod` is inline, so it rides a block of its own; numbered among the parent's
+    # own quotes, so a quote inside a nested point does not shift it.
+    leaf = f"mod_{len(parent.findall('{%s}p/{%s}mod' % (AKN_NS, AKN_NS))) + 1}"
     block = _akn(parent, "p")
     mod = _akn(block, "mod", eId=_eid(eid_path, leaf))
     quoted = _akn(mod, "quotedStructure", eId=_eid((*eid_path, leaf), "qstr_1"))
@@ -1179,40 +1168,184 @@ def _emit_list(
         _emit_item(item, blocklist, new_path, index)
 
 
-def _p_into_item(
-    src_p: etree._Element, item: etree._Element, eid_path: tuple[str, ...]
-) -> list[etree._Element]:
-    """A P in an item: its prose as a `<p>`, then the points and quotes it holds,
-    in source order. Returns the quotes, which the item must not emit again."""
-    apart = {"LIST", "QUOT.S"}
-    blocks = [c for c in src_p if isinstance(c.tag, str) and _localname(c) in apart]
-    # The prose is the P without its lists and quotes, so its inline markup survives.
-    prose = copy.deepcopy(src_p)
-    for child in [c for c in prose if isinstance(c.tag, str) and _localname(c) in apart]:
-        # A space where the block stood, so the words either side do not fuse.
-        tail = " " + (child.tail or "")
-        before = child.getprevious()
-        if before is not None:
-            before.tail = (before.tail or "") + tail
-        else:
-            prose.text = (prose.text or "") + tail
-        prose.remove(child)
+# An item's block children; anything else between them is inline prose.
+_ITEM_BLOCKS = {"TXT", "P", "NP", "LIST", "QUOT.S", "ALINEA", "ITEM.CONT"}
+# Structure an item may hold that the walk keeps as prose: each part is walked as a
+# block of its own, so a cell, a term or a displayed formula does not weld to the next.
+# A table stays prose here because its `hcontainer` is not allowed inside an item.
+_ITEM_PROSE_PARTS = {
+    "TBL", "GR.TBL", "CORPUS", "ROW", "CELL", "TITLE", "TI", "STI",
+    "DLIST", "DLIST.ITEM", "TERM", "DEFINITION",
+    "GR.SEQ", "TI.GR.SEQ", "FORMULA.S", "NOTE.ALINEA",
+}  # fmt: skip
+_NOTES = {f"{{{AKN_NS}}}noteRef", f"{{{AKN_NS}}}authorialNote"}
+
+
+def _inline_p(
+    src: etree._Element, item: etree._Element, sentence: etree._Element | None = None
+) -> etree._Element | None:
+    """Inline content as a `<p>`, trimmed; nothing when it holds nothing.
+
+    A footnote with no words of its own joins `sentence`, the `<p>` it annotates,
+    rather than standing as a paragraph. Returns the `<p>` that holds the content.
+    """
     p = _akn(item, "p")
-    _serialize_inline(prose, p)
+    _serialize_inline(src, p)
     p.text = (p.text or "").lstrip() or None
     if len(p):
         p[-1].tail = (p[-1].tail or "").rstrip() or None
     elif p.text:
         p.text = p.text.rstrip()
-    # A footnote call is a noteRef whose marker is an attribute, so it has no text.
-    if not _flat(p) and not len(p):
+    notes = [d for d in p.iter() if d.tag in _NOTES]
+    # A noteRef's marker is an attribute, so a footnote call has no text.
+    if not _flat(p) and not notes:
         item.remove(p)
-    for block in blocks:
-        if _localname(block) == "LIST":
-            _emit_list(block, item, eid_path)
+        return None
+    only_notes = not (p.text or "").strip() and all(
+        c.tag in _NOTES and not (c.tail or "").strip() for c in p
+    )
+    if only_notes and sentence is not None:
+        sentence.extend(list(p))
+        item.remove(p)
+        return sentence
+    return p
+
+
+def _strip_marker(text: str, marker: str) -> str:
+    """`text` without a leading copy of `marker` that stands as a word of its own."""
+    rest = text.lstrip()
+    after = rest[len(marker) : len(marker) + 1]
+    if marker and rest.startswith(marker) and (not after or after.isspace()):
+        return rest[len(marker) :]
+    return text
+
+
+def _strip_opening_marker(run: etree._Element, marker: str) -> None:
+    """Drop `marker` from the start of `run`, bare or inside formatting (`HT`), never
+    from a footnote; a formatting element it leaves empty goes, its tail kept."""
+    node = run
+    while not (node.text or "").strip() and len(node) and _localname(node[0]) == "HT":
+        node = node[0]
+    stripped = _strip_marker(node.text or "", marker)
+    if stripped == (node.text or ""):
+        return
+    node.text = stripped.lstrip() or None
+    while node is not run and not node.text and not len(node):
+        parent = node.getparent()
+        gap = node.tail or ""
+        before = node.getprevious()
+        if before is not None:
+            before.tail = (before.tail or "") + gap
         else:
-            _emit_quoted(block, item, eid_path)
-    return [b for b in blocks if _localname(b) == "QUOT.S"]
+            parent.text = (parent.text or "") + gap
+        parent.remove(node)
+        node = parent
+
+
+def _emit_item_content(
+    src: etree._Element,
+    item: etree._Element,
+    eid_path: tuple[str, ...],
+    numbered: tuple[etree._Element, ...] = (),
+    repeated: str = "",
+    sentence: etree._Element | None = None,
+) -> etree._Element | None:
+    """The children of an ITEM, or of a block in it, walked once in source order.
+
+    Prose and inline markup between blocks become a `<p>` of their own, so a lead-in,
+    the points it introduces, a quote and any words after them keep the source's order:
+    `<NP><NO.P>(d)</NO.P><TXT>…data:</TXT><P><LIST/></P></NP>` is the lead-in, then
+    the points (i) to (iv) of Article 22(2)(d) of Regulation (EU) 2021/241.
+
+    `numbered` holds the marker elements already shown as the item's `<num>`; any other
+    marker stays with its text. `repeated` is a marker this block's text may open with
+    and that is dropped. `sentence` is the `<p>` a leading footnote call annotates; the
+    `<p>` a footnote after this block would annotate is returned.
+    """
+    run = etree.Element("P")  # loose prose waiting for the next block
+    pending = ""  # a marker of a nested point, waiting for its text
+
+    def add_text(text: str | None) -> None:
+        nonlocal pending
+        if not text:
+            return
+        if pending and text.strip():
+            text, pending = f"{pending} {text.lstrip()}", ""
+        if len(run):
+            run[-1].tail = (run[-1].tail or "") + text
+        else:
+            run.text = (run.text or "") + text
+
+    def release() -> None:
+        """A nested marker with no text after it still reads where it stood."""
+        nonlocal pending
+        marker, pending = pending, ""
+        add_text(f"{marker} ")
+
+    # Only the NP's opening words can repeat the marker, bare or in markup.
+    opening = repeated if _localname(src) == "NP" else ""
+
+    def flush() -> None:
+        nonlocal run, sentence, opening
+        if opening:
+            _strip_opening_marker(run, opening)
+            opening = ""
+        if (run.text or "").strip() or len(run):
+            sentence = _inline_p(run, item, sentence)
+        run = etree.Element("P")
+
+    add_text(src.text)
+    for child in src:
+        if not isinstance(child.tag, str):
+            add_text(child.tail)  # a page break or comment is not text
+            continue
+        local = _localname(child)
+        if child in numbered:
+            pass  # already the item's <num>
+        elif local in {"NO.ITEM", "NO.P"}:
+            pending = " ".join([pending, *"".join(child.itertext()).split()]).strip()
+        elif (
+            local in _ITEM_BLOCKS
+            or local in _ITEM_PROSE_PARTS
+            # A displayed formula is a line of its own; one in a sentence stays inline.
+            or (local == "FORMULA" and _localname(src) == "FORMULA.S")
+        ):
+            if pending and local != "TXT":
+                release()
+            flush()
+            if local == "TXT":
+                p = _akn(item, "p")
+                if pending:
+                    p.text, pending = f"{pending} ", ""
+                _serialize_inline(child, p)
+                sentence = p
+            elif local in {"P", "NP"}:
+                # A P or NP continues the sentence; a table or list part does not.
+                again = repeated if local == "NP" and child.find("NO.P") is None else ""
+                repeated = "" if local == "NP" else repeated  # the first NP only
+                sentence = _emit_item_content(child, item, eid_path, numbered, again, sentence)
+            elif local in {"ITEM.CONT", "FORMULA"} or local in _ITEM_PROSE_PARTS:
+                _emit_item_content(child, item, eid_path, numbered)
+                sentence = None
+            elif local == "LIST":
+                _emit_list(child, item, eid_path)
+                sentence = None
+            elif local == "QUOT.S":
+                _emit_quoted(child, item, eid_path)
+                sentence = None
+            else:
+                _alinea_into_content(child, item, eid_path)
+                sentence = None
+        else:
+            if pending:
+                release()
+            run.append(copy.deepcopy(child))  # the copy keeps its tail
+            continue
+        add_text(child.tail)
+    if pending:
+        release()
+    flush()
+    return sentence
 
 
 def _emit_item(
@@ -1221,11 +1354,11 @@ def _emit_item(
     eid_path: tuple[str, ...],
     index: int,
 ) -> None:
-    """ITEM → <item>; marker from NO.ITEM or NP/NO.P, content from NP (its TXT, then
-    its LIST and P blocks), ITEM.CONT, P, ALINEA or direct TXT.
+    """ITEM → <item>; marker from NO.ITEM or NP/NO.P, content from its children in
+    source order (see `_emit_item_content`).
 
     Canonical FORMEX 5.x is `<ITEM><NP><NO.P>(1)</NO.P><TXT>…</TXT></NP></ITEM>`, but
-    both marker shapes are common; the more specific NO.P wins when both are present.
+    both marker shapes are common; NO.ITEM wins when both are present.
     """
     no_item = formex.find("NO.ITEM")
     np = formex.find("NP")
@@ -1242,78 +1375,10 @@ def _emit_item(
     if marker:
         _akn(item, "num").text = marker
 
-    # Content extraction, try each known shape in turn.
-    new_path = (*eid_path, f"item_{ident}")
-    cont = formex.find("ITEM.CONT")
-    placed: list[etree._Element] = []  # quotes already emitted beside their text
-    if np is not None:
-        # NP wraps the item content. TXT and LIST may be siblings of NO.P, and a P
-        # beside the TXT carries the points a lead-in introduces or a further
-        # subparagraph: `<NP><NO.P>(d)</NO.P><TXT>…data:</TXT><P><LIST/></P></NP>`.
-        np_txt = np.find("TXT")
-        if np_txt is not None:
-            p = _akn(item, "p")
-            _serialize_inline(np_txt, p)
-            for child in np:
-                local = _localname(child) if isinstance(child.tag, str) else ""
-                if local == "LIST":
-                    _emit_list(child, item, new_path)
-                elif local == "P":
-                    placed += _p_into_item(child, item, new_path)
-        else:
-            p_lists = np.xpath("P/LIST")
-            # Fallback: NP with no TXT but direct text content, ahead of its points.
-            if not np.findall("LIST"):
-                text = _prose_text(np, [*_quoted_blocks(np), *p_lists], spaced=p_lists)
-                # Strip the marker we already extracted.
-                if marker and text.startswith(marker):
-                    text = text[len(marker) :].strip()
-                if text:
-                    _akn(item, "p").text = text
-            for nested in np.xpath("LIST | P/LIST"):
-                _emit_list(nested, item, new_path)
-    elif cont is None:
-        # An item with no NP or ITEM.CONT holds its text, and any points, in a TXT,
-        # ALINEA or P blocks, read in source order.
-        direct_txt = formex.find("TXT")
-        for child in formex:
-            local = _localname(child) if isinstance(child.tag, str) else ""
-            if child is direct_txt:
-                _serialize_inline(child, _akn(item, "p"))
-            elif local == "ALINEA":
-                _alinea_into_content(child, item, new_path)
-            elif local == "P":
-                placed += _p_into_item(child, item, new_path)
-
-    # `NP` first: canonical Formex nests the quote beside the lead-in inside it,
-    # `<NP><NO.P/><TXT/><P><QUOT.S/></P></NP>`, and only some dialects hang it
-    # directly under the item.
-    quotes = _quoted_blocks(np) if np is not None else []
-    quotes += _quoted_blocks(formex)
-    for quoted in quotes:
-        if quoted not in placed:
-            _emit_quoted(quoted, item, new_path)
-
-    if cont is not None:
-        cont_quotes = _quoted_blocks(cont)
-        cont_lists = cont.findall("LIST")
-        alineas = [c for c in cont if _localname(c) == "ALINEA"]
-        if alineas:
-            for alinea in alineas:
-                _alinea_into_content(alinea, item, new_path)
-        else:
-            cont_txt = cont.find("TXT")
-            if cont_txt is not None:
-                p = _akn(item, "p")
-                _serialize_inline(cont_txt, p)
-            else:
-                text = _prose_text(cont, [*cont_quotes, *cont_lists])
-                if text:
-                    _akn(item, "p").text = text
-        for quoted in cont_quotes:
-            _emit_quoted(quoted, item, new_path)
-        for nested in cont_lists:
-            _emit_list(nested, item, new_path)
+    numbered = tuple(m for m in (no_item, no_p) if m is not None)
+    # An NP with no NO.P may open its text with the marker NO.ITEM gave the <num>.
+    repeated = marker if no_item is not None and no_p is None else ""
+    _emit_item_content(formex, item, (*eid_path, f"item_{ident}"), numbered, repeated)
 
     # AKN <item> requires content beyond bare <num>; emit minimal <p> only if
     # we found nothing, this guards a degenerate ITEM with only a marker.

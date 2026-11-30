@@ -168,14 +168,23 @@ Fixed:
 - The FORMEX converter keeps the text an EU list item holds beside its lead-in.
   The points a lettered point introduces in a `P` beside its `TXT`, such as
   points (i) to (iv) of Article 22(2)(d) of Regulation (EU) 2021/241, become a
-  `blockList` inside that point, and any other `P` there follows the lead-in as
-  its own `<p>`; both were dropped, so the point ended at its colon. A lead-in
-  with no `TXT` no longer runs the points in such a `P` into its own text. An item
-  with neither `NP` nor `ITEM.CONT` keeps the text of its `P` blocks, which used
-  to leave it as `<p> </p>`, and reads them, its `TXT` and its `ALINEA` in source
-  order. A `P`'s quotes follow its prose in place. The new points take eIds under
-  their parent point; a list or quote in the same item that follows one recovered
-  is numbered after it, so its eId can change. Only converting an act again from
+  `blockList` inside that point, and any other `P` there becomes its own `<p>`;
+  both were dropped, so the point ended at its colon. An item and every block in
+  it (`NP`, `P`, `ITEM.CONT`) are read once in source order: prose and inline
+  markup between blocks become a `<p>`, so words after a list stay after it, a
+  quote stays between its instruction and what follows, and a lead-in with no
+  `TXT` keeps its text, its points and any `P` after them apart. That lead-in
+  keeps its markup, so a footnote in it is a note rather than words run into
+  the sentence, and a footnote call standing alone joins the sentence before it.
+  An item with no `NP` keeps the text of its `P` blocks, which used to leave it
+  as `<p> </p>`. A table, definition list or displayed formula inside an item is
+  kept as prose, a `<p>` per cell, term, definition or formula. The new points
+  take eIds under their parent point, and a list in the same item that follows
+  one recovered is numbered after it, so its eId can change. A quote's `mod_N`
+  now counts only the quotes its own item, paragraph or quoted structure holds
+  directly, so a quote inside a nested point no longer shifts the number of its
+  parent's own; a parent's quote that followed one in a nested point takes a
+  lower number than before. Only converting an act again from
   its stored FORMEX picks this up: a re-derive rebuilds rows from the stored AKN.
 
 ## 0.7.0 (2026-11-13)
