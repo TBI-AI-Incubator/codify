@@ -1143,6 +1143,7 @@ def _emit_quoted(
         elif local in {"TXT", "P", "NP"}:
             _serialize_inline(child, _akn(quoted, "p"))
         elif local == "TBL":
+            _claim_table(child)
             _emit_table(child, quoted, "__".join(quoted_path), counts)
         else:
             _quoted_prose(child, quoted)
@@ -1180,6 +1181,19 @@ _ITEM_PROSE_PARTS = {
 }  # fmt: skip
 _ITEM_STRUCTURE = _ITEM_BLOCKS | _ITEM_PROSE_PARTS | {"NO.ITEM", "NO.P"}
 _NOTES = {f"{{{AKN_NS}}}noteRef", f"{{{AKN_NS}}}authorialNote"}
+# The tables already emitted in place, as an item's prose or inside a quote, while
+# an annex block converts, so the annex pass that adds its tables does not repeat
+# them; None outside an annex block.
+_PLACED_TABLES: contextvars.ContextVar[set[etree._Element] | None] = contextvars.ContextVar(
+    "_PLACED_TABLES", default=None
+)
+
+
+def _claim_table(tbl: etree._Element) -> None:
+    """Record that `tbl` is emitted where it stands (see `_PLACED_TABLES`)."""
+    placed = _PLACED_TABLES.get()
+    if placed is not None:
+        placed.add(tbl)
 
 
 def _inline_p(
@@ -1221,9 +1235,25 @@ def _strip_marker(text: str, marker: str) -> str:
     return text
 
 
+def _visible_text(element: etree._Element) -> str:
+    """The words a reader meets in running text: no comments or processing
+    instructions, which `itertext` would include, and no footnote or call to one."""
+    parts = [element.text or ""]
+    for child in element:
+        if isinstance(child.tag, str) and _localname(child) not in {"NOTE", "FT"}:
+            parts.append(_visible_text(child))
+        parts.append(child.tail or "")
+    return "".join(parts)
+
+
 def _strip_opening_marker(run: etree._Element, marker: str) -> None:
     """Drop `marker` from the start of `run`, bare or inside formatting (`HT`), never
     from a footnote; a formatting element it leaves empty goes, its tail kept."""
+    # Read across element boundaries: `<HT>a</HT>nd` opens with the word "and".
+    visible = _visible_text(run).lstrip()
+    after = visible[len(marker) : len(marker) + 1]
+    if not visible.startswith(marker) or (after and not after.isspace()):
+        return
     node = run
     while not (node.text or "").strip() and len(node) and _localname(node[0]) == "HT":
         node = node[0]
@@ -1338,6 +1368,8 @@ def _emit_item_content(
                 repeated = "" if local == "NP" else repeated  # the first NP only
                 sentence = _emit_item_content(child, item, eid_path, numbered, again, sentence)
             elif local in {"ALINEA", "ITEM.CONT", "FORMULA"} or local in _ITEM_PROSE_PARTS:
+                if local == "TBL":
+                    _claim_table(child)
                 _emit_item_content(child, item, eid_path, numbered)
                 sentence = None
             elif local == "LIST":
@@ -1853,14 +1885,21 @@ def _emit_annex_child(
     if local in _TRANSPARENT:
         _emit_titled_group(child, out, prefix, counts, provenance)
     elif local in {"DIVISION", "CHAP", "SECTION", "ARTICLE"}:
-        if local == "ARTICLE":
-            _emit_article(child, out, (prefix,), counts)
-        else:
-            _emit_division(child, out, (prefix,), counts)
+        placed: set[etree._Element] = set()
+        token = _PLACED_TABLES.set(placed)
+        try:
+            if local == "ARTICLE":
+                _emit_article(child, out, (prefix,), counts)
+            else:
+                _emit_division(child, out, (prefix,), counts)
+        finally:
+            _PLACED_TABLES.reset(token)
         # Those emitters carry no table branch, so a table inside an annex
-        # article or division would flatten into paragraph text.
+        # article or division would flatten into paragraph text. One a list
+        # item or a quote already holds in place is not repeated.
         for nested in child.iter("TBL"):
-            _emit_table(nested, out, prefix, counts, provenance)
+            if nested not in placed:
+                _emit_table(nested, out, prefix, counts, provenance)
     elif local in {"TBL", "TABLE"}:
         _emit_table(child, out, prefix, counts, provenance)
     elif local == "INCL.ELEMENT":

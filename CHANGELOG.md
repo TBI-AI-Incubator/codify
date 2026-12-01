@@ -178,7 +178,8 @@ Fixed:
   the sentence, and a footnote call standing alone joins the sentence before it.
   An item with no `NP` keeps the text of its `P` blocks, which used to leave it
   as `<p> </p>`. A table, definition list or displayed formula inside an item is
-  kept as prose, a `<p>` per cell, term, definition or formula. The new points
+  kept as prose, a `<p>` per cell, term, definition or formula; in an annex
+  article such a table is no longer repeated as a table after it. The new points
   take eIds under their parent point, and a list in the same item that follows
   one recovered is numbered after it, so its eId can change. A quote's `mod_N`
   now counts only the quotes its own item, paragraph or quoted structure holds

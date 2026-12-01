@@ -900,6 +900,27 @@ def test_a_marker_repeated_in_markup_is_not_doubled() -> None:
 
 
 @pytest.mark.parametrize(
+    "item_inner, expected",
+    [
+        (
+            "<NO.ITEM>a</NO.ITEM><NP><HT TYPE='BOLD'>a</HT>nd the lamps.</NP>",
+            "<b>a</b>nd the lamps.",
+        ),
+        ("<NO.ITEM>1</NO.ITEM><NP><HT TYPE='BOLD'>1</HT>990 levels.</NP>", "<b>1</b>990 levels."),
+        (
+            "<NO.ITEM>1</NO.ITEM><NP><P><HT TYPE='BOLD'>1</HT>990 levels.</P></NP>",
+            "<b>1</b>990 levels.",
+        ),
+    ],
+)
+def test_a_marker_closed_by_markup_mid_word_is_text(item_inner: str, expected: str) -> None:
+    """The word continues past the formatting: `<HT>a</HT>nd` is "and", not "(a)"."""
+    (paragraph,) = _list_item(item_inner).findall(f"{AKN}p")
+    inner = etree.tostring(paragraph, encoding="unicode", with_tail=False)
+    assert inner[inner.index(">") + 1 : inner.rindex("<")] == expected
+
+
+@pytest.mark.parametrize(
     "np_inner, expected",
     [
         ("<HT TYPE='BOLD'>(a) the</HT> lamps;", "<b>the</b> lamps;"),
@@ -907,6 +928,15 @@ def test_a_marker_repeated_in_markup_is_not_doubled() -> None:
         (
             "<FT TYPE='FOOTNOTE' REF.NOTE='E1'>(a)</FT> lamps",
             '<noteRef href="#fn_E1" marker="(a)"/> lamps',
+        ),
+        # A footnote after the marker is not the word that follows it.
+        (
+            "(a)<FT TYPE='FOOTNOTE' REF.NOTE='E1'>1</FT> lamps",
+            '<noteRef href="#fn_E1" marker="1"/> lamps',
+        ),
+        (
+            "<HT TYPE='BOLD'>(a)</HT><NOTE NOTE.ID='E2' TYPE='FOOTNOTE'><P>See x.</P></NOTE> lamps",
+            '<authorialNote placement="bottom" eId="fn_E2"><p>See x.</p></authorialNote> lamps',
         ),
     ],
 )
@@ -1217,6 +1247,49 @@ def _annex(annex_inner: str) -> str:
         "</ENACTING.TERMS>"
         f"<ANNEX><TITLE><TI><P>ANNEX I</P></TI></TITLE>{annex_inner}</ANNEX></DOCUMENT>"
     )
+
+
+_ANNEX_ITEM_TABLE = "<TBL><CORPUS><ROW><CELL>Alpha</CELL><CELL>Beta</CELL></ROW></CORPUS></TBL>"
+
+
+def test_an_annex_table_kept_in_a_list_item_is_not_repeated() -> None:
+    """The item holds the table in place, cell by cell; the annex pass that adds an
+    article's tables must not emit it a second time."""
+    out = formex_to_akn4eu(
+        _annex(
+            "<CONTENTS><ARTICLE IDENTIFIER='A01'><TI.ART>Article A</TI.ART><PARAG><ALINEA>"
+            "Rates:<LIST><ITEM><NP><NO.P>(a)</NO.P><TXT>oil:</TXT>"
+            f"<P>{_ANNEX_ITEM_TABLE}</P></NP></ITEM></LIST></ALINEA></PARAG></ARTICLE></CONTENTS>"
+        )
+    )
+    assert out.count("Alpha") == 1
+    assert out.count("Beta") == 1
+    assert 'name="TAB"' not in out
+
+
+def test_an_annex_table_in_a_quote_is_not_repeated() -> None:
+    """A quote emits its table where it stands; the annex pass leaves it there."""
+    out = formex_to_akn4eu(
+        _annex(
+            "<CONTENTS><ARTICLE IDENTIFIER='A01'><TI.ART>Article A</TI.ART><PARAG><ALINEA>"
+            "Amend:<LIST><ITEM><NP><NO.P>(a)</NO.P><TXT>insert:</TXT>"
+            f"<QUOT.S>{_ANNEX_ITEM_TABLE}</QUOT.S></NP></ITEM></LIST></ALINEA></PARAG>"
+            "</ARTICLE></CONTENTS>"
+        )
+    )
+    assert out.count("Alpha") == 1
+    assert out.count('name="TAB"') == 1
+
+
+def test_an_annex_table_the_items_do_not_reach_is_still_a_table() -> None:
+    """A table outside any list item is the annex pass's to emit, as before."""
+    out = formex_to_akn4eu(
+        _annex(
+            "<CONTENTS><ARTICLE IDENTIFIER='A01'><TI.ART>Article A</TI.ART><PARAG><ALINEA>"
+            f"Rates:<P>{_ANNEX_ITEM_TABLE}</P></ALINEA></PARAG></ARTICLE></CONTENTS>"
+        )
+    )
+    assert out.count('name="TAB"') == 1
 
 
 class TestProseEitherSideOfAnAnnexTable:
