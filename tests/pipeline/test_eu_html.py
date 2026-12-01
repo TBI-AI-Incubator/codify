@@ -1529,3 +1529,13 @@ def test_quoted_table_header_preserves_sub_points() -> None:
         "art_1__para_1__point_a__point_i",
         "art_1__para_1__point_a__point_ii",
     ]
+
+
+def test_private_character_before_citation_keeps_the_sub_point() -> None:
+    citation = "Article 2 Member States shall keep it."
+    point = _point_table("(a)", _p("the lamp \ue000 symbol:"), _point_table("(i)", _p(citation)))
+    _, _, root = _convert(_with_points(point))
+    assert [a.get("eId") for a in root.iterfind(".//a:body/a:article", NS)] == ["art_1", "art_2"]
+    parent = _point(root, "art_1__para_1__point_a")
+    assert _texts(parent, "a:intro/a:p") == ["the lamp \ue000 symbol:"]
+    assert _texts(parent, "a:point/a:content/a:p") == [citation]

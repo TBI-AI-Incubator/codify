@@ -225,7 +225,7 @@ class _Block(_Item):
 
 
 # Marks where a nested list item's text starts while a row is flattened; see `_unmark`.
-_MARK = "\ue000"
+_MARK = "\x00"  # Parsed element text cannot contain NUL.
 
 
 def _unmark(text: str) -> tuple[str, frozenset[int]]:
@@ -333,10 +333,7 @@ _SPACE = re.compile(r"\s")
 def _row_block(tr: etree._Element) -> str:
     """A table row is one block; a point row holding point rows also keeps their tree."""
     text = _text(tr)
-    if _MARK in text:  # the source holds the mark's character: no marks, no offsets
-        flat, starts = _flat_row(tr), frozenset[int]()
-    else:
-        flat, starts = _unmark(_flat_row(tr, mark=True))
+    flat, starts = _unmark(_flat_row(tr, mark=True))
     point = _point_tree(tr)
     # Only a tree holding every source character of the row, in order, replaces the
     # flat text: loose text between the nested tables, a bare `|` included, keeps it flat.
