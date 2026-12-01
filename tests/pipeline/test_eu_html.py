@@ -1513,3 +1513,19 @@ def test_a_sub_point_in_a_list_of_several_rows_citing_an_article_does_not_start_
         )
     )
     assert [a.get("eId") for a in root.iterfind(".//a:body/a:article", NS)] == ["art_1", "art_2"]
+
+
+def test_quoted_table_header_preserves_sub_points() -> None:
+    point = _point_table(
+        "(a)",
+        _p("Record:"),
+        _point_table("(i)", _p("the date;")),
+        _point_table("(ii)", _p("the fee.")),
+        "<table><tr><th>‘(b)</th><td>10</td></tr></table>",
+    )
+    _, _, root = _convert(_with_points(point))
+    parent = _point(root, "art_1__para_1__point_a")
+    assert [child.get("eId") for child in parent.findall("a:point", NS)] == [
+        "art_1__para_1__point_a__point_i",
+        "art_1__para_1__point_a__point_ii",
+    ]

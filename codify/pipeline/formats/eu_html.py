@@ -293,8 +293,7 @@ def _cell_text(cell: etree._Element, mark: bool = False) -> str:
 
 def _quoted_item(tr: etree._Element) -> bool:
     cells = _cells(tr)
-    label = _text(cells[0]) if cells else ""
-    return label.startswith("\u2018") and _is_list_label(label)
+    return _list_item(tr, cells) and _text(cells[0]).startswith("\u2018")
 
 
 def _point_tree(tr: etree._Element) -> _Point | None:
