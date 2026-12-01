@@ -2,50 +2,29 @@ from __future__ import annotations
 
 import uuid
 from datetime import date
-from typing import Any
+
+import pytest
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from codify.storage.models import Version
 from codify.storage.versions import version_as_at
+from tests.storage.test_current_versions import _save
+from tests.storage.test_current_versions import factory as factory
+from tests.storage.test_current_versions import session as session
+
+pytestmark = pytest.mark.integration
 
 
-class _Result:
-    def __init__(self, value: Version) -> None:
-        self.value = value
-
-    def scalar_one_or_none(self) -> Version:
-        return self.value
-
-
-class _Session:
-    def __init__(self, version: Version) -> None:
-        self.version = version
-        self.statement = ""
-        self.params: dict[str, Any] = {}
-
-    async def execute(self, statement: Any, params: dict[str, Any]) -> _Result:
-        self.statement = str(statement)
-        self.params = params
-        return _Result(self.version)
-
-
-async def test_version_as_at_uses_a_bounded_date_and_optional_language() -> None:
-    law_id = uuid.uuid4()
-    version = Version(
-        law_id=law_id,
-        expression_uri="/akn/eu/act/reg/2023/956/eng@2025-09-30",
-        language="eng",
-        expression_date=date(2025, 9, 30),
-        akn_xml="<akomaNtoso/>",
-    )
-    session: Any = _Session(version)
-
-    selected = await version_as_at(session, law_id, date(2025, 10, 20), language="eng")
-
-    assert selected is version
-    assert session.params == {
-        "law_id": law_id,
-        "as_at": date(2025, 10, 20),
-        "language": "eng",
-    }
-    assert "c.expression_date <= :as_at" in session.statement
-    assert "c.language = :language" in session.statement
+async def test_version_as_at_selects_language_within_date(session: AsyncSession) -> None:
+    number = uuid.uuid4().hex
+    first = await _save(session, "xa", number, "2020-01-01")
+    translation = await _save(session, "xa", number, "2021-01-01", language="fra", parent=first)
+    base = await _save(session, "xa", number, "2022-01-01")
+    await _save(session, "xa", number, "2024-01-01", language="fra", parent=base)
+    original = await session.get(Version, first)
+    assert original is not None
+    law = original.law_id
+    assert await version_as_at(session, law, date(2019, 1, 1)) is None
+    for language, expected in [(None, base), ("deu", base), ("fra", translation)]:
+        selected = await version_as_at(session, law, date(2023, 1, 1), language=language)
+        assert selected is not None and selected.id == expected

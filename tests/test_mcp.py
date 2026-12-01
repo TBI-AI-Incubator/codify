@@ -386,6 +386,9 @@ async def test_get_version_state_selects_stored_text_and_lists_later_effects(
             in_force_date=date(2025, 1, 1),
             applied=True,
         ),
+        SimpleNamespace(
+            target_akn_wid="art_4", akn_action="repeal", in_force_date=None, applied=False
+        ),
     ]
 
     async def fake_law(session: Any, law_id: uuid.UUID) -> tuple[Law, str] | None:
@@ -410,7 +413,7 @@ async def test_get_version_state_selects_stored_text_and_lists_later_effects(
         "get_version_state",
         law_id=str(law.id),
         as_at="2025-10-20",
-        language="eng",
+        language="fra",
     )
 
     assert not result.is_error
@@ -421,6 +424,7 @@ async def test_get_version_state_selects_stored_text_and_lists_later_effects(
         "work_uri": law.frbr_work_uri,
         "jurisdiction": "eu",
     }
+    assert out["language"] == "eng"
     assert out["as_at"] == "2025-10-20"
     assert out["text_basis"] == "latest stored expression dated on or before as_at"
     assert out["version"]["expression_date"] == "2025-09-30"
@@ -432,9 +436,10 @@ async def test_get_version_state_selects_stored_text_and_lists_later_effects(
             "action": "substitution",
             "in_force_date": "2026-01-01",
             "applied": True,
-        }
+        },
+        {"target_eid": "art_4", "action": "repeal", "in_force_date": None, "applied": False},
     ]
-    assert selected == [(law.id, date(2025, 10, 20), "eng")]
+    assert selected == [(law.id, date(2025, 10, 20), "fra")]
 
 
 async def test_get_version_state_requires_a_stored_expression_and_valid_date(

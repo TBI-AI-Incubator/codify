@@ -61,7 +61,7 @@ Returns a JSON object.
 
 ## `get_version_state`
 
-Read a law as held on a date: Returns its latest stored expression on or before that date, the Akoma Ntoso text, and known effects dated after it. This selects stored text; it does not construct a consolidation.
+Read a law as held on a date: Returns its latest stored expression on or before that date, its language and Akoma Ntoso text, and effects with a later or unknown in-force date. This selects stored text; it does not construct a consolidation.
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |

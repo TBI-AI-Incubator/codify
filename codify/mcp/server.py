@@ -289,8 +289,8 @@ def create_server(
 
     @server.tool(
         description="Read a law as held on a date: Returns its latest stored expression on or "
-        "before that date, the Akoma Ntoso text, and known effects dated after it. This selects "
-        "stored text; it does not construct a consolidation."
+        "before that date, its language and Akoma Ntoso text, and effects with a later or unknown "
+        "in-force date. This selects stored text; it does not construct a consolidation."
     )
     async def get_version_state(
         law_id: Annotated[str, Field(description="Law id, as returned by `list_laws`.")],
@@ -329,11 +329,11 @@ def create_server(
             {
                 "target_eid": effect.target_akn_wid,
                 "action": effect.akn_action,
-                "in_force_date": effect.in_force_date.isoformat(),
+                "in_force_date": effect.in_force_date.isoformat() if effect.in_force_date else None,
                 "applied": effect.applied,
             }
             for effect in effects
-            if effect.in_force_date is not None and effect.in_force_date > as_at_date
+            if effect.in_force_date is None or effect.in_force_date > as_at_date
         ]
         return {
             "law": {
@@ -343,6 +343,7 @@ def create_server(
                 "jurisdiction": jurisdiction,
             },
             "as_at": as_at_date.isoformat(),
+            "language": version.language,
             "text_basis": "latest stored expression dated on or before as_at",
             "version": _version_json(version),
             "akn_xml": xml[:xml_cap],
