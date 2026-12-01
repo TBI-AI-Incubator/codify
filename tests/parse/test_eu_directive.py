@@ -2030,3 +2030,14 @@ def test_the_lane_validates_as_publisher_structured() -> None:
         "<content><p>t</p></content></article></body></act></akomaNtoso>"
     )
     assert not [i for i in eu_directive._validate_native(xml) if i["check"].startswith("identity_")]
+
+
+@pytest.mark.parametrize(
+    "content, expected",
+    [
+        ("<TXT>Lead</TXT><P>Exception applies.</P>", ["Lead", "Exception applies."]),
+        (f"<P>Before</P>{SUB_POINT}<P>After</P>", ["Before", "blockList", "After"]),
+    ],
+)
+def test_item_alinea_preserves_child_order(content: str, expected: list[str]) -> None:
+    assert _sequence(_list_item(f"<ALINEA>{content}</ALINEA>")) == expected

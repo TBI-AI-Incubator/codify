@@ -1324,7 +1324,7 @@ def _emit_item_content(
                 again = repeated if local == "NP" and child.find("NO.P") is None else ""
                 repeated = "" if local == "NP" else repeated  # the first NP only
                 sentence = _emit_item_content(child, item, eid_path, numbered, again, sentence)
-            elif local in {"ITEM.CONT", "FORMULA"} or local in _ITEM_PROSE_PARTS:
+            elif local in {"ALINEA", "ITEM.CONT", "FORMULA"} or local in _ITEM_PROSE_PARTS:
                 _emit_item_content(child, item, eid_path, numbered)
                 sentence = None
             elif local == "LIST":
@@ -1332,9 +1332,6 @@ def _emit_item_content(
                 sentence = None
             elif local == "QUOT.S":
                 _emit_quoted(child, item, eid_path)
-                sentence = None
-            else:
-                _alinea_into_content(child, item, eid_path)
                 sentence = None
         else:
             if pending:
