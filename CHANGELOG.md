@@ -182,9 +182,12 @@ Fixed:
   item nested in another no longer starts an article or the signature when its
   text cites one or opens "Done at" (`(i) Article 5 ...`, `2. Done at sea
   ...`), unless loose text in the outer cell flattens it, and nor does a
-  paragraph opening with a bare label (`2. Article 5 ...`). A paragraph or list
-  item opening with a label and reading `Choose: 1. Main` no longer opens a
-  numbered paragraph. Where the converter read such a false article or
+  paragraph opening with a bare label (`2. Article 5 ...`). The act's own
+  signature run into the end of its last item after such a "Done at" (`(b) Done
+  at sea, … closed. Done at Brussels, 4 February 2042.`) still starts the
+  conclusions when a signatory line (`For the Council`) follows. A paragraph or
+  list item opening with a label and reading `Choose: 1. Main` no longer opens
+  a numbered paragraph. Where the converter read such a false article or
   paragraph before, the eIds after it change: the real Article 5, which took
   `art_5_dup2`, now takes `art_5`, and `para_1_dup2` goes, so data keyed by the
   old eIds is replaced, not carried across. Elsewhere, existing eIds are

@@ -12,8 +12,8 @@ which reads every cross-reference to an article as an article.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field, replace
 from itertools import islice
 from typing import Self
 
@@ -399,6 +399,15 @@ def _split_run_in(blocks: list[str]) -> list[str]:
     blocks = _join_split_headings(blocks)
     out = blocks[:1]
     last = 0
+    quiet: list[bool] = []  # filled once, on the first item whose own "Done at" comes first
+
+    def signatory_after(index: int) -> bool:
+        """Whether the blocks after `index` are a signatory's lines: `For the Council` next."""
+        if not quiet:
+            quiet.extend(_quiet_from(blocks))
+        following = blocks[index + 1] if index + 1 < len(blocks) else ""
+        return quiet[index + 1] and bool(_SIGNATORY.match(following))
+
     for index, block in enumerate(blocks[1:], start=1):
         if _ANNEX.match(block) or _DONE_AT.match(out[-1]):
             out.extend(blocks[index:])  # nothing past the annex or the signature splits
@@ -430,21 +439,141 @@ def _split_run_in(blocks: list[str]) -> list[str]:
             out.append(m.group(0))
             start, last = m.end(), number
         rest = block[start:].strip()
-        parts = _RUN_IN_DONE_AT.split(rest, maxsplit=1) if last else [rest]
-        signature = len(block.rstrip()) - len(parts[-1])  # where a run-in "Done at" starts
-        # A signature run into the text starts the conclusions only after the last article.
-        # Nor does one after a bare list label, or one opening a nested list item.
-        if len(parts) == 2 and (
-            _is_list_label(parts[0].strip())
-            or signature in starts
-            or _heading_ahead([parts[1], *blocks[index + 1 :]], last)
-        ):
-            parts = [rest]
+        signature = None
+        if last:
+            signature = _run_in_signature(
+                block,
+                rest,
+                starts,
+                lambda: _heading_ahead(blocks[index + 1 :], last),
+                last,
+                lambda: signatory_after(index),
+            )
+        parts = list(signature) if signature else [rest]
         if start == 0 and len(parts) == 1:
             out.append(block)  # unsplit, so a point row keeps its tree
             continue
+        if start == 0 and isinstance(block, _Block):
+            head, tail = parts[0].strip(), parts[1].strip()
+            point = _without_tail(block.point, tail)
+            if head and point is not None:  # the signature ended the last sub-point's text
+                out.extend([_Block(head, point, frozenset(block.starts)), tail])
+                continue
         out.extend(p.strip() for p in parts if p.strip())
     return out
+
+
+# A signature names a place and a date: `Done at Brussels, 4 February 2042`.
+_SIGNATURE = re.compile(r"Done at [A-Z][^,.;:]{0,40}, (?:on )?\d{1,2} [A-Z][a-z]+ \d{4}\.?")
+_ANY_DONE_AT = re.compile(r"\bDone at\b", re.IGNORECASE)
+# `c)`, `A)` or `c.` written for `(c)`.
+_HALF_LABEL = re.compile(r"^(?:[A-Za-z]{1,2}|[ivxlIVXL]{1,5}|\d{1,3})[.)]$")
+# `For the Council`, `For the European Parliament The President`: no clause, no full stop.
+_SIGNATORY = re.compile(r"^For the [A-Z][\w .'\u2019-]{0,80}[^\W\d_]$")
+# `(1) OJ L 1, 1.1.2042, p. 1.`, `(2) Position of ...`, and the page's `ELI:` and `ISSN` lines.
+_FOOTNOTE = re.compile(
+    r"^(?:\(\d{1,3}\)\s+[A-Z]|ELI: https?://\S+$|ISSN \d{4}-\d{3}[\dX](?: \([a-z]+ edition\))?$)"
+)
+# A signatory's lines may hold these lowercase words: `On behalf of the President`, `della`.
+_ON_BEHALF = re.compile(r"^On behalf of the President\b(?:.*[^.])?$")
+_SIGNATORY_WORDS = frozenset({"della", "delle", "dello", "degli"})
+_OPENING = "\u2018\u201c\"'"
+
+
+def _run_in_signature(
+    block: str,
+    rest: str,
+    starts: frozenset[int],
+    heading_later: Callable[[], bool],
+    last: int,
+    signatory_later: Callable[[], bool],
+) -> tuple[str, str] | None:
+    """Where a signature run into `rest`, the end of `block`, splits it, if anywhere.
+
+    A signature starts the conclusions only after the last article. The first run-in
+    "Done at" is it unless it is a list item's own text, after a bare label or opening
+    a nested item. Only then may the last one be the act's signature run into the
+    act's last item: one shaped like a signature, after no label, with no nested item,
+    article or other "Done at" after it, and a signatory's lines in the blocks that
+    follow. A wrong split would move an item's text out of the body.
+    """
+    candidates = _RUN_IN_DONE_AT.finditer(rest)
+    first = next(candidates, None)
+    if first is None:
+        return None
+    end = len(block.rstrip())
+    head, tail = rest[: first.start()], rest[first.end() :]
+    if not (_is_list_label(head.strip()) or end - len(tail) in starts):
+        if _heading_ahead([tail], last) or heading_later():
+            return None
+        return head, tail
+    final = None
+    for final in candidates:
+        pass
+    if final is None or not _SIGNATURE.fullmatch(rest, final.end()):
+        return None
+    head, tail = rest[: final.start()], rest[final.end() :]
+    at = end - len(tail)
+    if any(s >= at for s in starts) or _ends_in_item_label(head):
+        return None
+    if _RUN_IN.search(tail) or not signatory_later():
+        return None
+    return head, tail
+
+
+def _without_tail(point: _Point, tail: str) -> _Point | None:
+    """The tree with `tail`, the end of its last line, cut off; None if `tail` runs past
+    that line, so a cut that would cross sub-points leaves the row flat."""
+    if point.points and not point.wrap:
+        last = _without_tail(point.points[-1], tail)
+        return None if last is None else replace(point, points=[*point.points[:-1], last])
+    lines = point.wrap or point.lead
+    if not lines or not lines[-1].endswith(tail):
+        return None
+    kept = lines[-1][: -len(tail)].rstrip()
+    trimmed = [*lines[:-1], *([kept] if kept else [])]
+    return replace(point, wrap=trimmed) if point.wrap else replace(point, lead=trimmed)
+
+
+def _ends_in_item_label(head: str) -> bool:
+    """Whether `head` ends in an item's label: a bracketed one such as `(c)` anywhere,
+    or a bare one such as `c)` or `1.` opening the text or after `;` or `:`, with `or`
+    or `and` between. `... by the EU.` and `... p. 1.` end sentences instead."""
+    words = head.rsplit(maxsplit=3)
+    if not words:
+        return False
+    label = words[-1]
+    if label.removeprefix("\u2018").startswith("(") and _is_list_label(label):
+        return True
+    if not (_is_list_label(label) or _HALF_LABEL.match(label.removeprefix("\u2018"))):
+        return False
+    before = words[:-1]
+    if before and before[-1] in ("or", "and"):
+        before = before[:-1]
+    return not before or before[-1][-1] in ";:"
+
+
+def _is_prose_word(word: str) -> bool:
+    word = word.lstrip(_OPENING)
+    return len(word) > 3 and word[0].islower() and word not in _SIGNATORY_WORDS
+
+
+def _quiet_from(blocks: list[str]) -> list[bool]:
+    """For each index, whether the blocks from there to any annex are a signatory's
+    lines or footnotes: no article, no "Done at", and, footnotes aside, no list item
+    and no prose, a lowercase word of four letters or more. One extra entry, the end."""
+    annex = next((i for i, b in enumerate(blocks) if _ANNEX.match(b)), len(blocks))
+    quiet = [True] * (len(blocks) + 1)
+    for i in range(annex - 1, -1, -1):
+        block = blocks[i]
+        first = block.split(maxsplit=1)[:1]
+        footnote = bool(_FOOTNOTE.match(block))
+        prose = not _ON_BEHALF.match(block) and any(map(_is_prose_word, block.split()))
+        loud = (not footnote and (bool(first and _is_list_label(first[0])) or prose)) or bool(
+            _ANY_DONE_AT.search(block) or _RUN_IN.search(block)
+        )
+        quiet[i] = quiet[i + 1] and not loud
+    return quiet
 
 
 def _heading_ahead(blocks: list[str], last: int) -> bool:

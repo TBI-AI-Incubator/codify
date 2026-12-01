@@ -1539,3 +1539,431 @@ def test_private_character_before_citation_keeps_the_sub_point() -> None:
     parent = _point(root, "art_1__para_1__point_a")
     assert _texts(parent, "a:intro/a:p") == ["the lamp \ue000 symbol:"]
     assert _texts(parent, "a:point/a:content/a:p") == [citation]
+
+
+@pytest.mark.parametrize(
+    ("item", "point_eid"),
+    [
+        (
+            "<table><tr><td>(b)</td><td>Done at sea, the record is closed. Done at Brussels,"
+            " 4 February 2042.</td></tr></table>",
+            "art_1__para_1__point_b",
+        ),
+        (
+            _point_table(
+                "(b)",
+                _p("the record shows:"),
+                _point_table("1.", _p("the date;")),
+                _point_table(
+                    "2.",
+                    _p("Done at sea, the record is closed. Done at Brussels, 4 February 2042."),
+                ),
+            ),
+            "art_1__para_1__point_b",
+        ),
+    ],
+    ids=["after-a-label", "in-a-nested-item"],
+)
+def test_a_signature_after_an_items_own_done_at_still_starts_the_conclusions(
+    item: str, point_eid: str
+) -> None:
+    _, _, root = _convert(
+        _cellar_page(
+            "<p>COUNCIL DIRECTIVE of 4 February 2042 on lanterns (42/9/EU)</p>"
+            "<p> HAS ADOPTED THIS DIRECTIVE: </p><p>Article 1</p>"
+            "<p>Member States shall ensure:</p><table><tr><td>(a)</td><td>that lamps are lit;"
+            f"</td></tr></table>{item}<p>For the Council</p>"
+        )
+    )
+    point = " ".join(" ".join(_point(root, point_eid).itertext()).split())
+    assert point.endswith("Done at sea, the record is closed.")
+    assert _texts(root, ".//a:conclusions/a:p")[:2] == [
+        "Done at Brussels, 4 February 2042.",
+        "For the Council",
+    ]
+
+
+@pytest.mark.parametrize(
+    "items",
+    [
+        "<table><tr><td>(a)</td><td>Done at sea, the log closes. Done at Brest, 4 May 2042;"
+        "</td></tr></table><table><tr><td>(b)</td><td>that lamps are lit.</td></tr></table>"
+        "<p>Done at Brussels, 4 February 2042.</p>",
+        _point_table(
+            "(b)",
+            _p("the record shows:"),
+            _point_table("1.", _p("Done at sea, closed. Done at Brest, 4 May 2042;")),
+            _point_table("2.", _p("the date.")),
+        ),
+        "<table><tr><td>(b)</td><td>Done at sea: the master shall log; (c) Done at Brussels,"
+        " 4 May 2042: the office shall log.</td></tr></table>",
+        "<table><tr><td>(b)</td><td>Done at sea. Done at port, the record is kept.</td></tr>"
+        "</table>",
+        "<table><tr><td>(b)</td><td>Done at sea. Done at Brest, 4 May 2042, the form reads;"
+        " done at port.</td></tr></table>",
+    ],
+    ids=["signature-later", "nested-item-after", "label-before", "not-a-signature", "not-last"],
+)
+def test_a_later_done_at_in_an_item_is_not_taken_for_the_signature(items: str) -> None:
+    _, _, root = _convert(
+        _cellar_page(
+            "<p>COUNCIL DIRECTIVE of 4 February 2042 on lanterns (42/9/EU)</p>"
+            "<p> HAS ADOPTED THIS DIRECTIVE: </p><p>Article 1</p>"
+            f"<p>Member States shall ensure:</p>{items}<p>For the Council</p>"
+        )
+    )
+    conclusions = _texts(root, ".//a:conclusions/a:p")
+    assert all(p.startswith(("Done at Brussels, 4 February", "For the")) for p in conclusions)
+    text = " ".join(" ".join(root.find(".//a:article[@eId='art_1']", NS).itertext()).split())
+    assert "Done at sea" in text
+    assert "(b)" in text
+
+
+_LOG_ITEM = (
+    "<table><tr><td>(a)</td><td>Done at sea, the log closes. Done at Brest, 4 May 2042;"
+    "</td></tr></table><table><tr><td>(b)</td><td>that lamps are lit.</td></tr></table>"
+)
+
+
+@pytest.mark.parametrize(
+    ("after", "articles"),
+    [
+        (
+            "<p>It is addressed to the Member States. Done at Brussels, 4 February 2042.</p>"
+            "<p>For the Council</p>",
+            ["art_1"],
+        ),
+        ("<p>Article 4</p><p>This Directive applies.</p>", ["art_1", "art_4"]),
+        ("<p>Article 1a</p><p>This Directive applies.</p>", ["art_1", "art_1a"]),
+        ("", ["art_1"]),
+    ],
+    ids=["signature-run-in-later", "article-skips-numbers", "suffixed-article", "no-signature"],
+)
+def test_an_items_own_dated_done_at_stays_in_the_body(after: str, articles: list[str]) -> None:
+    _, _, root = _convert(
+        _cellar_page(
+            "<p>COUNCIL DIRECTIVE of 4 February 2042 on lanterns (42/9/EU)</p>"
+            "<p> HAS ADOPTED THIS DIRECTIVE: </p><p>Article 1</p>"
+            f"<p>Member States shall ensure:</p>{_LOG_ITEM}{after}"
+        )
+    )
+    assert [a.get("eId") for a in root.iterfind(".//a:body/a:article", NS)] == articles
+    body = " ".join(" ".join(root.find(".//a:article[@eId='art_1']", NS).itertext()).split())
+    assert "Done at Brest, 4 May 2042; (b) that lamps are lit." in body
+
+
+def test_only_the_last_items_dated_done_at_is_the_signature() -> None:
+    _, _, root = _convert(
+        _cellar_page(
+            "<p>COUNCIL DIRECTIVE of 4 February 2042 on lanterns (42/9/EU)</p>"
+            "<p> HAS ADOPTED THIS DIRECTIVE: </p><p>Article 1</p>"
+            "<p>Member States shall ensure:</p>"
+            "<table><tr><td>(a)</td><td>Done at the place of issue, the form reads. Done at"
+            " Lisbon, 1 January 2040;</td></tr></table>"
+            "<table><tr><td>(b)</td><td>Done at sea, the record is closed. Done at Brussels,"
+            " 4 February 2042.</td></tr></table><p>For the Council</p>"
+        )
+    )
+    body = " ".join(" ".join(root.find(".//a:article[@eId='art_1']", NS).itertext()).split())
+    assert body.endswith("Done at Lisbon, 1 January 2040; (b) Done at sea, the record is closed.")
+    assert _texts(root, ".//a:conclusions/a:p")[:2] == [
+        "Done at Brussels, 4 February 2042.",
+        "For the Council",
+    ]
+
+
+def test_many_done_at_sentences_in_items_are_read_in_linear_time() -> None:
+    one = "<table><tr><td>(a)</td><td>" + "Done at sea. " * 20000 + "</td></tr></table>"
+    many = "".join(
+        f"<table><tr><td>(a)</td><td>Done at sea. Done at Brest, 4 May 2042; x{n}</td></tr></table>"
+        for n in range(3000)
+    )
+    for items in (one, many):
+        page = _cellar_page(
+            "<p>COUNCIL DIRECTIVE of 4 February 2042 on lanterns (42/9/EU)</p>"
+            "<p> HAS ADOPTED THIS DIRECTIVE: </p><p>Article 1</p>"
+            f"<p>Member States shall ensure:</p>{items}<p>Done at Brussels, 4 February 2042.</p>"
+        )
+        began = time.perf_counter()
+        _, _, root = _convert(page)
+        assert time.perf_counter() - began < 3.0
+        assert _texts(root, ".//a:conclusions/a:p")[0] == "Done at Brussels, 4 February 2042."
+
+
+@pytest.mark.parametrize("heading", ["Article 4", "Article 1a"])
+def test_an_items_own_dated_done_at_before_another_article_stays_in_the_body(
+    heading: str,
+) -> None:
+    _, _, root = _convert(
+        _cellar_page(
+            "<p>COUNCIL DIRECTIVE of 4 February 2042 on lanterns (42/9/EU)</p>"
+            "<p> HAS ADOPTED THIS DIRECTIVE: </p><p>Article 1</p>"
+            "<p>Member States shall ensure:</p><table><tr><td>(a)</td><td>Done at sea, the log"
+            f" closes. Done at Brest, 4 May 2042.</td></tr></table><p>{heading}</p>"
+            "<p>This Directive applies.</p>"
+        )
+    )
+    articles = [a.get("eId") for a in root.iterfind(".//a:body/a:article", NS)]
+    assert articles == ["art_1", f"art_{heading.split()[1]}"]
+    assert root.find(".//a:conclusions", NS) is None
+
+
+@pytest.mark.parametrize(
+    "after",
+    [
+        "<p>ANNEX</p><p>Form of the register.</p><p>Done at Brussels, 4 February 2042.</p>"
+        "<p>For the Council</p>",
+        "<p>This Directive is addressed to the Member States.</p>",
+        "<p>For the purposes of this Directive, lamps shall be lit.</p>",
+        "",
+    ],
+    ids=["signature-after-annex", "body-paragraph-after", "for-the-purposes", "nothing-after"],
+)
+def test_a_dated_done_at_closing_the_last_item_needs_a_signatory_to_be_the_signature(
+    after: str,
+) -> None:
+    _, _, root = _convert(
+        _cellar_page(
+            "<p>COUNCIL DIRECTIVE of 4 February 2042 on lanterns (42/9/EU)</p>"
+            "<p> HAS ADOPTED THIS DIRECTIVE: </p><p>Article 1</p>"
+            "<p>Member States shall ensure:</p>"
+            "<table><tr><td>(a)</td><td>that lamps are lit;</td></tr></table>"
+            "<table><tr><td>(b)</td><td>Done at sea, the record is closed. Done at Brest,"
+            f" 4 May 2042.</td></tr></table>{after}"
+        )
+    )
+    point = " ".join(" ".join(_point(root, "art_1__para_1__point_b").itertext()).split())
+    assert "Done at sea, the record is closed. Done at Brest, 4 May 2042." in point
+    assert "Done at Brest" not in " ".join(_texts(root, ".//a:conclusions/a:p"))
+
+
+def test_a_half_bracketed_label_before_a_dated_done_at_keeps_it_in_the_item() -> None:
+    _, _, root = _convert(
+        _cellar_page(
+            "<p>COUNCIL DIRECTIVE of 4 February 2042 on lanterns (42/9/EU)</p>"
+            "<p> HAS ADOPTED THIS DIRECTIVE: </p><p>Article 1</p>"
+            "<p>Member States shall ensure:</p>"
+            "<table><tr><td>(b)</td><td>Done at sea; c) Done at Brest, 4 May 2042.</td></tr>"
+            "</table><p>For the Council</p>"
+        )
+    )
+    point = " ".join(" ".join(_point(root, "art_1__para_1__point_b").itertext()).split())
+    assert "Done at sea; c) Done at Brest, 4 May 2042." in point
+    assert "Done at Brest" not in " ".join(_texts(root, ".//a:conclusions/a:p"))
+
+
+def test_a_footnote_after_the_signatory_does_not_hide_a_run_in_signature() -> None:
+    _, _, root = _convert(
+        _cellar_page(
+            "<p>COUNCIL DIRECTIVE of 4 February 2042 on lanterns (42/9/EU)</p>"
+            "<p> HAS ADOPTED THIS DIRECTIVE: </p><p>Article 1</p>"
+            "<p>Member States shall ensure:</p>"
+            "<table><tr><td>(b)</td><td>Done at sea, the record is closed. Done at Brussels,"
+            " 4 February 2042.</td></tr></table><p>For the Council</p><p>The President</p>"
+            "<p>(1) OJ L 1, 1.1.2042, p. 1.</p>"
+        )
+    )
+    assert _texts(root, ".//a:conclusions/a:p")[0] == "Done at Brussels, 4 February 2042."
+
+
+def test_a_run_in_signature_in_a_sub_point_keeps_the_sub_points() -> None:
+    _, _, root = _convert(
+        _cellar_page(
+            "<p>COUNCIL DIRECTIVE of 4 February 2042 on lanterns (42/9/EU)</p>"
+            "<p> HAS ADOPTED THIS DIRECTIVE: </p><p>Article 1</p>"
+            "<p>Member States shall ensure:</p>"
+            "<table><tr><td>(a)</td><td>that lamps are lit;</td></tr></table>"
+            + _point_table(
+                "(b)",
+                _p("the record shows:"),
+                _point_table("(i)", _p("the date;")),
+                _point_table(
+                    "(ii)",
+                    _p("Done at sea, the record is closed. Done at Brussels, 4 February 2042."),
+                ),
+            )
+            + "<p>For the Council</p>"
+        )
+    )
+    point = _point(root, "art_1__para_1__point_b__point_ii")
+    assert _texts(point, "a:content/a:p") == ["Done at sea, the record is closed."]
+    assert _texts(root, ".//a:conclusions/a:p")[:2] == [
+        "Done at Brussels, 4 February 2042.",
+        "For the Council",
+    ]
+
+
+def test_a_run_in_signature_before_footnotes_and_an_accented_signatory_is_found() -> None:
+    _, _, root = _convert(
+        _cellar_page(
+            "<p>COUNCIL DIRECTIVE of 4 February 2042 on lanterns (42/9/EU)</p>"
+            "<p> HAS ADOPTED THIS DIRECTIVE: </p><p>Article 1</p>"
+            "<p>Member States shall ensure:</p>"
+            "<table><tr><td>(b)</td><td>Done at sea, the record is closed. Done at Brussels,"
+            " 4 February 2042.</td></tr></table><p>For the Council The President L. VĖJAS</p>"
+            "<p>(2) Position of the European Parliament of 1 January 2042.</p>"
+        )
+    )
+    assert _texts(root, ".//a:conclusions/a:p")[0] == "Done at Brussels, 4 February 2042."
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Done at sea, closed. Done at Brest, 4 May 2042, the master shall sign the log.",
+        "Done at sea; A) Done at Brest, 4 May 2042.",
+        "Done at sea; c. Done at Brest, 4 May 2042.",
+    ],
+    ids=["trailing-clause", "capital-half-label", "dotted-label"],
+)
+def test_an_items_dated_done_at_that_is_not_a_bare_signature_stays_in_the_item(text: str) -> None:
+    _, _, root = _convert(
+        _cellar_page(
+            "<p>COUNCIL DIRECTIVE of 4 February 2042 on lanterns (42/9/EU)</p>"
+            "<p> HAS ADOPTED THIS DIRECTIVE: </p><p>Article 1</p>"
+            "<p>Member States shall ensure:</p>"
+            f"<table><tr><td>(b)</td><td>{text}</td></tr></table><p>For the Council</p>"
+        )
+    )
+    assert "Done at Brest" not in " ".join(_texts(root, ".//a:conclusions/a:p"))
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    ["the record is kept by the EU.", "see OJ L 1, 1.1.2042, p. 1."],
+    ids=["two-letter-word", "page-number"],
+)
+def test_a_sentence_ending_in_a_short_word_still_lets_the_signature_split(sentence: str) -> None:
+    _, _, root = _convert(
+        _cellar_page(
+            "<p>COUNCIL DIRECTIVE of 4 February 2042 on lanterns (42/9/EU)</p>"
+            "<p> HAS ADOPTED THIS DIRECTIVE: </p><p>Article 1</p>"
+            "<p>Member States shall ensure:</p>"
+            f"<table><tr><td>(b)</td><td>Done at sea, {sentence} Done at Brussels,"
+            " 4 February 2042.</td></tr></table><p>For the Council</p>"
+        )
+    )
+    assert _texts(root, ".//a:conclusions/a:p")[0] == "Done at Brussels, 4 February 2042."
+
+
+def test_a_sentence_after_a_signatory_like_line_keeps_the_signature_in_the_item() -> None:
+    _, _, root = _convert(
+        _cellar_page(
+            "<p>COUNCIL DIRECTIVE of 4 February 2042 on lanterns (42/9/EU)</p>"
+            "<p> HAS ADOPTED THIS DIRECTIVE: </p><p>Article 1</p>"
+            "<p>Member States shall ensure:</p>"
+            "<table><tr><td>(b)</td><td>Done at sea, the record is closed. Done at Brussels,"
+            " 4 February 2042.</td></tr></table><p>For the Member States</p>"
+            "<p>The Commission shall publish the record.</p>"
+        )
+    )
+    assert root.find(".//a:conclusions", NS) is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Done at sea; or (c) Done at Brest, 4 May 2042.",
+        "Done at sea, (ii) Done at Brest, 4 May 2042.",
+        "Done at sea (see below) (c) Done at Brest, 4 May 2042.",
+        "Done at sea; or c) Done at Brest, 4 May 2042.",
+    ],
+    ids=["or-bracketed", "comma-roman", "after-bracket", "or-half"],
+)
+def test_a_label_inside_an_items_text_keeps_its_dated_done_at_in_the_item(text: str) -> None:
+    _, _, root = _convert(
+        _cellar_page(
+            "<p>COUNCIL DIRECTIVE of 4 February 2042 on lanterns (42/9/EU)</p>"
+            "<p> HAS ADOPTED THIS DIRECTIVE: </p><p>Article 1</p>"
+            "<p>Member States shall ensure:</p>"
+            f"<table><tr><td>(b)</td><td>{text}</td></tr></table><p>For the Council</p>"
+        )
+    )
+    assert root.find(".//a:conclusions", NS) is None
+
+
+@pytest.mark.parametrize(
+    ("after", "split"),
+    [
+        ("<p>The Commission shall publish the record:</p><p>every year</p>", False),
+        ("<p>The Commission shall publish the record.\u2019</p>", False),
+        ("<p>The Commission shall publish the record (1)</p>", False),
+        ("<p>The President.</p><p>J. SMITH.</p>", True),
+    ],
+    ids=["colon-then-line", "closing-quote", "footnote-marker", "dotted-signatory"],
+)
+def test_only_signatory_lines_after_a_for_the_line_let_the_signature_split(
+    after: str, split: bool
+) -> None:
+    _, _, root = _convert(
+        _cellar_page(
+            "<p>COUNCIL DIRECTIVE of 4 February 2042 on lanterns (42/9/EU)</p>"
+            "<p> HAS ADOPTED THIS DIRECTIVE: </p><p>Article 1</p>"
+            "<p>Member States shall ensure:</p>"
+            "<table><tr><td>(b)</td><td>Done at sea, the record is closed. Done at Brussels,"
+            f" 4 February 2042.</td></tr></table><p>For the Member States</p>{after}"
+        )
+    )
+    assert (root.find(".//a:conclusions", NS) is not None) is split
+
+
+@pytest.mark.parametrize(
+    ("item", "after", "split"),
+    [
+        (
+            "Done at sea, the record is closed. Done at Brussels, 4 February 2042.",
+            "<p>For the Council</p><p>The President</p><p>(1) OJ L 1, 1.1.2042, p. 1.</p>"
+            "<p>ELI: http://data.europa.eu/eli/dir/2042/9/oj</p>"
+            "<p>ISSN 1977-0677 (electronic edition)</p>",
+            True,
+        ),
+        (
+            "Done at sea, the record is closed. Done at Brussels, 4 February 2042.",
+            "<p>For the Commission</p><p>On behalf of the President</p><p>Maria della ROSSA</p>",
+            True,
+        ),
+        (
+            "Done at sea, the record is closed. Done at Brussels, 4 February 2042.",
+            "<p>For the Member States</p><p>\u2018lanterns\u2019 (\u2018lamps\u2019).</p>",
+            False,
+        ),
+        ("Done at sea; \u2018c) Done at Brest, 4 May 2042.", "<p>For the Council</p>", False),
+    ],
+    ids=["oj-footer", "on-behalf", "quoted-prose", "quoted-half-label"],
+)
+def test_signatory_lines_footers_and_quoted_labels_after_an_items_done_at(
+    item: str, after: str, split: bool
+) -> None:
+    _, _, root = _convert(
+        _cellar_page(
+            "<p>COUNCIL DIRECTIVE of 4 February 2042 on lanterns (42/9/EU)</p>"
+            "<p> HAS ADOPTED THIS DIRECTIVE: </p><p>Article 1</p>"
+            "<p>Member States shall ensure:</p>"
+            f"<table><tr><td>(b)</td><td>{item}</td></tr></table>{after}"
+        )
+    )
+    assert (root.find(".//a:conclusions", NS) is not None) is split
+
+
+@pytest.mark.parametrize(
+    ("after", "split"),
+    [
+        ("<p>ISSN numbers shall be assigned by the national centre.</p>", False),
+        ("<p>ELI: the identifier shall be printed on every lantern.</p>", False),
+        ("<p>On behalf of the EU.</p>", False),
+        ("<p>The President</p><p>(signed) J. DUPONT</p>", True),
+        ("<p>The President (acting)</p>", True),
+    ],
+    ids=["issn-prose", "eli-prose", "behalf-prose", "signed", "acting"],
+)
+def test_footer_and_signatory_exemptions_take_only_their_own_shape(after: str, split: bool) -> None:
+    _, _, root = _convert(
+        _cellar_page(
+            "<p>COUNCIL DIRECTIVE of 4 February 2042 on lanterns (42/9/EU)</p>"
+            "<p> HAS ADOPTED THIS DIRECTIVE: </p><p>Article 1</p>"
+            "<p>Member States shall ensure:</p>"
+            "<table><tr><td>(b)</td><td>Done at sea, the record is closed. Done at Brussels,"
+            f" 4 February 2042.</td></tr></table><p>For the Council</p>{after}"
+        )
+    )
+    assert (root.find(".//a:conclusions", NS) is not None) is split
