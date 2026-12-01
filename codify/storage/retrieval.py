@@ -9,6 +9,7 @@ silently.
 
 from __future__ import annotations
 
+import asyncio
 import time
 import uuid
 from dataclasses import replace
@@ -19,7 +20,7 @@ from sqlalchemy import bindparam, select, text
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.exc import DBAPIError
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from codify.quality.sentinels import DOTTED_PLACEHOLDER_PATTERN
 from codify.search import tokenise
@@ -349,6 +350,52 @@ def _prefer_primary_laws(general: list[_LawHit], primary: list[_LawHit], k: int)
     return ranked[:k]
 
 
+async def _bounded_primary(
+    session: AsyncSession, sql: str, params: dict[str, Any], prior_ms: int, deadline: float
+) -> list[_LawHit] | None:
+    remaining = min(int((deadline - time.monotonic()) * 1000), prior_ms or 8000)
+    if remaining <= 0:
+        return None
+    timeout_sql = text("SELECT set_config('statement_timeout', :ms, true)")
+    try:
+        async with session.begin_nested():
+            await session.execute(timeout_sql, {"ms": str(remaining)})
+            result = await session.execute(scoped_text(sql, params), params)
+            await session.execute(timeout_sql, {"ms": str(prior_ms)})
+        return [(r[0], r[1], r[2], float(r[3]), r[4]) for r in result]
+    except DBAPIError as exc:
+        if getattr(exc.orig, "sqlstate", None) == "57014" and "statement timeout" in str(exc.orig):
+            return None
+        raise
+
+
+async def _pooled_primary(
+    engine: AsyncEngine,
+    sql: str,
+    params: dict[str, Any],
+    prior_ms: int,
+    deadline: float,
+    role: str,
+    path: str,
+) -> list[_LawHit] | None:
+    try:
+        async with asyncio.timeout(max(0, deadline - time.monotonic())):
+            async with AsyncSession(engine) as session:
+                await session.execute(text("SET TRANSACTION READ ONLY"))
+                await session.execute(text("SET LOCAL default_transaction_read_only = on"))
+                await session.execute(text("SET LOCAL hnsw.iterative_scan = 'relaxed_order'"))
+                await session.execute(
+                    text(
+                        "SELECT set_config('role', :role, true), "
+                        "set_config('search_path', :path, true)"
+                    ),
+                    {"role": role, "path": path},
+                )
+                return await _bounded_primary(session, sql, params, prior_ms, deadline)
+    except TimeoutError:
+        return None
+
+
 async def hybrid_search(
     session: AsyncSession,
     *,
@@ -422,44 +469,49 @@ async def hybrid_search(
     }
     if jurisdiction_ids is not None:
         params["jurisdiction_ids"] = jurisdiction_ids
-    result = await session.execute(scoped_text(sql, params), params)
-    rows = result.all()
-    if prefer_primary and isinstance(scope, CurrentScope) and rows:
-        primary_sql, narrowed = _hybrid_sql(
-            replace(scope, primary_doctypes=primary_doctypes),
-            jurisdiction_ids is not None,
-            scope_first,
-            include_drafts,
-            with_law=True,
+    if not prefer_primary or not isinstance(scope, CurrentScope):
+        result = await session.execute(scoped_text(sql, params), params)
+        return [(r[0], r[1], r[2], float(r[3])) for r in result]
+
+    primary_sql, narrowed = _hybrid_sql(
+        replace(scope, primary_doctypes=primary_doctypes),
+        jurisdiction_ids is not None,
+        scope_first,
+        include_drafts,
+        with_law=True,
+    )
+    narrowed = params | narrowed | {"k": 100, "pool": 50}
+    prior, shareable, role, path = (
+        await session.execute(
+            text(
+                "SELECT setting::integer, pg_current_xact_id_if_assigned() IS NULL "
+                "AND current_setting('transaction_isolation') = 'read committed', "
+                "current_setting('role'), current_setting('search_path') "
+                "FROM pg_settings WHERE name = 'statement_timeout'"
+            )
         )
-        narrowed = params | narrowed | {"k": 100, "pool": 50}
-        prior_ms = int(
-            (
-                await session.execute(
-                    text("SELECT setting FROM pg_settings WHERE name = 'statement_timeout'")
-                )
-            ).scalar_one()
+    ).one()
+    task = None
+    if shareable and isinstance(session.bind, AsyncEngine):
+        task = asyncio.create_task(
+            _pooled_primary(session.bind, primary_sql, narrowed, prior, deadline, role, path)
         )
-        remaining = min(int((deadline - time.monotonic()) * 1000), prior_ms or 8000)
-        if remaining > 0:
-            timeout_sql = text("SELECT set_config('statement_timeout', :ms, true)")
-            try:
-                async with session.begin_nested():
-                    await session.execute(timeout_sql, {"ms": str(remaining)})
-                    primary = await session.execute(scoped_text(primary_sql, narrowed), narrowed)
-                    await session.execute(timeout_sql, {"ms": str(prior_ms)})
-                ordered = _prefer_primary_laws(
-                    [(r[0], r[1], r[2], float(r[3]), r[4]) for r in rows],
-                    [(r[0], r[1], r[2], float(r[3]), r[4]) for r in primary.all()],
-                    k,
-                )
-                return [(pid, eid, body, score) for pid, eid, body, score, _ in ordered]
-            except DBAPIError as exc:
-                if getattr(exc.orig, "sqlstate", None) != "57014" or "statement timeout" not in str(
-                    exc.orig
-                ):
-                    raise
-    return [(row[0], row[1], row[2], float(row[3])) for row in rows[:k]]
+    try:
+        result = await session.execute(scoped_text(sql, params), params)
+        general = [(r[0], r[1], r[2], float(r[3]), r[4]) for r in result]
+        if not general:
+            return []
+        primary = (
+            await task
+            if task is not None
+            else await _bounded_primary(session, primary_sql, narrowed, prior, deadline)
+        )
+    finally:
+        if task is not None:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+    ordered = general[:k] if primary is None else _prefer_primary_laws(general, primary, k)
+    return [(pid, eid, body, score) for pid, eid, body, score, _ in ordered]
 
 
 class ProvisionContext(BaseModel):

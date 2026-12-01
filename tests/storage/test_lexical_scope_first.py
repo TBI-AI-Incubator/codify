@@ -347,3 +347,61 @@ async def test_primary_law_can_enter_from_below_the_general_pool(
 
     assert await first(()) == "deposit deposit deposit"
     assert await first(("statute",)) == "deposit register with other matters"
+
+
+@pytest.mark.parametrize("primary_delay", [0.3, 2.0], ids=["both-finish", "fallback"])
+async def test_restricted_search_overlaps_the_general_search(
+    session: AsyncSession, monkeypatch: pytest.MonkeyPatch, primary_delay: float
+) -> None:
+    from unittest.mock import AsyncMock
+
+    statements: list[str] = []
+    engine = session.bind.sync_engine  # type: ignore[union-attr]
+    general_pid, primary_pid = uuid.uuid4(), uuid.uuid4()
+    await session.execute(text("SET LOCAL statement_timeout = '1s'"))
+    sql = (
+        "SELECT CAST(:pid AS uuid), 's', 'body', 1.0, CAST(:pid AS uuid) FROM pg_sleep(:delay)"
+        " WHERE CAST(:query_vec AS halfvec) IS NOT NULL AND :jurisdiction_ids IS NOT NULL"
+    )
+
+    def hybrid_sql(scope: CurrentScope, *args: Any, **kwargs: Any) -> tuple[str, dict[str, Any]]:
+        label = "restricted" if scope.primary_doctypes else "general"
+        return sql + f" /* {label} */", {
+            "pid": primary_pid if scope.primary_doctypes else general_pid,
+            "delay": primary_delay if scope.primary_doctypes else 0.3,
+        }
+
+    def mark(phase: str) -> Any:
+        def record(conn: Any, cursor: Any, statement: str, *args: Any) -> None:
+            if "pg_sleep" in statement:
+                statements.append(
+                    phase + (" restricted" if "/* restricted */" in statement else " general")
+                )
+
+        return record
+
+    monkeypatch.setattr(retrieval, "_hybrid_sql", hybrid_sql)
+    monkeypatch.setattr(retrieval, "query_tokens_for", AsyncMock(return_value="law"))
+    monkeypatch.setattr(retrieval, "_reads_scope_first", AsyncMock(return_value=False))
+    before, after = mark("start"), mark("end")
+    event.listen(engine, "before_cursor_execute", before)
+    event.listen(engine, "after_cursor_execute", after)
+    try:
+        rows = await hybrid_search(
+            session,
+            query_vec=[1.0] * 768,
+            query_text="law",
+            version_ids=CurrentScope(jurisdiction_ids=(uuid.uuid4(),)),
+            k=20,
+            candidate_pool=30,
+            rrf_k=60,
+            model_id="test",
+            primary_doctypes=("statute",),
+        )
+    finally:
+        event.remove(engine, "before_cursor_execute", before)
+        event.remove(engine, "after_cursor_execute", after)
+    assert set(statements[:2]) == {"start general", "start restricted"}
+    expected = [general_pid] if primary_delay > 1 else [primary_pid, general_pid]
+    assert [row[0] for row in rows] == expected
+    assert (await session.execute(text("SELECT 1"))).scalar_one() == 1
