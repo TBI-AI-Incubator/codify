@@ -2041,3 +2041,16 @@ def test_the_lane_validates_as_publisher_structured() -> None:
 )
 def test_item_alinea_preserves_child_order(content: str, expected: list[str]) -> None:
     assert _sequence(_list_item(f"<ALINEA>{content}</ALINEA>")) == expected
+
+
+def test_np_prose_run_around_p_retains_spacing() -> None:
+    out = formex_to_akn4eu(_obligations("for <P>all keepers</P> today"))
+    assert _sequence(_point_a(out)) == ["for all keepers today"]
+    paragraph = parse_akn4eu(out).body[0].children[0]
+    assert "for all keepers today" in paragraph.text
+
+
+def test_np_wrapped_marker_is_only_emitted_once() -> None:
+    point = _list_item("<NO.ITEM>(a)</NO.ITEM><NP><P>(a) the lamps.</P></NP>")
+    assert point.findtext(f"{AKN}num") == "(a)"
+    assert _sequence(point) == ["the lamps."]

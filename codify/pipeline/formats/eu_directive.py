@@ -1178,6 +1178,7 @@ _ITEM_PROSE_PARTS = {
     "DLIST", "DLIST.ITEM", "TERM", "DEFINITION",
     "GR.SEQ", "TI.GR.SEQ", "FORMULA.S", "NOTE.ALINEA",
 }  # fmt: skip
+_ITEM_STRUCTURE = _ITEM_BLOCKS | _ITEM_PROSE_PARTS | {"NO.ITEM", "NO.P"}
 _NOTES = {f"{{{AKN_NS}}}noteRef", f"{{{AKN_NS}}}authorialNote"}
 
 
@@ -1304,6 +1305,18 @@ def _emit_item_content(
             pass  # already the item's <num>
         elif local in {"NO.ITEM", "NO.P"}:
             pending = " ".join([pending, *"".join(child.itertext()).split()]).strip()
+        elif (
+            local == "P"
+            and _localname(src) == "NP"
+            and (opening or (run.text or "").strip() or len(run) or (child.tail or "").strip())
+            and not any(_localname(part) in _ITEM_STRUCTURE for part in child)
+        ):
+            # A prose P embedded in the NP's sentence shares its spacing and opening marker.
+            add_text(child.text)
+            run.extend(copy.deepcopy(part) for part in child)
+            following = child.getnext()
+            if following is not None and following.tag == "P" and not (child.tail or "").strip():
+                flush()
         elif (
             local in _ITEM_BLOCKS
             or local in _ITEM_PROSE_PARTS
