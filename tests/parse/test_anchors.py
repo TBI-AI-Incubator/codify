@@ -3647,3 +3647,14 @@ def test_closed_caption_does_not_hide_the_next_marker() -> None:
 
     text = "مادة ١ تعدل المادة ٩ بالنص التالي :\n«عنوان»\nمادة ٩\nالنص."
     assert anchor_coverage(text, [], _QANUN_CONFIG, "qanun", "article").expected == {"1", "9"}
+
+
+@pytest.mark.parametrize("opener,closer", [("“", "”"), ("\x93", "\x94")])
+def test_caption_uses_the_scanners_curly_quote_encoding(opener: str, closer: str) -> None:
+    from codify.pipeline.enrich.anchors import anchor_coverage
+
+    lead = "مادة ١ تعدل المادة ٩ بالنص التالي :"
+    text = f"{lead}\n{opener}عنوان\nمادة ٩\nالنص.{closer}\n\nمادة ٢\nالنشر."
+    assert anchor_coverage(text, [], _QANUN_CONFIG, "qanun", "article").expected == {"1", "2"}
+    text = f"{lead}\n{opener}عنوان{closer}\nمادة ٩\nالنص."
+    assert "9" in anchor_coverage(text, [], _QANUN_CONFIG, "qanun", "article").expected

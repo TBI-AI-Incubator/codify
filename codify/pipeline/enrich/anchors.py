@@ -4699,7 +4699,7 @@ def _captioned_replacement(
     start = max(0, marker - 480)
     before = text[start:marker].rstrip()
     lead, _, caption = before.rpartition("\n")
-    caption = caption.lstrip()
+    caption = _fold_mojibake_quotes(caption.lstrip())
     if not caption or caption[0] not in _CLOSERS_FOR_OPENER:
         return False
     lead = lead.rstrip().rpartition("\n")[2].rstrip(" \t-–—")
