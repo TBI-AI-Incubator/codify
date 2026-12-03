@@ -184,3 +184,16 @@ def test_general_provisions_fill_unused_slots() -> None:
     general = [(uuid.uuid4(), "s", "body", 0.03, law) for _ in range(20)]
     assert _prefer_primary_laws(general, [], 20) == general
     assert _prefer_primary_laws(general, [general[-1]], 20) == [general[-1], *general[:-1]]
+
+
+def test_general_matches_preserve_relevance_after_primary_slots() -> None:
+    from codify.storage.retrieval import _prefer_primary_laws
+
+    first, second = uuid.uuid4(), uuid.uuid4()
+    general = [
+        (uuid.uuid4(), "s", "body", score, law)
+        for score, law in [(0.09, first), (0.08, first), (0.07, second)]
+    ]
+    primary = (uuid.uuid4(), "s", "primary", 0.06, second)
+    assert _prefer_primary_laws(general, [], 2) == general[:2]
+    assert _prefer_primary_laws(general, [primary], 3) == [primary, *general[:2]]

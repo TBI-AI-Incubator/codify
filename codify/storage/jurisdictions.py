@@ -41,7 +41,7 @@ async def get_or_create_jurisdiction(
     row = Jurisdiction(
         code=code,
         name=name or code,
-        primary_doctypes=configured_primary_doctypes(code),
+        primary_doctypes=configured_primary_doctypes(code) or [],
         family=family,
         calendar=calendar or "gregorian",
         languages=languages or [],

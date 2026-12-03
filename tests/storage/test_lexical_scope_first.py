@@ -500,3 +500,20 @@ async def test_exhausted_pool_returns_general_results_promptly() -> None:
             assert result is None
     finally:
         await engine.dispose()
+
+
+async def test_migration_preserves_classes_for_absent_configuration(session: AsyncSession) -> None:
+    from codify.migrations.primary_classes import sync_primary_classes
+
+    code = f"q{uuid.uuid4().hex[:5]}"
+    await _law(session, code, ["forest licence"], doctype="statute")
+    await session.execute(
+        text("UPDATE jurisdictions SET primary_doctypes=ARRAY['statute'] WHERE code=:code"),
+        {"code": code},
+    )
+    connection = await session.connection()
+    await connection.run_sync(sync_primary_classes)
+    stored = await session.scalar(
+        text("SELECT primary_doctypes FROM jurisdictions WHERE code=:code"), {"code": code}
+    )
+    assert stored == ["statute"]

@@ -346,12 +346,12 @@ def _prefer_primary_laws(general: list[_LawHit], primary: list[_LawHit], k: int)
     seen: set[uuid.UUID] = set()
     ranked = []
     for row in [*by_law[:15], *general[:20], *by_law[15:]]:
-        if row[4] not in seen:
-            seen.add(row[4])
+        if row[0] not in seen:
+            seen.add(row[0])
             ranked.append(row)
         if len(ranked) == min(k, 20):
             break
-    if len(ranked) < k:
+    if k > 20:
         ids = {row[0] for row in ranked}
         ranked.extend(row for row in general if row[0] not in ids)
     return ranked[:k]
