@@ -1617,6 +1617,17 @@ export interface components {
              */
             pool_excluded_refers_to?: string[];
             /**
+             * Prefer Primary Laws
+             * @description Give primary laws priority in jurisdiction searches.
+             * @default false
+             */
+            prefer_primary_laws: boolean;
+            /**
+             * Primary Doctypes
+             * @description Instrument types included in the primary legislation index.
+             */
+            primary_doctypes?: string[];
+            /**
              * Public Reference
              * @description True where the config ships in the open core. Defaults to false, so a jurisdiction joins the open set only by a deliberate edit.
              * @default false

@@ -1098,6 +1098,7 @@ async def hybrid_search(
     akn_type: str | None = None,
     include_non_normative: bool = False,
     include_drafts: bool = False,
+    primary_doctypes: tuple[str, ...] = (),
 ) -> list[tuple[uuid.UUID, str, str, float]]
 ```
 
