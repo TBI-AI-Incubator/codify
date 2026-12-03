@@ -1752,18 +1752,28 @@ def test_a_half_bracketed_label_before_a_dated_done_at_keeps_it_in_the_item() ->
     assert "Done at Brest" not in " ".join(_texts(root, ".//a:conclusions/a:p"))
 
 
-def test_a_footnote_after_the_signatory_does_not_hide_a_run_in_signature() -> None:
+@pytest.mark.parametrize(
+    ("opening", "footnote"),
+    [
+        ("Done at", "OJ L 1, 1.1.2042, p. 1."),
+        ("DONE AT", "OJ L 1, 1.1.2042, p. 1."),
+        ("Done at", "See Article 2 of this Directive."),
+    ],
+)
+def test_a_footnote_after_the_signatory_does_not_hide_a_run_in_signature(
+    opening: str, footnote: str
+) -> None:
     _, _, root = _convert(
         _cellar_page(
             "<p>COUNCIL DIRECTIVE of 4 February 2042 on lanterns (42/9/EU)</p>"
             "<p> HAS ADOPTED THIS DIRECTIVE: </p><p>Article 1</p>"
             "<p>Member States shall ensure:</p>"
-            "<table><tr><td>(b)</td><td>Done at sea, the record is closed. Done at Brussels,"
+            f"<table><tr><td>(b)</td><td>Done at sea, the record is closed. {opening} Brussels,"
             " 4 February 2042.</td></tr></table><p>For the Council</p><p>The President</p>"
-            "<p>(1) OJ L 1, 1.1.2042, p. 1.</p>"
+            f"<p>(1) {footnote}</p>"
         )
     )
-    assert _texts(root, ".//a:conclusions/a:p")[0] == "Done at Brussels, 4 February 2042."
+    assert _texts(root, ".//a:conclusions/a:p")[0] == f"{opening} Brussels, 4 February 2042."
 
 
 def test_a_run_in_signature_in_a_sub_point_keeps_the_sub_points() -> None:

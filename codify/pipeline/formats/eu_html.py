@@ -464,7 +464,7 @@ def _split_run_in(blocks: list[str]) -> list[str]:
 
 
 # A signature names a place and a date: `Done at Brussels, 4 February 2042`.
-_SIGNATURE = re.compile(r"Done at [A-Z][^,.;:]{0,40}, (?:on )?\d{1,2} [A-Z][a-z]+ \d{4}\.?")
+_SIGNATURE = re.compile(r"(?i:Done at) [A-Z][^,.;:]{0,40}, (?:on )?\d{1,2} [A-Z][a-z]+ \d{4}\.?")
 _ANY_DONE_AT = re.compile(r"\bDone at\b", re.IGNORECASE)
 # `c)`, `A)` or `c.` written for `(c)`.
 _HALF_LABEL = re.compile(r"^(?:[A-Za-z]{1,2}|[ivxlIVXL]{1,5}|\d{1,3})[.)]$")
@@ -569,8 +569,9 @@ def _quiet_from(blocks: list[str]) -> list[bool]:
         first = block.split(maxsplit=1)[:1]
         footnote = bool(_FOOTNOTE.match(block))
         prose = not _ON_BEHALF.match(block) and any(map(_is_prose_word, block.split()))
-        loud = (not footnote and (bool(first and _is_list_label(first[0])) or prose)) or bool(
-            _ANY_DONE_AT.search(block) or _RUN_IN.search(block)
+        loud = bool(_ANY_DONE_AT.search(block)) or (
+            not footnote
+            and (bool(first and _is_list_label(first[0])) or prose or bool(_RUN_IN.search(block)))
         )
         quiet[i] = quiet[i + 1] and not loud
     return quiet
