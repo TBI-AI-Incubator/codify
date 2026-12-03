@@ -398,7 +398,8 @@ async def _pooled_primary(
                 settings = await session.execute(
                     text(
                         "SELECT set_config('role', :role, true), "
-                        "set_config('search_path', :path, true), set_config('TimeZone', :zone, true), "
+                        "set_config('search_path', :path, true), "
+                        "set_config('TimeZone', :zone, true), "
                         "timezone(:zone, transaction_timestamp())::date"
                     ),
                     {"role": role, "path": path, "zone": zone},
@@ -492,8 +493,8 @@ async def hybrid_search(
             text(
                 "SELECT setting::integer, pg_current_xact_id_if_assigned() IS NULL "
                 "AND current_setting('transaction_isolation') = 'read committed', "
-                "current_setting('role'), current_setting('search_path'), current_setting('TimeZone'), "
-                "CURRENT_DATE, "
+                "current_setting('role'), current_setting('search_path'), "
+                "current_setting('TimeZone'), CURRENT_DATE, "
                 "COALESCE((SELECT bool_and(CAST(:requested AS text[]) <@ j.primary_doctypes) "
                 "FROM jurisdictions j WHERE j.id = ANY(CAST(:jids AS uuid[]))), false) "
                 "FROM pg_settings WHERE name = 'statement_timeout'"
