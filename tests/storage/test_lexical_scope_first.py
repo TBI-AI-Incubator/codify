@@ -432,7 +432,7 @@ async def test_primary_keyword_index_tracks_law_and_jurisdiction_changes(
         text("UPDATE jurisdictions SET primary_doctypes = ARRAY['statute'] WHERE code = :code"),
         {"code": code},
     )
-    assert await membership(first) == {True}
+    assert await membership(first) == {False}
     assert await membership(other) == {False}
     new = await _law(session, code, ["forestry permit"], doctype="statute")
     assert await membership(new) == {True}
@@ -444,18 +444,9 @@ async def test_primary_keyword_index_tracks_law_and_jurisdiction_changes(
         {"id": new},
     )
     assert await membership(new) == {False}
-    await session.execute(text("SET LOCAL enable_seqscan = off"))
-    plan = await session.scalars(
-        text(
-            "EXPLAIN SELECT id FROM provisions WHERE is_primary ORDER BY search_tokens "
-            "<@> to_bm25query('forest', 'provisions_primary_bm25_idx') LIMIT 1"
-        )
+    assert not await session.scalar(
+        text("SELECT primary_index_ready FROM jurisdictions WHERE code=:code"), {"code": code}
     )
-    assert "provisions_primary_bm25_idx" in "\n".join(plan)
-    await session.execute(
-        text("UPDATE jurisdictions SET primary_doctypes = '{}' WHERE code = :code"), {"code": code}
-    )
-    assert await membership(first) == {False}
 
 
 async def test_repair_locks_classification_before_replacing_provisions(
@@ -500,23 +491,6 @@ async def test_exhausted_pool_returns_general_results_promptly() -> None:
             assert result is None
     finally:
         await engine.dispose()
-
-
-async def test_migration_preserves_classes_for_absent_configuration(session: AsyncSession) -> None:
-    from codify.migrations.primary_classes import sync_primary_classes
-
-    code = f"q{uuid.uuid4().hex[:5]}"
-    await _law(session, code, ["forest licence"], doctype="statute")
-    await session.execute(
-        text("UPDATE jurisdictions SET primary_doctypes=ARRAY['statute'] WHERE code=:code"),
-        {"code": code},
-    )
-    connection = await session.connection()
-    await connection.run_sync(sync_primary_classes)
-    stored = await session.scalar(
-        text("SELECT primary_doctypes FROM jurisdictions WHERE code=:code"), {"code": code}
-    )
-    assert stored == ["statute"]
 
 
 async def test_repair_can_replace_rows_during_an_ingest_law_lock(session: AsyncSession) -> None:

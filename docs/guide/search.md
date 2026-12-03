@@ -97,6 +97,9 @@ It prints one JSON match per line, best first, with `eid`, fused `score` and `te
 
 A jurisdiction can list its primary instrument types in `primary_doctypes` and enable `prefer_primary_laws` for searches across its current laws. This reserves up to 15 of the first 20 results for distinct primary laws. An explicit language selects a set of expressions, with fallback to the original expression for each law. Searches over those expressions use ordinary relevance order, as do searches for a specified law, version or document type.
 
+Migration 0032 installs membership columns and ingestion triggers. Index preparation is a separate maintenance task. Set the jurisdiction’s classes, reconcile existing provision flags in batches, then build the partial BM25 index concurrently. Set `primary_index_ready` only after preparation succeeds. Retrieval checks both jurisdiction readiness and index validity.
+
+
 
 ### Search over HTTP, MCP or the web app
 

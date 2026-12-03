@@ -495,7 +495,10 @@ async def hybrid_search(
                 "AND current_setting('transaction_isolation') = 'read committed', "
                 "current_setting('role'), current_setting('search_path'), "
                 "current_setting('TimeZone'), CURRENT_DATE, "
-                "COALESCE((SELECT bool_and(CAST(:requested AS text[]) <@ j.primary_doctypes) "
+                "EXISTS (SELECT FROM pg_index WHERE "
+                "indexrelid=to_regclass('provisions_primary_bm25_idx') "
+                "AND indisvalid) AND COALESCE((SELECT bool_and(j.primary_index_ready "
+                "AND CAST(:requested AS text[]) <@ j.primary_doctypes) "
                 "FROM jurisdictions j WHERE j.id = ANY(CAST(:jids AS uuid[]))), false) "
                 "FROM pg_settings WHERE name = 'statement_timeout'"
             ),

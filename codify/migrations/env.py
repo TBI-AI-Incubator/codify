@@ -16,8 +16,6 @@ from alembic import context
 from sqlalchemy import engine_from_config, pool, text
 from sqlalchemy.engine import make_url
 
-from codify.migrations.primary_classes import sync_primary_classes
-
 _IncludeNameType = Literal[
     "schema",
     "table",
@@ -143,8 +141,6 @@ def run_migrations_online() -> None:
         with context.begin_transaction():
             connection.execute(text(f"SET lock_timeout = '{_LOCK_TIMEOUT}'"))
             context.run_migrations()
-            if context.get_context().opts.get("destination_rev") in {"head", "heads"}:
-                sync_primary_classes(connection)
 
 
 if context.is_offline_mode():
