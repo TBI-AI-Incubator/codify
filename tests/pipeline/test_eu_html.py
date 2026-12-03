@@ -1977,3 +1977,23 @@ def test_footer_and_signatory_exemptions_take_only_their_own_shape(after: str, s
         )
     )
     assert (root.find(".//a:conclusions", NS) is not None) is split
+
+
+@pytest.mark.parametrize(
+    ("inline", "following"),
+    [
+        (" For the Council", "<p>The President</p>"),
+        ("", "<p>For the Council</p><p>ANNEX TO THE DIRECTIVE</p><p>Each keeper shall report.</p>"),
+        ("", "<p>For the Council</p><p>ANNEX — MODEL CERTIFICATE</p><p>Keep records.</p>"),
+    ],
+)
+def test_later_signature_with_inline_signatory_or_titled_annex(inline: str, following: str) -> None:
+    signature = "Done at Brussels, 4 February 2042."
+    page = _cellar_page(
+        "<p>COUNCIL DIRECTIVE of 4 February 2042 on lanterns (42/9/EU)</p>"
+        "<p> HAS ADOPTED THIS DIRECTIVE: </p><p>Article 1</p><p>Member States shall ensure:</p>"
+        f"<table><tr><td>(b)</td><td>Done at sea, the record is closed. {signature}{inline}"
+        f"</td></tr></table>{following}"
+    )
+    _, _, root = _convert(page)
+    assert _texts(root, ".//a:conclusions/a:p")[:1] == [signature + inline]

@@ -401,12 +401,12 @@ def _split_run_in(blocks: list[str]) -> list[str]:
     last = 0
     quiet: list[bool] = []  # filled once, on the first item whose own "Done at" comes first
 
-    def signatory_after(index: int) -> bool:
+    def signatory_after(index: int, inline: str) -> bool:
         """Whether the blocks after `index` are a signatory's lines: `For the Council` next."""
         if not quiet:
             quiet.extend(_quiet_from(blocks))
         following = blocks[index + 1] if index + 1 < len(blocks) else ""
-        return quiet[index + 1] and bool(_SIGNATORY.match(following))
+        return quiet[index + 1] and bool(_SIGNATORY.fullmatch(inline or following))
 
     for index, block in enumerate(blocks[1:], start=1):
         if _ANNEX.match(block) or _DONE_AT.match(out[-1]):
@@ -447,7 +447,7 @@ def _split_run_in(blocks: list[str]) -> list[str]:
                 starts,
                 lambda: _heading_ahead(blocks[index + 1 :], last),
                 last,
-                lambda: signatory_after(index),
+                lambda inline: signatory_after(index, inline),
             )
         parts = list(signature) if signature else [rest]
         if start == 0 and len(parts) == 1:
@@ -486,7 +486,7 @@ def _run_in_signature(
     starts: frozenset[int],
     heading_later: Callable[[], bool],
     last: int,
-    signatory_later: Callable[[], bool],
+    signatory_later: Callable[[str], bool],
 ) -> tuple[str, str] | None:
     """Where a signature run into `rest`, the end of `block`, splits it, if anywhere.
 
@@ -510,13 +510,17 @@ def _run_in_signature(
     final = None
     for final in candidates:
         pass
-    if final is None or not _SIGNATURE.fullmatch(rest, final.end()):
+    if final is None:
         return None
     head, tail = rest[: final.start()], rest[final.end() :]
+    date_line, separator, name = tail.partition(" For the ")
+    inline = (separator + name).lstrip()
+    if not _SIGNATURE.fullmatch(date_line) or any(map(_is_prose_word, inline.split())):
+        return None
     at = end - len(tail)
     if any(s >= at for s in starts) or _ends_in_item_label(head):
         return None
-    if _RUN_IN.search(tail) or not signatory_later():
+    if _RUN_IN.search(tail) or not signatory_later(inline):
         return None
     return head, tail
 
@@ -562,7 +566,14 @@ def _quiet_from(blocks: list[str]) -> list[bool]:
     """For each index, whether the blocks from there to any annex are a signatory's
     lines or footnotes: no article, no "Done at", and, footnotes aside, no list item
     and no prose, a lowercase word of four letters or more. One extra entry, the end."""
-    annex = next((i for i, b in enumerate(blocks) if _ANNEX.match(b)), len(blocks))
+    annex = next(
+        (
+            i
+            for i, b in enumerate(blocks)
+            if _ANNEX.match(b) or (b.startswith("ANNEX ") and b.isupper())
+        ),
+        len(blocks),
+    )
     quiet = [True] * (len(blocks) + 1)
     for i in range(annex - 1, -1, -1):
         block = blocks[i]
