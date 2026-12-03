@@ -3612,3 +3612,38 @@ def test_two_grouping_terms_at_one_depth_keep_both_levels() -> None:
     assert kinds.count("subdivision") == 2, kinds
     eids = [a.akn_eid for a in anchors if a.kind == "subdivision"]
     assert len(set(eids)) == 2, eids
+
+
+@pytest.mark.parametrize(
+    ("instruction", "closing", "expected"),
+    [
+        ("تعدل المادة ٤٧ بالمادة التالية", "»", {"1", "2"}),
+        ("تعدل المادة ٤٨ بالمادة التالية", "»", {"1", "2", "47"}),
+        ("ترد إشارة إلى المادة ٤٧", "»", {"1", "2", "47"}),
+        ("تعدل المادة ٤٧ بالمادة التالية", "", {"1", "2", "47"}),
+    ],
+)
+def test_coverage_of_a_captioned_replacement(
+    instruction: str, closing: str, expected: set[str]
+) -> None:
+    from codify.pipeline.enrich.anchors import anchor_coverage
+
+    text = (
+        f"مادة ١ {instruction} :-\n\n«السجلات\nمادة ٤٧ تحفظ السجلات.{closing}"
+        "\n\nمادة ٢\nتاريخ النشر."
+    )
+    # Measure the source independently of any anchors supplied by the scanner.
+    assert anchor_coverage(text, [], _QANUN_CONFIG, "qanun", "article").expected == expected
+    if "47" not in expected:
+        anchors = scan_anchors(text, _qanun_regex(), country="xx", doctype="qanun")
+        assert anchor_coverage(text, anchors, _QANUN_CONFIG, "qanun", "article").ratio == 1.0
+    # Even an omitted host occurrence of the same number belongs in the denominator.
+    text += "\n\nمادة ٤٧\nمراجعة سنوية."
+    assert "47" in anchor_coverage(text, [], _QANUN_CONFIG, "qanun", "article").expected
+
+
+def test_closed_caption_does_not_hide_the_next_marker() -> None:
+    from codify.pipeline.enrich.anchors import anchor_coverage
+
+    text = "مادة ١ تعدل المادة ٩ بالنص التالي :\n«عنوان»\nمادة ٩\nالنص."
+    assert anchor_coverage(text, [], _QANUN_CONFIG, "qanun", "article").expected == {"1", "9"}

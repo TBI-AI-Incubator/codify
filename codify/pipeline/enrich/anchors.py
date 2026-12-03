@@ -4688,6 +4688,35 @@ def _line_start(text: str, offset: int) -> int:
     return text.rfind("\n", 0, offset) + 1
 
 
+def _captioned_replacement(
+    text: str, marker: int, number: str, country: str, triggers: Sequence[str]
+) -> bool:
+    """A caption opens a closed quotation immediately after a numbered amendment instruction."""
+    if not triggers or not number.isdecimal():
+        return False
+    # The scan discards the quoted marker before it can emit a quoted anchor.
+    # Bound the look-back to a caption and its introducing line.
+    start = max(0, marker - 480)
+    before = text[start:marker].rstrip()
+    lead, _, caption = before.rpartition("\n")
+    caption = caption.lstrip()
+    if not caption or caption[0] not in _CLOSERS_FOR_OPENER:
+        return False
+    lead = lead.rstrip().rpartition("\n")[2].rstrip(" \t-–—")
+    if not lead.endswith((":", "：")) or not any(phrase in lead for phrase in triggers):
+        return False
+    if not _names_number(lead, number):
+        return False
+    # An unclosed quotation, or one which ended within the caption, is
+    # insufficient evidence to discard a provision from expected coverage.
+    quoted, stray = _walk_quotes(text, country)
+    return (
+        quoted[marker]
+        and not stray[marker]
+        and not any(closer in caption[1:] for closer in _CLOSERS_FOR_OPENER[caption[0]])
+    )
+
+
 def _marker_numbers(
     text: str,
     config: JurisdictionConfig | None,
@@ -4776,6 +4805,7 @@ def _marker_numbers(
     # Approximation: numbering that restarts in a new scope collapses onto the
     # body's, so this is a floor against systemic drops. Single-provision gaps
     # belong to the anchor-count and cover-reconciliation validators.
+    triggers = config.amendments.trigger_phrases if config.amendments else ()
     distinct: set[str] = set()
     for m in pattern.finditer(text):
         if _partial_decimal_number(text, m):
@@ -4794,7 +4824,10 @@ def _marker_numbers(
             continue
         if _wrapped_sentence(text, m, kind, aliases):
             continue
-        distinct.add(_normalise_number(_repair_damaged_num(m)))
+        number = _normalise_number(_repair_damaged_num(m))
+        if _captioned_replacement(text, m.start(_group_name(kind)), number, config.code, triggers):
+            continue
+        distinct.add(number)
     return distinct | from_declared
 
 
