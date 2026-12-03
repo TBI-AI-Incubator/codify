@@ -1,4 +1,4 @@
-"""Index the configured primary classes for keyword retrieval."""
+"""Track primary class membership and keyword index preparation."""
 
 from alembic import op
 
@@ -19,6 +19,7 @@ def upgrade() -> None:
         "ALTER TABLE jurisdictions ADD COLUMN IF NOT EXISTS primary_index_ready "
         "boolean NOT NULL DEFAULT false"
     )
+    op.execute("ALTER TABLE jurisdictions ADD COLUMN IF NOT EXISTS primary_index_after_law uuid")
     op.execute(
         "ALTER TABLE provisions ADD COLUMN IF NOT EXISTS is_primary boolean NOT NULL DEFAULT false"
     )
@@ -64,6 +65,7 @@ def upgrade() -> None:
         LANGUAGE plpgsql AS $$
         BEGIN
             NEW.primary_index_ready := false;
+            NEW.primary_index_after_law := NULL;
             RETURN NEW;
         END $$
     """)
@@ -87,5 +89,6 @@ def downgrade() -> None:
         op.execute(f"DROP FUNCTION {trigger}()")
     op.execute("ALTER TABLE provisions DROP COLUMN is_primary")
     op.execute(
-        "ALTER TABLE jurisdictions DROP COLUMN primary_index_ready, DROP COLUMN primary_doctypes"
+        "ALTER TABLE jurisdictions DROP COLUMN primary_index_after_law, "
+        "DROP COLUMN primary_index_ready, DROP COLUMN primary_doctypes"
     )
