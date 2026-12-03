@@ -475,7 +475,7 @@ async def test_repair_locks_classification_before_replacing_provisions(
     statements.clear()
     await rederive_version_rows(session, version, xml)
     deletion = next(i for i, s in enumerate(statements) if "DELETE FROM provisions" in s)
-    assert any("FOR SHARE OF l, j" in s for s in statements[:deletion])
+    assert any("FOR KEY SHARE OF l FOR SHARE OF j" in s for s in statements[:deletion])
 
 
 async def test_exhausted_pool_returns_general_results_promptly() -> None:
@@ -517,3 +517,46 @@ async def test_migration_preserves_classes_for_absent_configuration(session: Asy
         text("SELECT primary_doctypes FROM jurisdictions WHERE code=:code"), {"code": code}
     )
     assert stored == ["statute"]
+
+
+async def test_repair_can_replace_rows_during_an_ingest_law_lock(session: AsyncSession) -> None:
+    from codify.pipeline.enrich.bluebell import parse_to_akn
+    from codify.storage.repository import rederive_version_rows
+
+    version = await _law(session, "xa", ["forest licence"])
+    await session.commit()
+    xml = parse_to_akn(
+        "BODY\n  SECTION 1\n    ARTICLE 1\n      Forest licence.",
+        country="xa",
+        doctype="act",
+        number="1",
+        date="2024-01-01",
+    )
+    async with AsyncSession(session.bind) as ingest:
+        await session.execute(text("SET LOCAL lock_timeout='250ms'"))
+        await session.execute(
+            text("SELECT id FROM versions WHERE id=:id FOR UPDATE"), {"id": version}
+        )
+        await ingest.execute(
+            text(
+                "SELECT id FROM laws WHERE id=(SELECT law_id FROM versions "
+                "WHERE id=:id) FOR NO KEY UPDATE"
+            ),
+            {"id": version},
+        )
+        await rederive_version_rows(session, version, xml)
+
+
+async def test_reclassification_waits_for_primary_membership_readers(session: AsyncSession) -> None:
+    from sqlalchemy.exc import DBAPIError
+
+    version = await _law(session, "xa", ["forest licence"])
+    await session.commit()
+    law = await session.scalar(text("SELECT law_id FROM versions WHERE id=:v"), {"v": version})
+    await session.execute(text("SELECT id FROM laws WHERE id=:law FOR KEY SHARE"), {"law": law})
+    async with AsyncSession(session.bind) as editor:
+        await editor.execute(text("SET LOCAL lock_timeout='250ms'"))
+        with pytest.raises(DBAPIError, match="lock timeout"):
+            await editor.execute(
+                text("UPDATE laws SET doctype='order' WHERE id=:law"), {"law": law}
+            )

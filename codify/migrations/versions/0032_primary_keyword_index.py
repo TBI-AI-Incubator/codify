@@ -28,7 +28,7 @@ def upgrade() -> None:
             SELECT l.doctype = ANY(j.primary_doctypes) INTO STRICT NEW.is_primary
             FROM versions v JOIN laws l ON l.id = v.law_id
             JOIN jurisdictions j ON j.id = l.jurisdiction_id
-            WHERE v.id = NEW.version_id FOR SHARE OF l, j;
+            WHERE v.id = NEW.version_id FOR KEY SHARE OF l FOR SHARE OF j;
             RETURN NEW;
         END $$
     """)
@@ -42,6 +42,7 @@ def upgrade() -> None:
         LANGUAGE plpgsql AS $$
         DECLARE member boolean;
         BEGIN
+            PERFORM id FROM laws WHERE id = NEW.id FOR UPDATE;
             SELECT NEW.doctype = ANY(primary_doctypes) INTO STRICT member
             FROM jurisdictions WHERE id = NEW.jurisdiction_id FOR SHARE;
             UPDATE provisions p SET is_primary = member

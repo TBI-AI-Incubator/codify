@@ -616,7 +616,7 @@ async def rederive_version_rows(session: AsyncSession, version_id: uuid.UUID, ak
     await session.execute(
         text(
             "SELECT l.id FROM laws l JOIN jurisdictions j ON j.id = l.jurisdiction_id "
-            "WHERE l.id = :law_id FOR SHARE OF l, j"
+            "WHERE l.id = :law_id FOR KEY SHARE OF l FOR SHARE OF j"
         ),
         {"law_id": version.law_id},
     )
