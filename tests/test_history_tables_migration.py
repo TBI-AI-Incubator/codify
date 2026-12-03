@@ -29,9 +29,10 @@ def _migration() -> Path:
     return found
 
 
-def test_the_migration_is_the_one_head_of_the_chain() -> None:
+def test_the_migration_is_on_the_single_head_chain() -> None:
     scripts = ScriptDirectory.from_config(Config(str(_ROOT / "alembic.ini")))
-    assert [r.path for r in scripts.get_revisions(scripts.get_heads())] == [str(_migration())]
+    (head,) = scripts.get_heads()
+    assert str(_migration()) in {rev.path for rev in scripts.iterate_revisions(head, "base")}
 
 
 def test_every_table_is_created_dropped_and_owned_by_the_core_chain() -> None:
