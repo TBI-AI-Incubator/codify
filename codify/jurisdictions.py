@@ -1890,7 +1890,11 @@ class JurisdictionConfig(BaseModel):
         description=("The instrument types the jurisdiction issues, keyed by doctype."),
     )
     primary_doctypes: list[str] = Field(
-        default_factory=list, description="Instrument types prioritised in jurisdiction searches."
+        default_factory=list,
+        description="Instrument types included in the primary legislation index.",
+    )
+    prefer_primary_laws: bool = Field(
+        default=False, description="Give primary laws priority in jurisdiction searches."
     )
     default_document_class: str = Field(
         default="act",

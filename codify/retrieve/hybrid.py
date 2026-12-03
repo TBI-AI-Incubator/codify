@@ -122,7 +122,9 @@ async def retrieve(
         session,
         query_vec=query_vec,
         query_text=query,
-        primary_doctypes=tuple(config.primary_doctypes) if config else (),
+        primary_doctypes=tuple(config.primary_doctypes)
+        if config and config.prefer_primary_laws
+        else (),
         version_ids=version_ids,
         k=k,
         candidate_pool=candidate_pool,

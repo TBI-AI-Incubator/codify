@@ -157,3 +157,21 @@ def test_primary_pool_keeps_one_provision_per_law() -> None:
     general = [(ids[-1], "s", "other", 0.07, laws[-1])]
     hits = _prefer_primary_laws(general, primary, 20)
     assert [row[0] for row in hits] == [ids[0], *ids[2:16], ids[-1], *ids[16:20]]
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+async def test_indexed_classes_require_ranking_opt_in(
+    mock_session: AsyncMock, mock_client: AsyncMock, enabled: bool
+) -> None:
+    from types import SimpleNamespace
+
+    config = SimpleNamespace(primary_doctypes=["statute"], prefer_primary_laws=enabled)
+    with (
+        patch("codify.retrieve.hybrid.try_load_config", return_value=config),
+        patch("codify.retrieve.hybrid.current_scope", new_callable=AsyncMock) as scope,
+        patch("codify.retrieve.hybrid.hybrid_search", new_callable=AsyncMock) as search,
+    ):
+        scope.return_value = CurrentScope(jurisdiction_ids=(uuid.uuid4(),))
+        search.return_value = []
+        await retrieve(mock_session, "q", embedding_client=mock_client, jurisdiction_code="xa")
+    assert search.await_args.kwargs["primary_doctypes"] == (("statute",) if enabled else ())
