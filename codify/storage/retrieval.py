@@ -20,6 +20,7 @@ from sqlalchemy import bindparam, select, text
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import TimeoutError as PoolTimeout
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from codify.quality.sentinels import DOTTED_PLACEHOLDER_PATTERN
@@ -349,7 +350,7 @@ def _prefer_primary_laws(general: list[_LawHit], primary: list[_LawHit], k: int)
             ranked.append(row)
         if len(ranked) == min(k, 20):
             break
-    if k > 20:
+    if len(ranked) < k:
         ids = {row[0] for row in ranked}
         ranked.extend(row for row in general if row[0] not in ids)
     return ranked[:k]
@@ -386,6 +387,8 @@ async def _pooled_primary(
     try:
         async with asyncio.timeout(max(0, deadline - time.monotonic())):
             async with AsyncSession(engine) as session:
+                async with asyncio.timeout(0.25):
+                    await session.connection()
                 await session.execute(text("SET TRANSACTION READ ONLY"))
                 await session.execute(text("SET LOCAL default_transaction_read_only = on"))
                 await session.execute(text("SET LOCAL hnsw.iterative_scan = 'relaxed_order'"))
@@ -397,7 +400,7 @@ async def _pooled_primary(
                     {"role": role, "path": path},
                 )
                 return await _bounded_primary(session, sql, params, prior_ms, deadline)
-    except TimeoutError:
+    except (TimeoutError, PoolTimeout):
         return None
 
 

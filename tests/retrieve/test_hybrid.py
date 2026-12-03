@@ -175,3 +175,12 @@ async def test_indexed_classes_require_ranking_opt_in(
         search.return_value = []
         await retrieve(mock_session, "q", embedding_client=mock_client, jurisdiction_code="xa")
     assert search.await_args.kwargs["primary_doctypes"] == (("statute",) if enabled else ())
+
+
+def test_general_provisions_fill_unused_slots() -> None:
+    from codify.storage.retrieval import _prefer_primary_laws
+
+    law = uuid.uuid4()
+    general = [(uuid.uuid4(), "s", "body", 0.03, law) for _ in range(20)]
+    assert _prefer_primary_laws(general, [], 20) == general
+    assert _prefer_primary_laws(general, [general[-1]], 20) == [general[-1], *general[:-1]]

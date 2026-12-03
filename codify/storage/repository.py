@@ -613,6 +613,13 @@ async def rederive_version_rows(session: AsyncSession, version_id: uuid.UUID, ak
     # rebuilds intra-document refs only, so cross-version resolution around a
     # repaired law is lost until a resolve-references pass runs.
     vid = version_id
+    await session.execute(
+        text(
+            "SELECT l.id FROM laws l JOIN jurisdictions j ON j.id = l.jurisdiction_id "
+            "WHERE l.id = :law_id FOR SHARE OF l, j"
+        ),
+        {"law_id": version.law_id},
+    )
     # A row with a publisher id, an applied flag or a date is an external overlay and is
     # kept even if its target disappears, except a dated row whose identity and date the
     # AKN still declares, which is replaced. A date the AKN no longer declares cannot be

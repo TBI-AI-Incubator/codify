@@ -28,7 +28,7 @@ def upgrade() -> None:
             SELECT l.doctype = ANY(j.primary_doctypes) INTO STRICT NEW.is_primary
             FROM versions v JOIN laws l ON l.id = v.law_id
             JOIN jurisdictions j ON j.id = l.jurisdiction_id
-            WHERE v.id = NEW.version_id FOR SHARE OF j, l;
+            WHERE v.id = NEW.version_id FOR SHARE OF l, j;
             RETURN NEW;
         END $$
     """)

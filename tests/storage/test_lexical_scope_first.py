@@ -453,3 +453,39 @@ async def test_primary_keyword_index_tracks_law_and_jurisdiction_changes(
         text("UPDATE jurisdictions SET primary_doctypes = '{}' WHERE code = :code"), {"code": code}
     )
     assert await membership(first) == {False}
+
+
+async def test_repair_locks_classification_before_replacing_provisions(
+    session: AsyncSession, statements: list[str]
+) -> None:
+    from codify.pipeline.enrich.bluebell import parse_to_akn
+    from codify.storage.repository import rederive_version_rows
+
+    version = await _law(session, "xa", ["forest licence"])
+    xml = parse_to_akn(
+        "BODY\n  SECTION 1\n    ARTICLE 1\n      Forest licence.",
+        country="xa",
+        doctype="act",
+        number="1",
+        date="2024-01-01",
+    )
+    statements.clear()
+    await rederive_version_rows(session, version, xml)
+    deletion = next(i for i, s in enumerate(statements) if "DELETE FROM provisions" in s)
+    assert any("FOR SHARE OF l, j" in s for s in statements[:deletion])
+
+
+async def test_exhausted_pool_returns_general_results_promptly() -> None:
+    import asyncio
+    import time
+
+    engine = create_async_engine(postgres_url(), pool_size=1, max_overflow=0)
+    try:
+        async with engine.connect():
+            async with asyncio.timeout(1.5):
+                result = await retrieval._pooled_primary(
+                    engine, "SELECT 1", {}, 0, time.monotonic() + 8, "none", "public"
+                )
+            assert result is None
+    finally:
+        await engine.dispose()
