@@ -2127,3 +2127,17 @@ def test_np_wrapped_marker_is_only_emitted_once() -> None:
     point = _list_item("<NO.ITEM>(a)</NO.ITEM><NP><P>(a) the lamps.</P></NP>")
     assert point.findtext(f"{AKN}num") == "(a)"
     assert _sequence(point) == ["the lamps."]
+
+
+def test_a_placed_annex_table_reserves_its_number() -> None:
+    out = formex_to_akn4eu(
+        _annex(
+            "<CONTENTS><ARTICLE><PARAG><ALINEA><LIST><ITEM><NP><TXT>Rates:</TXT>"
+            f"<P>{_ANNEX_ITEM_TABLE}</P></NP></ITEM></LIST></ALINEA></PARAG>"
+            "<TBL><CORPUS><ROW><CELL>Later</CELL></ROW></CORPUS></TBL></ARTICLE></CONTENTS>"
+        )
+    )
+    root = etree.fromstring(out.encode())
+    (row,) = root.iter(f"{AKN}tr")
+    assert "".join(row.itertext()) == "Later"
+    assert row.get("eId") == "att_1__table_2__tbl__tr_1"

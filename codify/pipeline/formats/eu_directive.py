@@ -1898,7 +1898,10 @@ def _emit_annex_child(
         # article or division would flatten into paragraph text. One a list
         # item or a quote already holds in place is not repeated.
         for nested in child.iter("TBL"):
-            if nested not in placed:
+            if nested in placed:
+                # Reserve its old annex number so later citations keep their targets.
+                counts["table"] = counts.get("table", 0) + 1
+            else:
                 _emit_table(nested, out, prefix, counts, provenance)
     elif local in {"TBL", "TABLE"}:
         _emit_table(child, out, prefix, counts, provenance)
