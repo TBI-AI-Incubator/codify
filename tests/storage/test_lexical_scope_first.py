@@ -451,36 +451,69 @@ async def test_primary_keyword_index_tracks_law_and_jurisdiction_changes(
 
 @pytest.mark.parametrize("scope_first", [True, False])
 async def test_prepared_index_returns_primary_law(
-    session: AsyncSession, statements: list[str], monkeypatch: pytest.MonkeyPatch, scope_first: bool
+    session: AsyncSession,
+    statements: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    scope_first: bool,
 ) -> None:
     code = f"q{uuid.uuid4().hex[:5]}"
     await _law(session, code, ["forest licence"], doctype="order")
     await session.execute(
-        text("UPDATE jurisdictions SET primary_doctypes=ARRAY['statute'] WHERE code=:code"),
+        text(
+            "UPDATE jurisdictions SET primary_doctypes=ARRAY['statute'] WHERE code=:code"
+        ),
         {"code": code},
     )
     primary = await _law(session, code, ["forest licence"], doctype="statute")
-    await session.execute(text(
-        "CREATE INDEX provisions_primary_bm25_idx ON provisions USING bm25(search_tokens) "
-        "WITH (text_config='simple',k1=1.6,b=0.5) WHERE is_primary"
-    ))
-    await session.execute(text("UPDATE jurisdictions SET primary_index_ready=true WHERE code=:code"),
-                          {"code": code})
+    await session.execute(
+        text(
+            "CREATE INDEX provisions_primary_bm25_idx ON provisions USING bm25(search_tokens) "
+            "WITH (text_config='simple',k1=1.6,b=0.5) WHERE is_primary"
+        )
+    )
+    await session.execute(
+        text("UPDATE jurisdictions SET primary_index_ready=true WHERE code=:code"),
+        {"code": code},
+    )
     monkeypatch.setattr(retrieval, "SCOPE_FIRST_MAX_ROWS", 100 if scope_first else 0)
     scope = await current_scope(session, jurisdictions=(code,))
-    rows = await hybrid_search(session, query_vec=[1.0]*768, query_text="forest licence",
-                               version_ids=scope, k=20, candidate_pool=50, rrf_k=60,
-                               model_id="fixture", primary_doctypes=("statute",))
-    assert any("to_bm25query" in sql and "'provisions_primary_bm25_idx'" in sql
-               for sql in statements)
-    assert rows and await session.scalar(text("SELECT version_id FROM provisions WHERE id=:id"),
-                                         {"id": rows[0][0]}) == primary
-    await session.execute(text("UPDATE jurisdictions SET primary_index_after_law=:cursor WHERE code=:code"),
-                          {"code": code, "cursor": uuid.uuid4()})
-    cleared = (await session.execute(
-        text("UPDATE jurisdictions SET primary_doctypes='{}' WHERE code=:code "
-             "RETURNING primary_index_ready,primary_index_after_law"), {"code": code}
-    )).one()
+    rows = await hybrid_search(
+        session,
+        query_vec=[1.0] * 768,
+        query_text="forest licence",
+        version_ids=scope,
+        k=20,
+        candidate_pool=50,
+        rrf_k=60,
+        model_id="fixture",
+        primary_doctypes=("statute",),
+    )
+    assert any(
+        "to_bm25query" in sql and "'provisions_primary_bm25_idx'" in sql
+        for sql in statements
+    )
+    assert (
+        rows
+        and await session.scalar(
+            text("SELECT version_id FROM provisions WHERE id=:id"), {"id": rows[0][0]}
+        )
+        == primary
+    )
+    await session.execute(
+        text(
+            "UPDATE jurisdictions SET primary_index_after_law=:cursor WHERE code=:code"
+        ),
+        {"code": code, "cursor": uuid.uuid4()},
+    )
+    cleared = (
+        await session.execute(
+            text(
+                "UPDATE jurisdictions SET primary_doctypes='{}' WHERE code=:code "
+                "RETURNING primary_index_ready,primary_index_after_law"
+            ),
+            {"code": code},
+        )
+    ).one()
     assert tuple(cleared) == (False, None)
 
 
