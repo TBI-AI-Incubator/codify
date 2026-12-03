@@ -305,7 +305,8 @@ Each law has one current version: among versions with no parent, the latest expr
 | List a law's versions | **Available**: `GET /laws/{law_id}`, `GET /laws/{law_id}/versions`, MCP `get_law`; responses do not mark current or parent |
 | Read one version | **Available**: `GET /versions/{version_id}`, and `?v=` in the web reader |
 | Mark quoted amendment text during ingest | **Available**: part of `codify ingest-one` |
-| State of each provision on a date | **Library only**: `effects_for_version` and `codify.timeline.state_at` |
+| Read the latest stored text on a date | **Available**: MCP `get_version_state`; it reads the dated publisher text valid that day and reports the nearest boundaries for a gap |
+| State of each provision from amendment effects | **Library only**: `effects_for_version` and `codify.timeline.state_at` |
 | Amendment history of a law or provision | **Library only**: `law_amendment_history`, `amendment_history` in `codify.storage` |
 | Fetch a publisher's amendment effects | **Library only**: `codify.acquisition.effects` reads the `gb` and `eu` public feeds as `FeedEffect` records; nothing in the core stores them |
 | Correct or replace a stored text | **Library only**: the three correction calls under [What can go wrong](#what-can-go-wrong) |
@@ -313,6 +314,8 @@ Each law has one current version: among versions with no parent, the latest expr
 | Work out from an amending act's wording which provisions it changes | **Not in the core** |
 | Compare the structure of two versions | **Available**: `python -m codify.akn.structure_diff` |
 | Show a law at a date, or two versions' textual differences, in the web app | **Not in the core** |
+
+For a law without dated history, `get_version_state` returns the latest stored expression on or before the date and its later recorded effects. If none exists, it returns an error.
 
 :::note[On the hosted Platform]
 The hosted Platform adds a tamper-evident trail of who read and changed what.

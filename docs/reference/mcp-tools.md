@@ -59,6 +59,18 @@ One version by id. Returns its expression URI, language, dates and quality grade
 
 Returns a JSON object.
 
+## `get_version_state`
+
+Returns the dated publisher text in force on a date, or the nearest text boundaries across a gap. For laws without dated history, returns the latest stored expression on or before the date. The `basis` field identifies the source and `language` identifies the text served. A dated text includes `valid_from` (inclusive), `valid_to` (exclusive or null), `source_ref` and `official`. A gap returns null text and language, with `previous_valid_to` and `next_valid_from` where known. Effects come from the linked version when available.
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `law_id` | string | required | Law id, as returned by `list_laws`. |
+| `as_at` | string | required | Date to read as of, in ISO 8601 format (YYYY-MM-DD). |
+| `language` | string or null | `null` | ISO 639-3 language. If unset, uses the law's base language. |
+
+Returns a JSON object.
+
 ## `list_jurisdictions`
 
 Every jurisdiction this installation carries a configuration for. Returns code, name and languages for each.

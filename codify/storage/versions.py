@@ -6,12 +6,13 @@ import copy
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import date
 from types import EllipsisType
 from typing import Any
 
 from lxml import etree
 from pgvector.sqlalchemy import HALFVEC
-from sqlalchemy import ARRAY, TextClause, bindparam, func, select, text
+from sqlalchemy import ARRAY, RowMapping, TextClause, bindparam, func, select, text
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -126,6 +127,62 @@ async def latest_version_for_law(
 
 
 _VERSION_LINEAGE_DEPTH = 100
+
+
+async def version_as_at(
+    session: AsyncSession,
+    law_id: uuid.UUID,
+    as_at: date,
+    language: str | None = None,
+) -> Version | None:
+    """Latest stored expression on or before `as_at`, preferring `language` and
+    otherwise using the law's base language. A future expression is never used."""
+    winner = current_version_sql(
+        ":law_id", allow_future=False, as_at=":as_at", language=bool(language)
+    )
+    stmt = select(Version).where(Version.id == text(winner))
+    params: dict[str, Any] = {"law_id": law_id, "as_at": as_at}
+    if language:
+        params["language"] = language
+    return (await session.execute(stmt, params)).scalar_one_or_none()
+
+
+async def version_state_as_at(
+    session: AsyncSession, law_id: uuid.UUID, as_at: date, language: str | None = None
+) -> RowMapping | Version | None:
+    """Read the publisher window, or use stored versions when the law has no dated history."""
+    result = await session.execute(
+        text(
+            f"""
+            WITH spans AS NOT MATERIALIZED (
+                SELECT d.* FROM dated_expressions d
+                JOIN history_works w ON w.id = d.work_id WHERE w.law_id = :law_id
+            ), base AS (
+                SELECT {_base_language_sql(":law_id")} AS language
+            ), texts AS NOT MATERIALIZED (
+                SELECT spans.* FROM spans CROSS JOIN base
+                WHERE variant = '' AND derivation = 'publisher_text'
+                AND akn_xml IS NOT NULL
+                AND (base.language IS NULL OR spans.language IN (base.language, :language))
+            )
+            SELECT chosen.*, (SELECT max(valid_to) FROM texts WHERE valid_to <= :on_date)
+                    AS previous_valid_to,
+                (SELECT min(valid_from) FROM texts WHERE valid_from > :on_date) AS next_valid_from
+            FROM (SELECT 1 WHERE EXISTS (SELECT FROM spans)) present
+            LEFT JOIN LATERAL (
+                SELECT language, valid_from, valid_to, source_ref, official, akn_xml, version_id
+                FROM texts WHERE valid_from <= :on_date
+                    AND (valid_to IS NULL OR valid_to > :on_date)
+                ORDER BY (language = :language) DESC, language, valid_from DESC, work_id LIMIT 1
+            ) chosen ON true
+            """  # noqa: S608
+        ),
+        {"law_id": law_id, "language": language, "on_date": as_at},
+    )
+    dated = result.mappings().one_or_none()
+    if dated is not None:
+        return dated
+    return await version_as_at(session, law_id, as_at, language)
 
 
 async def version_lineage(session: AsyncSession, version_id: uuid.UUID) -> list[Version]:
@@ -775,6 +832,7 @@ __all__ = [
     "latest_versions_for_jurisdiction",
     "latest_versions_global",
     "list_versions",
+    "version_as_at",
     "mark_version_acquis_chapter",
     "mark_version_embedded",
     "scope_filter",

@@ -6,6 +6,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from datetime import date
 from typing import Annotated, Any
 
 from mcp.server.mcpserver import MCPServer
@@ -29,6 +30,7 @@ TOOL_NAMES = frozenset(
         "list_laws",
         "get_law",
         "get_version",
+        "get_version_state",
         "list_jurisdictions",
         "get_jurisdiction",
         "compare_versions",
@@ -284,6 +286,105 @@ def create_server(
             out["akn_xml"] = row.akn_xml[:xml_cap]
             out["akn_xml_truncated"] = len(row.akn_xml) > xml_cap
         return out
+
+    @server.tool(
+        description="Returns the dated publisher text in force on a date, or the nearest text "
+        "boundaries across a gap. For laws without dated history, returns the latest "
+        "stored expression on or before the date. The `basis` field identifies the "
+        "source and `language` identifies the text served. A dated text includes "
+        "`valid_from` (inclusive), `valid_to` (exclusive or null), `source_ref` and "
+        "`official`. A gap returns null text and language, with `previous_valid_to` "
+        "and `next_valid_from` where known. Effects come from the linked version "
+        "when available."
+    )
+    async def get_version_state(
+        law_id: Annotated[str, Field(description="Law id, as returned by `list_laws`.")],
+        as_at: Annotated[
+            str,
+            Field(description="Date to read as of, in ISO 8601 format (YYYY-MM-DD)."),
+        ],
+        language: Annotated[
+            str | None,
+            Field(description="ISO 639-3 language. If unset, uses the law's base language."),
+        ] = None,
+    ) -> dict[str, Any]:
+        from codify.storage import effects_for_version
+        from codify.storage.laws import get_law_with_jurisdiction
+        from codify.storage.models import Version
+        from codify.storage.versions import version_state_as_at
+
+        key = _id(law_id, "law")
+        try:
+            as_at_date = date.fromisoformat(as_at)
+        except ValueError:
+            raise ToolError(f"{as_at!r} is not a date in YYYY-MM-DD format") from None
+        if as_at_date.isoformat() != as_at:
+            raise ToolError(f"{as_at!r} is not a date in YYYY-MM-DD format")
+
+        async with sessions() as session:
+            found = await get_law_with_jurisdiction(session, key)
+            if found is None:
+                raise ToolError(f"no law {law_id}")
+            law, jurisdiction = found
+            version = await version_state_as_at(session, key, as_at_date, language=language)
+            if version is None:
+                raise ToolError(f"no stored version of law {law_id} on or before {as_at}")
+            if isinstance(version, Version):
+                metadata = {
+                    "basis": "stored_version",
+                    "text_basis": "latest stored expression dated on or before as_at",
+                    "language": version.language,
+                    "version": _version_json(version),
+                }
+                xml = version.akn_xml
+                version_id = version.id
+            else:
+                xml = version["akn_xml"]
+                version_id = version["version_id"]
+                metadata = {
+                    "basis": "dated_publisher_text",
+                    "text_basis": "dated publisher text"
+                    if xml is not None
+                    else "no publisher text held for this date",
+                    **{
+                        k: version[k]
+                        for k in (
+                            "language",
+                            "valid_from",
+                            "valid_to",
+                            "source_ref",
+                            "official",
+                            "previous_valid_to",
+                            "next_valid_from",
+                        )
+                    },
+                }
+            effects = await effects_for_version(session, version_id) if version_id else []
+
+        upcoming_effects = [
+            {
+                "target_eid": effect.target_akn_wid,
+                "action": effect.akn_action,
+                "in_force_date": effect.in_force_date.isoformat() if effect.in_force_date else None,
+                "applied": effect.applied,
+            }
+            for effect in effects
+            if effect.in_force_date is None or effect.in_force_date > as_at_date
+        ]
+        return {
+            "law": {
+                "id": str(law.id),
+                "title": law.title,
+                "work_uri": law.frbr_work_uri,
+                "jurisdiction": jurisdiction,
+            },
+            "as_at": as_at_date.isoformat(),
+            **metadata,
+            "akn_xml": xml[:xml_cap] if xml is not None else None,
+            "akn_xml_length": len(xml or ""),
+            "akn_xml_truncated": len(xml or "") > xml_cap,
+            "upcoming_effects": upcoming_effects,
+        }
 
     @server.tool(
         description="Every jurisdiction this installation carries a configuration for. "
