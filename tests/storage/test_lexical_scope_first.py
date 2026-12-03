@@ -597,3 +597,38 @@ async def test_reclassification_waits_for_primary_membership_readers(session: As
             await editor.execute(
                 text("UPDATE laws SET doctype='order' WHERE id=:law"), {"law": law}
             )
+
+
+async def test_reference_refresh_waits_before_locking_provisions(
+    session: AsyncSession, statements: list[str]
+) -> None:
+    from sqlalchemy.exc import DBAPIError
+
+    from codify.akn.io import parse_akn
+    from codify.pipeline.enrich.bluebell import parse_to_akn
+    from codify.storage.refresh_refs import refresh_references_for_version
+
+    xml = parse_to_akn(
+        "BODY\n  SECTION 1\n    Register.",
+        country="xa",
+        doctype="act",
+        number=uuid.uuid4().hex[:10],
+        date="2024-01-01",
+    )
+    version = await save_document(
+        session, parse_akn(xml), jurisdiction_code="xa", law_title="Register", akn_xml=xml
+    )
+    await session.commit()
+    async with AsyncSession(session.bind) as editor:
+        await editor.execute(
+            text(
+                "SELECT l.id FROM laws l JOIN versions v ON v.law_id=l.id "
+                "WHERE v.id=:id FOR UPDATE OF l"
+            ),
+            {"id": version},
+        )
+        await session.execute(text("SET LOCAL lock_timeout='250ms'"))
+        statements.clear()
+        with pytest.raises(DBAPIError, match="lock timeout"):
+            await refresh_references_for_version(session, version)
+        assert not any("FROM provisions" in sql for sql in statements)
