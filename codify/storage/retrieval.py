@@ -9,15 +9,20 @@ silently.
 
 from __future__ import annotations
 
+import asyncio
+import time
 import uuid
 from dataclasses import replace
+from datetime import date
 from typing import Any
 
 from pydantic import BaseModel
 from sqlalchemy import bindparam, select, text
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import TimeoutError as PoolTimeout
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from codify.quality.sentinels import DOTTED_PLACEHOLDER_PATTERN
 from codify.search import tokenise
@@ -91,9 +96,9 @@ _HYBRID_TEMPLATE = """
       FROM (SELECT id, rn FROM fts UNION ALL SELECT id, rn FROM vec) t
       GROUP BY id
     )
-    SELECT p.id, p.akn_eid, p.text, fused.rrf_score
+    SELECT p.id, p.akn_eid, p.text, fused.rrf_score{law_id}
     FROM fused
-    JOIN provisions p ON p.id = fused.id
+    JOIN provisions p ON p.id = fused.id {law_join}
     ORDER BY fused.rrf_score DESC, fused.id
     LIMIT :k
 """
@@ -159,20 +164,32 @@ def _hybrid_sql(
     partitioned: bool = True,
     scope_first: bool = False,
     include_drafts: bool = False,
+    with_law: bool = False,
+    primary_index: bool = False,
 ) -> tuple[str, dict[str, Any]]:
     fts_join, fts_pred, params = scope_filter(
         scope, "p.version_id", enacted_ids_only=not include_drafts
     )
     match = _LEXICAL_MATCH.format(eligible=_searchable("p"))
+    score = _SCORE
+    if primary_index:
+        match += " AND p.is_primary"
+        score = "search_tokens <@> to_bm25query(:query_tokens, 'provisions_primary_bm25_idx')"
     rows = f"FROM provisions p {fts_join} WHERE {fts_pred} AND {match}"
     if scope_first:
         # Materialised, so no ordered index scan can stand in for reading the scope.
         in_scope = f"in_scope AS MATERIALIZED (SELECT p.id, p.search_tokens {rows}),\n    "
-        lexical = f"SELECT id, {_SCORE} AS score FROM in_scope"  # noqa: S608
+        lexical = f"SELECT id, {score} AS score FROM in_scope"  # noqa: S608
     else:
-        in_scope, lexical = "", f"SELECT p.id, p.{_SCORE} AS score {rows}"
+        in_scope, lexical = "", f"SELECT p.id, p.{score} AS score {rows}"
     body, dense_params = _dense_body(scope, partitioned, include_drafts)
-    sql = _HYBRID_TEMPLATE.format(in_scope=in_scope, lexical=lexical, dense_body=body)
+    sql = _HYBRID_TEMPLATE.format(
+        in_scope=in_scope,
+        lexical=lexical,
+        dense_body=body,
+        law_id=", v.law_id" if with_law else "",
+        law_join="JOIN versions v ON v.id = p.version_id" if with_law else "",
+    )
     return sql, params | dense_params
 
 
@@ -318,6 +335,82 @@ async def _dense_only(
     return [(row[0], row[1], row[2], float(row[3])) for row in result.all()]
 
 
+_LawHit = tuple[uuid.UUID, str, str, float, uuid.UUID]
+
+
+def _prefer_primary_laws(general: list[_LawHit], primary: list[_LawHit], k: int) -> list[_LawHit]:
+    first: dict[uuid.UUID, _LawHit] = {}
+    for row in primary:
+        first.setdefault(row[4], row)
+    by_law = list(first.values())
+    seen: set[uuid.UUID] = set()
+    ranked = []
+    for row in [*by_law[:15], *general[:20], *by_law[15:]]:
+        if row[0] not in seen:
+            seen.add(row[0])
+            ranked.append(row)
+        if len(ranked) == min(k, 20):
+            break
+    if k > 20:
+        ids = {row[0] for row in ranked}
+        ranked.extend(row for row in general if row[0] not in ids)
+    return ranked[:k]
+
+
+async def _bounded_primary(
+    session: AsyncSession, sql: str, params: dict[str, Any], prior_ms: int, deadline: float
+) -> list[_LawHit] | None:
+    remaining = min(int((deadline - time.monotonic()) * 1000), prior_ms or 8000)
+    if remaining <= 0:
+        return None
+    timeout_sql = text("SELECT set_config('statement_timeout', :ms, true)")
+    try:
+        async with session.begin_nested():
+            await session.execute(timeout_sql, {"ms": str(remaining)})
+            result = await session.execute(scoped_text(sql, params), params)
+            await session.execute(timeout_sql, {"ms": str(prior_ms)})
+        return [(r[0], r[1], r[2], float(r[3]), r[4]) for r in result]
+    except DBAPIError as exc:
+        if getattr(exc.orig, "sqlstate", None) == "57014" and "statement timeout" in str(exc.orig):
+            return None
+        raise
+
+
+async def _pooled_primary(
+    engine: AsyncEngine,
+    sql: str,
+    params: dict[str, Any],
+    prior_ms: int,
+    deadline: float,
+    role: str,
+    path: str,
+    zone: str,
+    today: date,
+) -> list[_LawHit] | None:
+    try:
+        async with asyncio.timeout(max(0, deadline - time.monotonic())):
+            async with AsyncSession(engine) as session:
+                async with asyncio.timeout(0.25):
+                    await session.connection()
+                await session.execute(text("SET TRANSACTION READ ONLY"))
+                await session.execute(text("SET LOCAL default_transaction_read_only = on"))
+                await session.execute(text("SET LOCAL hnsw.iterative_scan = 'relaxed_order'"))
+                settings = await session.execute(
+                    text(
+                        "SELECT set_config('role', :role, true), "
+                        "set_config('search_path', :path, true), "
+                        "set_config('TimeZone', :zone, true), "
+                        "timezone(:zone, transaction_timestamp())::date"
+                    ),
+                    {"role": role, "path": path, "zone": zone},
+                )
+                if settings.one()[3] != today:
+                    return None
+                return await _bounded_primary(session, sql, params, prior_ms, deadline)
+    except (TimeoutError, PoolTimeout):
+        return None
+
+
 async def hybrid_search(
     session: AsyncSession,
     *,
@@ -331,6 +424,7 @@ async def hybrid_search(
     akn_type: str | None = None,
     include_non_normative: bool = False,
     include_drafts: bool = False,
+    primary_doctypes: tuple[str, ...] = (),
 ) -> list[tuple[uuid.UUID, str, str, float]]:
     """RRF-fused dense + BM25.
 
@@ -341,6 +435,7 @@ async def hybrid_search(
     Normative only unless `include_non_normative`: an elucidation cannot be a
     legal basis, so it does not compete with law for a first page. On the flag
     alone, never on where a provision sits, because a normative annex is law."""
+    deadline = time.monotonic() + 8
     scope = version_ids
     if include_drafts and isinstance(scope, CurrentScope):
         scope = replace(scope, include_drafts=True)
@@ -370,14 +465,17 @@ async def hybrid_search(
             include_drafts,
         )
     scope_first = await _reads_scope_first(session, scope)
-    sql, params = _hybrid_sql(scope, jurisdiction_ids is not None, scope_first, include_drafts)
+    prefer_primary = bool(primary_doctypes) and isinstance(scope, CurrentScope)
+    sql, params = _hybrid_sql(
+        scope, jurisdiction_ids is not None, scope_first, include_drafts, with_law=prefer_primary
+    )
     params |= {
         "query_vec": query_vec,
         "query_tokens": " ".join(tokens),
         # ORed: the tokens span every language in the searched set, so an
         # AND would demand one language's stem and another's at once.
         "query_match": " | ".join(tokens),
-        "k": k,
+        "k": max(k, 20) if prefer_primary else k,
         "pool": candidate_pool,
         "rrf_k": rrf_k,
         "model_id": model_id,
@@ -386,8 +484,59 @@ async def hybrid_search(
     }
     if jurisdiction_ids is not None:
         params["jurisdiction_ids"] = jurisdiction_ids
-    result = await session.execute(scoped_text(sql, params), params)
-    return [(row[0], row[1], row[2], float(row[3])) for row in result.all()]
+    if not prefer_primary or not isinstance(scope, CurrentScope):
+        result = await session.execute(scoped_text(sql, params), params)
+        return [(r[0], r[1], r[2], float(r[3])) for r in result]
+
+    prior, shareable, role, path, zone, today, indexed = (
+        await session.execute(
+            text(
+                "SELECT setting::integer, pg_current_xact_id_if_assigned() IS NULL "
+                "AND current_setting('transaction_isolation') = 'read committed', "
+                "current_setting('role'), current_setting('search_path'), "
+                "current_setting('TimeZone'), CURRENT_DATE, "
+                "EXISTS (SELECT FROM pg_index WHERE "
+                "indexrelid=to_regclass('provisions_primary_bm25_idx') "
+                "AND indisvalid) AND COALESCE((SELECT bool_and(j.primary_index_ready "
+                "AND CAST(:requested AS text[]) <@ j.primary_doctypes) "
+                "FROM jurisdictions j WHERE j.id = ANY(CAST(:jids AS uuid[]))), false) "
+                "FROM pg_settings WHERE name = 'statement_timeout'"
+            ),
+            {"requested": list(primary_doctypes), "jids": list(scope.jurisdiction_ids or ())},
+        )
+    ).one()
+    primary_sql, narrowed = _hybrid_sql(
+        replace(scope, primary_doctypes=primary_doctypes),
+        jurisdiction_ids is not None,
+        scope_first,
+        include_drafts,
+        with_law=True,
+        primary_index=indexed,
+    )
+    narrowed = params | narrowed | {"k": 100, "pool": 50}
+    task = None
+    if shareable and isinstance(session.bind, AsyncEngine):
+        task = asyncio.create_task(
+            _pooled_primary(
+                session.bind, primary_sql, narrowed, prior, deadline, role, path, zone, today
+            )
+        )
+    try:
+        result = await session.execute(scoped_text(sql, params), params)
+        general = [(r[0], r[1], r[2], float(r[3]), r[4]) for r in result]
+        if not general:
+            return []
+        primary = (
+            await task
+            if task is not None
+            else await _bounded_primary(session, primary_sql, narrowed, prior, deadline)
+        )
+    finally:
+        if task is not None:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+    ordered = general[:k] if primary is None else _prefer_primary_laws(general, primary, k)
+    return [(pid, eid, body, score) for pid, eid, body, score, _ in ordered]
 
 
 class ProvisionContext(BaseModel):

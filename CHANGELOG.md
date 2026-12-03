@@ -47,6 +47,9 @@ Breaks:
 
 New, additive:
 
+- Jurisdictions can classify primary instrument types for keyword indexing and
+  opt into giving distinct primary laws priority in search results.
+
 - A dated statute book: the tables `history_works`, `publisher_texts`,
   `dated_expressions`, `provision_intervals`, `provision_links` and
   `history_withdrawals`, and `codify.history.build.build_work`, a pure function

@@ -25,6 +25,8 @@ Accepts unknown keys and keeps them.
 | `languages` | list of string | required | Languages of the jurisdiction's texts, as ISO 639-3 codes. Where there is only one, it is used for a document whose language is not detected. |
 | `authoritative_language` | string or null | `null` | The language whose text is legally authoritative, used when a document's own language cannot be detected. |
 | `document_classes` | map of string to [DocumentClass](#documentclass) | `{}` | The instrument types the jurisdiction issues, keyed by doctype. |
+| `primary_doctypes` | list of string | `[]` | Instrument types included in the primary legislation index. |
+| `prefer_primary_laws` | boolean | `false` | Give primary laws priority in jurisdiction searches. |
 | `default_document_class` | string | `"act"` | The doctype used when no classification rule matches. It must be a key of `document_classes`. |
 | `frbr` | [FrbrConfig](#frbrconfig) or null | `null` | How the jurisdiction's FRBR URIs are minted. |
 | `numbering` | [NumberingConfig](#numberingconfig) or null | `null` | How instruments are numbered and cited. |

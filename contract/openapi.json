@@ -2667,6 +2667,20 @@
             "title": "Pool Excluded Refers To",
             "type": "array"
           },
+          "prefer_primary_laws": {
+            "default": false,
+            "description": "Give primary laws priority in jurisdiction searches.",
+            "title": "Prefer Primary Laws",
+            "type": "boolean"
+          },
+          "primary_doctypes": {
+            "description": "Instrument types included in the primary legislation index.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Primary Doctypes",
+            "type": "array"
+          },
           "public_reference": {
             "default": false,
             "description": "True where the config ships in the open core. Defaults to false, so a jurisdiction joins the open set only by a deliberate edit.",

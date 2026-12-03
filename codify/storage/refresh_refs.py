@@ -50,6 +50,12 @@ async def refresh_references_for_version(
     then resolve. `client=None` runs the deterministic passes only. Not purely
     additive: resolution is re-derived, so links to since-removed laws regress
     to dangling."""
+    await session.execute(
+        select(Law.id)
+        .join(Version, Version.law_id == Law.id)
+        .where(Version.id == version_id)
+        .with_for_update(of=Law, read=True, key_share=True)
+    )
     row = (
         await session.execute(
             select(Version.akn_xml, Law.doctype, Jurisdiction.code)

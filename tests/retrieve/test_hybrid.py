@@ -105,6 +105,7 @@ async def test_a_preferred_language_resolves_ids(
     )
     assert mock_hybrid.await_args is not None
     assert mock_hybrid.await_args.kwargs["version_ids"] == vids
+    assert mock_hybrid.await_args.kwargs["primary_doctypes"] == ()
 
 
 @patch("codify.retrieve.hybrid.hybrid_search", new_callable=AsyncMock)
@@ -146,3 +147,54 @@ async def test_empty_resolution_short_circuits_embedding(
     )
     assert matches == []
     mock_client.embed_one.assert_not_awaited()
+
+
+def test_primary_pool_keeps_one_provision_per_law() -> None:
+    from codify.storage.retrieval import _prefer_primary_laws
+
+    ids = [uuid.uuid4() for _ in range(34)]
+    laws = [uuid.uuid4() for _ in range(32)]
+    primary = [(pid, "s", "primary", 0.05, law) for pid, law in zip(ids, [laws[0], *laws])]
+    general = [(ids[-1], "s", "other", 0.07, laws[-1])]
+    hits = _prefer_primary_laws(general, primary, 20)
+    assert [row[0] for row in hits] == [ids[0], *ids[2:16], ids[-1], *ids[16:20]]
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+async def test_indexed_classes_require_ranking_opt_in(
+    mock_session: AsyncMock, mock_client: AsyncMock, enabled: bool
+) -> None:
+    from types import SimpleNamespace
+
+    config = SimpleNamespace(primary_doctypes=["statute"], prefer_primary_laws=enabled)
+    with (
+        patch("codify.retrieve.hybrid.try_load_config", return_value=config),
+        patch("codify.retrieve.hybrid.current_scope", new_callable=AsyncMock) as scope,
+        patch("codify.retrieve.hybrid.hybrid_search", new_callable=AsyncMock) as search,
+    ):
+        scope.return_value = CurrentScope(jurisdiction_ids=(uuid.uuid4(),))
+        search.return_value = []
+        await retrieve(mock_session, "q", embedding_client=mock_client, jurisdiction_code="xa")
+    assert search.await_args.kwargs["primary_doctypes"] == (("statute",) if enabled else ())
+
+
+def test_general_provisions_fill_unused_slots() -> None:
+    from codify.storage.retrieval import _prefer_primary_laws
+
+    law = uuid.uuid4()
+    general = [(uuid.uuid4(), "s", "body", 0.03, law) for _ in range(20)]
+    assert _prefer_primary_laws(general, [], 20) == general
+    assert _prefer_primary_laws(general, [general[-1]], 20) == [general[-1], *general[:-1]]
+
+
+def test_general_matches_preserve_relevance_after_primary_slots() -> None:
+    from codify.storage.retrieval import _prefer_primary_laws
+
+    first, second = uuid.uuid4(), uuid.uuid4()
+    general = [
+        (uuid.uuid4(), "s", "body", score, law)
+        for score, law in [(0.09, first), (0.08, first), (0.07, second)]
+    ]
+    primary = (uuid.uuid4(), "s", "primary", 0.06, second)
+    assert _prefer_primary_laws(general, [], 2) == general[:2]
+    assert _prefer_primary_laws(general, [primary], 3) == [primary, *general[:2]]
