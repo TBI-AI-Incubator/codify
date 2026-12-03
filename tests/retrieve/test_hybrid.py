@@ -105,6 +105,7 @@ async def test_a_preferred_language_resolves_ids(
     )
     assert mock_hybrid.await_args is not None
     assert mock_hybrid.await_args.kwargs["version_ids"] == vids
+    assert mock_hybrid.await_args.kwargs["primary_doctypes"] == ()
 
 
 @patch("codify.retrieve.hybrid.hybrid_search", new_callable=AsyncMock)

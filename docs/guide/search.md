@@ -95,6 +95,9 @@ uv run codify search "right of access to the official text" --jurisdiction xa -k
 
 It prints one JSON match per line, best first, with `eid`, fused `score` and `text`; exit 1 means no match. `-k` defaults to 10; `--language` (such as `eng`) searches that language's expression where stored, the original otherwise ([CLI reference](../reference/cli.md#search)).
 
+A jurisdiction can list its primary instrument types in `primary_doctypes` and enable `prefer_primary_laws` for searches across its current laws. This reserves up to 15 of the first 20 results for distinct primary laws. An explicit language selects a set of expressions, with fallback to the original expression for each law. Searches over those expressions use ordinary relevance order, as do searches for a specified law, version or document type.
+
+
 ### Search over HTTP, MCP or the web app
 
 [Serve and publish](serve-and-publish.md) shows how to start each.
