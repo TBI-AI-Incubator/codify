@@ -632,3 +632,17 @@ async def test_reference_refresh_waits_before_locking_provisions(
         with pytest.raises(DBAPIError, match="lock timeout"):
             await refresh_references_for_version(session, version)
         assert not any("FROM provisions" in sql for sql in statements)
+
+
+async def test_jurisdiction_access_during_schema_upgrade(session: AsyncSession) -> None:
+    from codify.storage.jurisdictions import get_or_create_jurisdiction, list_jurisdictions
+
+    await session.execute(text("CREATE TEMP TABLE jurisdictions (LIKE public.jurisdictions)"))
+    await session.execute(
+        text(
+            "ALTER TABLE pg_temp.jurisdictions DROP COLUMN primary_doctypes, "
+            "DROP COLUMN primary_index_ready, DROP COLUMN primary_index_after_law"
+        )
+    )
+    created = await get_or_create_jurisdiction(session, "xa")
+    assert [row.id for row in await list_jurisdictions(session)] == [created.id]

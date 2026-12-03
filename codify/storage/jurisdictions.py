@@ -8,7 +8,6 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from codify.jurisdictions import configured_primary_doctypes
 from codify.storage.models import Jurisdiction, Law, Version
 
 
@@ -41,7 +40,6 @@ async def get_or_create_jurisdiction(
     row = Jurisdiction(
         code=code,
         name=name or code,
-        primary_doctypes=configured_primary_doctypes(code) or [],
         family=family,
         calendar=calendar or "gregorian",
         languages=languages or [],

@@ -51,15 +51,6 @@ class Jurisdiction(SQLModel, table=True):
     id: uuid.UUID = uuid_pk()
     code: str = Field(sa_column=Column(Text, nullable=False, unique=True))
     name: str = Field(sa_column=Column(Text, nullable=False))
-    primary_index_after_law: uuid.UUID | None = Field(
-        default=None, sa_column=Column(PG_UUID(as_uuid=True))
-    )
-    primary_index_ready: bool = Field(
-        default=False, sa_column=Column(Boolean, nullable=False, server_default="false")
-    )
-    primary_doctypes: list[str] = Field(
-        default_factory=list, sa_column=Column(ARRAY(Text), nullable=False, server_default="{}")
-    )
     family: str | None = Field(default=None, sa_column=Column(Text))
     # Alembic migrations are the authoritative DDL.
     calendar: str = Field(default="gregorian", sa_column=Column(Text, nullable=False))

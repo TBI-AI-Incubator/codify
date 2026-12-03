@@ -2645,11 +2645,6 @@ def resolve_frbr_country(jurisdiction_code: str) -> FrbrCountry:
     return FrbrCountry(cfg.frbr.country_code.strip().lower(), resolved=True)
 
 
-def configured_primary_doctypes(code: str) -> list[str] | None:
-    config = try_load_config(code)
-    return sorted(set(config.primary_doctypes)) if config else None
-
-
 def frbr_country(jurisdiction_code: str) -> str:
     """The country segment this jurisdiction's work URIs carry.
 
