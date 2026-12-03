@@ -11,7 +11,7 @@ Six tables keep a work's history apart from current law. One holds each text as 
 
 A publisher's text is a fact and stays as it was given. Which text was in force on a date, where one provision's wording changed, and which provision a renumbered one continues are rules applied to those facts. A rule that proves wrong is corrected by rebuilding one work, not by rewriting keys readers have already cited.
 
-Laws, versions and provisions are unchanged and remain the only tables search, embeddings and the latest-version readers touch. No query outside the history package names a history table; a test fails if one does.
+Laws, versions and provisions are unchanged and remain the only tables search, embeddings and the latest-version readers touch. The as-of storage reader also reads dated expressions for a law. A test keeps other readers apart from history tables.
 
 ## Tables
 
@@ -63,4 +63,4 @@ built = build_work(work_id, jurisdiction_id, texts, now=now, previous=previous)
 | Capability | Status |
 | --- | --- |
 | The six tables and the builder | **Available** |
-| Loading publisher texts, reading a date or a change feed, a refresh step | **Not in the core** |
+| Loading publisher texts, reading a change feed, a refresh step | **Not in the core** |

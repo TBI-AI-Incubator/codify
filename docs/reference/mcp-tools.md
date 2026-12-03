@@ -61,7 +61,7 @@ Returns a JSON object.
 
 ## `get_version_state`
 
-Read a law as held on a date: Returns its latest stored expression on or before that date, its language and Akoma Ntoso text, and effects with a later or unknown in-force date. This selects stored text; it does not construct a consolidation.
+Returns the dated publisher text in force on a date, or the nearest text boundaries across a gap. For laws without dated history, returns the latest stored expression on or before the date. The `basis` field identifies the source and `language` identifies the text served. A dated text includes `valid_from` (inclusive), `valid_to` (exclusive or null), `source_ref` and `official`. A gap returns null text and language, with `previous_valid_to` and `next_valid_from` where known. Effects come from the linked version when available.
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |

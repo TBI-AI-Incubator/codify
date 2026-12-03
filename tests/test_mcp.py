@@ -405,7 +405,7 @@ async def test_get_version_state_selects_stored_text_and_lists_later_effects(
         return effects
 
     monkeypatch.setattr(laws, "get_law_with_jurisdiction", fake_law)
-    monkeypatch.setattr(codify.storage, "version_as_at", fake_version_as_at)
+    monkeypatch.setattr("codify.storage.versions.version_state_as_at", fake_version_as_at)
     monkeypatch.setattr(codify.storage, "effects_for_version", fake_effects)
 
     result = await _call(
@@ -445,7 +445,6 @@ async def test_get_version_state_selects_stored_text_and_lists_later_effects(
 async def test_get_version_state_requires_a_stored_expression_and_valid_date(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import codify.storage
     import codify.storage.laws as laws
 
     law = _law()
@@ -459,7 +458,7 @@ async def test_get_version_state_requires_a_stored_expression_and_valid_date(
         return None
 
     monkeypatch.setattr(laws, "get_law_with_jurisdiction", fake_law)
-    monkeypatch.setattr(codify.storage, "version_as_at", no_version)
+    monkeypatch.setattr("codify.storage.versions.version_state_as_at", no_version)
     server = create_server(sessions=_no_session)
 
     missing = await _call(server, "get_version_state", law_id=str(law.id), as_at="2025-10-20")

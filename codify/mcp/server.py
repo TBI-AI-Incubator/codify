@@ -288,9 +288,9 @@ def create_server(
         return out
 
     @server.tool(
-        description="Read a law as held on a date: Returns its latest stored expression on or "
-        "before that date, its language and Akoma Ntoso text, and effects with a later or unknown "
-        "in-force date. This selects stored text; it does not construct a consolidation."
+        description="Returns the dated publisher text in force on a date, or the nearest text "
+        "boundaries across a gap. For laws without dated history, returns the latest stored "
+        "expression on or before the date."
     )
     async def get_version_state(
         law_id: Annotated[str, Field(description="Law id, as returned by `list_laws`.")],
@@ -303,8 +303,10 @@ def create_server(
             Field(description="ISO 639-3 language. If unset, uses the law's base language."),
         ] = None,
     ) -> dict[str, Any]:
-        from codify.storage import effects_for_version, version_as_at
+        from codify.storage import effects_for_version
         from codify.storage.laws import get_law_with_jurisdiction
+        from codify.storage.models import Version
+        from codify.storage.versions import version_state_as_at
 
         key = _id(law_id, "law")
         try:
@@ -319,12 +321,41 @@ def create_server(
             if found is None:
                 raise ToolError(f"no law {law_id}")
             law, jurisdiction = found
-            version = await version_as_at(session, key, as_at_date, language=language)
+            version = await version_state_as_at(session, key, as_at_date, language=language)
             if version is None:
                 raise ToolError(f"no stored version of law {law_id} on or before {as_at}")
-            effects = await effects_for_version(session, version.id)
+            if isinstance(version, Version):
+                metadata = {
+                    "basis": "stored_version",
+                    "text_basis": "latest stored expression dated on or before as_at",
+                    "language": version.language,
+                    "version": _version_json(version),
+                }
+                xml = version.akn_xml
+                version_id = version.id
+            else:
+                xml = version["akn_xml"]
+                version_id = version["version_id"]
+                metadata = {
+                    "basis": "dated_publisher_text",
+                    "text_basis": "dated publisher text"
+                    if xml is not None
+                    else "no publisher text held for this date",
+                    **{
+                        k: version[k]
+                        for k in (
+                            "language",
+                            "valid_from",
+                            "valid_to",
+                            "source_ref",
+                            "official",
+                            "previous_valid_to",
+                            "next_valid_from",
+                        )
+                    },
+                }
+            effects = await effects_for_version(session, version_id) if version_id else []
 
-        xml = version.akn_xml
         upcoming_effects = [
             {
                 "target_eid": effect.target_akn_wid,
@@ -343,12 +374,10 @@ def create_server(
                 "jurisdiction": jurisdiction,
             },
             "as_at": as_at_date.isoformat(),
-            "language": version.language,
-            "text_basis": "latest stored expression dated on or before as_at",
-            "version": _version_json(version),
-            "akn_xml": xml[:xml_cap],
-            "akn_xml_length": len(xml),
-            "akn_xml_truncated": len(xml) > xml_cap,
+            **metadata,
+            "akn_xml": xml[:xml_cap] if xml is not None else None,
+            "akn_xml_length": len(xml or ""),
+            "akn_xml_truncated": len(xml or "") > xml_cap,
             "upcoming_effects": upcoming_effects,
         }
 

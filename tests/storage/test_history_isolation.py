@@ -3,6 +3,7 @@ latest-version reader names its tables or models."""
 
 from __future__ import annotations
 
+import ast
 from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parents[2] / "codify"
@@ -41,6 +42,14 @@ def _mentions(root: Path) -> dict[str, list[str]]:
     found: dict[str, list[str]] = {}
     for path in _readers(root):
         source = path.read_text(encoding="utf-8")
+        if path.relative_to(root).as_posix() == "storage/versions.py":
+            for node in ast.parse(source).body:
+                if isinstance(node, ast.AsyncFunctionDef) and node.name == "version_state_as_at":
+                    lines = source.splitlines(keepends=True)
+                    for i in range(node.lineno - 1, node.end_lineno or node.lineno):
+                        for table in ("dated_expressions", "history_works"):
+                            lines[i] = lines[i].replace(table, "")
+                    source = "".join(lines)
         if hits := [name for name in _NAMES if name in source]:
             found[str(path.relative_to(root))] = hits
     return found
