@@ -157,10 +157,13 @@ async def version_state_as_at(
             WITH spans AS NOT MATERIALIZED (
                 SELECT d.* FROM dated_expressions d
                 JOIN history_works w ON w.id = d.work_id WHERE w.law_id = :law_id
+            ), base AS (
+                SELECT {_base_language_sql(":law_id")} AS language
             ), texts AS NOT MATERIALIZED (
-                SELECT * FROM spans WHERE variant = '' AND derivation = 'publisher_text'
+                SELECT spans.* FROM spans CROSS JOIN base
+                WHERE variant = '' AND derivation = 'publisher_text'
                 AND akn_xml IS NOT NULL
-                AND (language = :language OR language = {_base_language_sql(":law_id")})
+                AND (base.language IS NULL OR spans.language IN (base.language, :language))
             )
             SELECT chosen.*, (SELECT max(valid_to) FROM texts WHERE valid_to <= :on_date)
                     AS previous_valid_to,
@@ -170,7 +173,7 @@ async def version_state_as_at(
                 SELECT language, valid_from, valid_to, source_ref, official, akn_xml, version_id
                 FROM texts WHERE valid_from <= :on_date
                     AND (valid_to IS NULL OR valid_to > :on_date)
-                ORDER BY (language = :language) DESC, valid_from DESC, work_id LIMIT 1
+                ORDER BY (language = :language) DESC, language, valid_from DESC, work_id LIMIT 1
             ) chosen ON true
             """  # noqa: S608
         ),

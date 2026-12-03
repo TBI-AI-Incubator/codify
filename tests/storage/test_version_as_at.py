@@ -38,6 +38,7 @@ async def test_version_as_at_selects_language_within_date(session: AsyncSession)
         ("2023-01-01", None, None, "2023-01-01", None),
         ("2019-01-01", None, None, None, "2020-01-01"),
         ("2020-02-01", "fra", "fra", None, None),
+        ("2020-02-01", "history_only", "eng", None, None),
         ("2020-02-01", "stored", "stored_version", None, None),
     ],
 )
@@ -46,18 +47,30 @@ async def test_dated_state(session, on, language, expected, previous, following)
 
     from sqlalchemy import text
 
+    pytest.importorskip("mcp")
     from codify.mcp import create_server
     from tests.test_mcp import _call
 
     version_id = await _save(session, "xa", uuid.uuid4().hex, "2018-01-01")
     version = await session.get(Version, version_id)
+    law_id = version.law_id
+    if language == "history_only":
+        law_id = await session.scalar(
+            text("""
+                INSERT INTO laws (jurisdiction_id, title, doctype, frbr_work_uri)
+                SELECT jurisdiction_id, title, doctype, frbr_work_uri || '-history'
+                FROM laws WHERE id = :law RETURNING id
+            """),
+            {"law": law_id},
+        )
+        language = None
     if language != "stored":
         work = await session.scalar(
             text(
                 "INSERT INTO history_works (jurisdiction_id, law_id) "
                 "SELECT jurisdiction_id, id FROM laws WHERE id = :law RETURNING id"
             ),
-            {"law": version.law_id},
+            {"law": law_id},
         )
         await session.execute(
             text("""
@@ -83,7 +96,7 @@ async def test_dated_state(session, on, language, expected, previous, following)
     result = await _call(
         create_server(sessions=sessions),
         "get_version_state",
-        law_id=str(version.law_id),
+        law_id=str(law_id),
         as_at=on,
         language=language,
     )
