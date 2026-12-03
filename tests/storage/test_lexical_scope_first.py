@@ -459,9 +459,7 @@ async def test_prepared_index_returns_primary_law(
     code = f"q{uuid.uuid4().hex[:5]}"
     await _law(session, code, ["forest licence"], doctype="order")
     await session.execute(
-        text(
-            "UPDATE jurisdictions SET primary_doctypes=ARRAY['statute'] WHERE code=:code"
-        ),
+        text("UPDATE jurisdictions SET primary_doctypes=ARRAY['statute'] WHERE code=:code"),
         {"code": code},
     )
     primary = await _law(session, code, ["forest licence"], doctype="statute")
@@ -489,8 +487,7 @@ async def test_prepared_index_returns_primary_law(
         primary_doctypes=("statute",),
     )
     assert any(
-        "to_bm25query" in sql and "'provisions_primary_bm25_idx'" in sql
-        for sql in statements
+        "to_bm25query" in sql and "'provisions_primary_bm25_idx'" in sql for sql in statements
     )
     assert (
         rows
@@ -500,9 +497,7 @@ async def test_prepared_index_returns_primary_law(
         == primary
     )
     await session.execute(
-        text(
-            "UPDATE jurisdictions SET primary_index_after_law=:cursor WHERE code=:code"
-        ),
+        text("UPDATE jurisdictions SET primary_index_after_law=:cursor WHERE code=:code"),
         {"code": code, "cursor": uuid.uuid4()},
     )
     cleared = (

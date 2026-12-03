@@ -19,9 +19,7 @@ def upgrade() -> None:
         "ALTER TABLE jurisdictions ADD COLUMN IF NOT EXISTS primary_index_ready "
         "boolean NOT NULL DEFAULT false"
     )
-    op.execute(
-        "ALTER TABLE jurisdictions ADD COLUMN IF NOT EXISTS primary_index_after_law uuid"
-    )
+    op.execute("ALTER TABLE jurisdictions ADD COLUMN IF NOT EXISTS primary_index_after_law uuid")
     op.execute(
         "ALTER TABLE provisions ADD COLUMN IF NOT EXISTS is_primary boolean NOT NULL DEFAULT false"
     )
