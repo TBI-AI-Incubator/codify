@@ -1983,6 +1983,10 @@ def test_footer_and_signatory_exemptions_take_only_their_own_shape(after: str, s
     ("inline", "following"),
     [
         (" For the Council", "<p>The President</p>"),
+        (
+            "",
+            "<table><tr><td>For the European Parliament</td><td>For the Council</td></tr></table>",
+        ),
         ("", "<p>For the Council</p><p>ANNEX TO THE DIRECTIVE</p><p>Each keeper shall report.</p>"),
         ("", "<p>For the Council</p><p>ANNEX — MODEL CERTIFICATE</p><p>Keep records.</p>"),
     ],

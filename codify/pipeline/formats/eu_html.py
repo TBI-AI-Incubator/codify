@@ -406,7 +406,8 @@ def _split_run_in(blocks: list[str]) -> list[str]:
         if not quiet:
             quiet.extend(_quiet_from(blocks))
         following = blocks[index + 1] if index + 1 < len(blocks) else ""
-        return quiet[index + 1] and bool(_SIGNATORY.fullmatch(inline or following))
+        signatories = (inline or following).split(" | ")
+        return quiet[index + 1] and all(_SIGNATORY.fullmatch(cell) for cell in signatories)
 
     for index, block in enumerate(blocks[1:], start=1):
         if _ANNEX.match(block) or _DONE_AT.match(out[-1]):
