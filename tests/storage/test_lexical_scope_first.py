@@ -405,3 +405,51 @@ async def test_restricted_search_overlaps_the_general_search(
     expected = [general_pid] if primary_delay > 1 else [primary_pid, general_pid]
     assert [row[0] for row in rows] == expected
     assert (await session.execute(text("SELECT 1"))).scalar_one() == 1
+
+
+async def test_primary_keyword_index_tracks_law_and_jurisdiction_changes(
+    session: AsyncSession,
+) -> None:
+    code = f"q{uuid.uuid4().hex[:5]}"
+    first = await _law(session, code, ["forest licence"], doctype="statute")
+    other = await _law(session, code, ["forest licence"], doctype="order")
+
+    async def membership(version_id: uuid.UUID) -> set[bool]:
+        return set(
+            (
+                await session.scalars(
+                    text("SELECT DISTINCT is_primary FROM provisions WHERE version_id = :id"),
+                    {"id": version_id},
+                )
+            ).all()
+        )
+
+    assert await membership(first) == {False}
+    await session.execute(
+        text("UPDATE jurisdictions SET primary_doctypes = ARRAY['statute'] WHERE code = :code"),
+        {"code": code},
+    )
+    assert await membership(first) == {True}
+    assert await membership(other) == {False}
+    new = await _law(session, code, ["forestry permit"], doctype="statute")
+    assert await membership(new) == {True}
+    await session.execute(
+        text(
+            "UPDATE laws SET doctype = 'order' WHERE id = "
+            "(SELECT law_id FROM versions WHERE id = :id)"
+        ),
+        {"id": new},
+    )
+    assert await membership(new) == {False}
+    await session.execute(text("SET LOCAL enable_seqscan = off"))
+    plan = await session.scalars(
+        text(
+            "EXPLAIN SELECT id FROM provisions WHERE is_primary ORDER BY search_tokens "
+            "<@> to_bm25query('forest', 'provisions_primary_bm25_idx') LIMIT 1"
+        )
+    )
+    assert "provisions_primary_bm25_idx" in "\n".join(plan)
+    await session.execute(
+        text("UPDATE jurisdictions SET primary_doctypes = '{}' WHERE code = :code"), {"code": code}
+    )
+    assert await membership(first) == {False}

@@ -2667,6 +2667,14 @@
             "title": "Pool Excluded Refers To",
             "type": "array"
           },
+          "primary_doctypes": {
+            "description": "Instrument types prioritised in jurisdiction searches.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Primary Doctypes",
+            "type": "array"
+          },
           "public_reference": {
             "default": false,
             "description": "True where the config ships in the open core. Defaults to false, so a jurisdiction joins the open set only by a deliberate edit.",

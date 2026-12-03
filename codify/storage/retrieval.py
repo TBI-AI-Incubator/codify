@@ -163,18 +163,23 @@ def _hybrid_sql(
     scope_first: bool = False,
     include_drafts: bool = False,
     with_law: bool = False,
+    primary_index: bool = False,
 ) -> tuple[str, dict[str, Any]]:
     fts_join, fts_pred, params = scope_filter(
         scope, "p.version_id", enacted_ids_only=not include_drafts
     )
     match = _LEXICAL_MATCH.format(eligible=_searchable("p"))
+    score = _SCORE
+    if primary_index:
+        match += " AND p.is_primary"
+        score = "search_tokens <@> to_bm25query(:query_tokens, 'provisions_primary_bm25_idx')"
     rows = f"FROM provisions p {fts_join} WHERE {fts_pred} AND {match}"
     if scope_first:
         # Materialised, so no ordered index scan can stand in for reading the scope.
         in_scope = f"in_scope AS MATERIALIZED (SELECT p.id, p.search_tokens {rows}),\n    "
-        lexical = f"SELECT id, {_SCORE} AS score FROM in_scope"  # noqa: S608
+        lexical = f"SELECT id, {score} AS score FROM in_scope"  # noqa: S608
     else:
-        in_scope, lexical = "", f"SELECT p.id, p.{_SCORE} AS score {rows}"
+        in_scope, lexical = "", f"SELECT p.id, p.{score} AS score {rows}"
     body, dense_params = _dense_body(scope, partitioned, include_drafts)
     sql = _HYBRID_TEMPLATE.format(
         in_scope=in_scope,
@@ -473,24 +478,28 @@ async def hybrid_search(
         result = await session.execute(scoped_text(sql, params), params)
         return [(r[0], r[1], r[2], float(r[3])) for r in result]
 
+    prior, shareable, role, path, indexed = (
+        await session.execute(
+            text(
+                "SELECT setting::integer, pg_current_xact_id_if_assigned() IS NULL "
+                "AND current_setting('transaction_isolation') = 'read committed', "
+                "current_setting('role'), current_setting('search_path'), "
+                "COALESCE((SELECT bool_and(CAST(:requested AS text[]) <@ j.primary_doctypes) "
+                "FROM jurisdictions j WHERE j.id = ANY(CAST(:jids AS uuid[]))), false) "
+                "FROM pg_settings WHERE name = 'statement_timeout'"
+            ),
+            {"requested": list(primary_doctypes), "jids": list(scope.jurisdiction_ids or ())},
+        )
+    ).one()
     primary_sql, narrowed = _hybrid_sql(
         replace(scope, primary_doctypes=primary_doctypes),
         jurisdiction_ids is not None,
         scope_first,
         include_drafts,
         with_law=True,
+        primary_index=indexed,
     )
     narrowed = params | narrowed | {"k": 100, "pool": 50}
-    prior, shareable, role, path = (
-        await session.execute(
-            text(
-                "SELECT setting::integer, pg_current_xact_id_if_assigned() IS NULL "
-                "AND current_setting('transaction_isolation') = 'read committed', "
-                "current_setting('role'), current_setting('search_path') "
-                "FROM pg_settings WHERE name = 'statement_timeout'"
-            )
-        )
-    ).one()
     task = None
     if shareable and isinstance(session.bind, AsyncEngine):
         task = asyncio.create_task(
