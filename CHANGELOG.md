@@ -36,6 +36,14 @@ Breaks:
   The old names are not read as a fallback.
 - `codify.core.llm.LiteLLMClient` is now `OpenAICompatibleClient`. The old name
   is not kept as an alias.
+- `index-ee-archive` records the archive relative to the index file's directory
+  (the bare name when they share one), and the Estonian archive reader resolves a
+  relative `archive` against that directory rather than its own working directory,
+  so an index built in one directory and read from another finds its archive. An
+  absolute `archive` is read as written, and one on another Windows drive is written
+  absolute. An index written earlier with a relative `archive` names a file under its
+  own directory now: build it again, or set `EE_DATADUMP_ZIP`. `build_ee_index`
+  still returns the path as given; `archive_relative_to` gives the form written.
 
 New, additive:
 
@@ -165,6 +173,28 @@ Fixed:
   unnumbered paragraph above it, which takes `para_2_dup2` in exchange, and
   the points under each go with them), so data keyed by the old eIds is
   replaced, not carried across.
+- The FORMEX converter keeps the text an EU list item holds beside its lead-in.
+  The points a lettered point introduces in a `P` beside its `TXT`, such as
+  points (i) to (iv) of Article 22(2)(d) of Regulation (EU) 2021/241, become a
+  `blockList` inside that point, and any other `P` there becomes its own `<p>`;
+  both were dropped, so the point ended at its colon. An item and every block in
+  it (`NP`, `P`, `ITEM.CONT`) are read once in source order: prose and inline
+  markup between blocks become a `<p>`, so words after a list stay after it, a
+  quote stays between its instruction and what follows, and a lead-in with no
+  `TXT` keeps its text, its points and any `P` after them apart. That lead-in
+  keeps its markup, so a footnote in it is a note rather than words run into
+  the sentence, and a footnote call standing alone joins the sentence before it.
+  An item with no `NP` keeps the text of its `P` blocks, which used to leave it
+  as `<p> </p>`. A table, definition list or displayed formula inside an item is
+  kept as prose, a `<p>` per cell, term, definition or formula; in an annex
+  article such a table is no longer repeated as a table after it. The new points
+  take eIds under their parent point, and a list in the same item that follows
+  one recovered is numbered after it, so its eId can change. A quote's `mod_N`
+  now counts only the quotes its own item, paragraph or quoted structure holds
+  directly, so a quote inside a nested point no longer shifts the number of its
+  parent's own; a parent's quote that followed one in a nested point takes a
+  lower number than before. Only converting an act again from
+  its stored FORMEX picks this up: a re-derive rebuilds rows from the stored AKN.
 - `eu_html` keeps the sub-points of a point. Cellar's XHTML prints a point as a
   two-column table and its sub-points as tables inside the point's text cell,
   and the converter ran them into the point's text: Article 22(2)(c) of

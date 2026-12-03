@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import pytest
+from lxml import etree
 
 from codify.akn.elements import ElementBase
 from codify.pipeline import ingest_document
@@ -632,6 +633,427 @@ def test_list_emits_blocklist_with_items() -> None:
     assert "<num>(b)</num>" in out
 
 
+# --- Text an item holds beside its lead-in (#120) ----------------------------
+
+AKN = "{http://docs.oasis-open.org/legaldocml/ns/akn/3.0}"
+
+
+def _obligations(item_inner: str) -> str:
+    """Article 4(2) of an invented act, one lettered point under its lead-in."""
+    return _wrap(
+        "<TI.ART>Article 4</TI.ART>"
+        "<PARAG IDENTIFIER='004.002'><NO.PARAG>2.</NO.PARAG>"
+        "<ALINEA>The lantern agreements shall oblige the keepers:"
+        f"<LIST TYPE='alpha'><ITEM><NP><NO.P>(a)</NO.P>{item_inner}</NP></ITEM></LIST>"
+        "</ALINEA></PARAG>"
+    )
+
+
+# Formex hangs the points a lettered point introduces in a P beside its TXT,
+# with the OJ page break between them.
+ROMAN_POINTS = (
+    "<TXT>to record the following categories of lantern data:</TXT><?PAGE NO='9'?>"
+    "<P><LIST TYPE='roman'>"
+    "<ITEM><NP><NO.P>(i)</NO.P><TXT>the name of the keeper;</TXT></NP></ITEM>"
+    "<ITEM><NP><NO.P>(ii)</NO.P><TXT>the colour of the flame;</TXT></NP></ITEM>"
+    "<ITEM><NP><NO.P>(iii)</NO.P><TXT>the hours of burning"
+    "<NOTE NOTE.ID='E0001' NUMBERING='ARAB' TYPE='FOOTNOTE'><P>OJ L 9, 1.1.2024.</P></NOTE>;</TXT>"
+    "</NP></ITEM>"
+    "<ITEM><NP><NO.P>(iv)</NO.P><TXT>the oil consumed in each season.</TXT></NP></ITEM>"
+    "</LIST></P>"
+)
+
+
+def _point_a(out: str) -> Any:
+    from lxml import etree
+
+    root = etree.fromstring(out.encode())
+    (point,) = root.iterfind(f".//{AKN}item[@eId='art_1__para_2__list_1__item_a']")
+    return point
+
+
+def test_points_in_a_p_beside_the_lead_in_are_kept() -> None:
+    """Regulation (EU) 2021/241, Article 22(2)(d) stopped at its colon: the
+    points (i) to (iv) sit in `NP/P/LIST`, which the walk never read."""
+    out = formex_to_akn4eu(_obligations(ROMAN_POINTS))
+    point = _point_a(out)
+    children = [c.tag.removeprefix(AKN) for c in point]
+    assert children == ["num", "p", "blockList"]
+    assert point[1].text == "to record the following categories of lantern data:"
+    subpoints = point[2].findall(f"{AKN}item")
+    assert [s.findtext(f"{AKN}num") for s in subpoints] == ["(i)", "(ii)", "(iii)", "(iv)"]
+    assert [s.get("eId") for s in subpoints] == [
+        f"art_1__para_2__list_1__item_a__list_1__item_{n}" for n in ("i", "ii", "iii", "iv")
+    ]
+    assert 'eId="fn_E0001"' in out
+    assert out.count("the oil consumed in each season.") == 1
+
+
+def test_a_subparagraph_beside_the_lead_in_is_kept() -> None:
+    out = formex_to_akn4eu(
+        _obligations(
+            "<TXT>to trim each wick daily;</TXT>"
+            "<P>That obligation lapses on <DATE ISO='20250101'>1 January 2025</DATE>.</P>"
+        )
+    )
+    paragraphs = _point_a(out).findall(f"{AKN}p")
+    assert [p.text for p in paragraphs] == [
+        "to trim each wick daily;",
+        "That obligation lapses on ",
+    ]
+    assert '<date date="2025-01-01">1 January 2025</date>' in out
+
+
+def test_a_lead_in_without_txt_keeps_its_points_apart() -> None:
+    """With no TXT the NP's prose is the lead-in; its points no longer fuse into it."""
+    out = formex_to_akn4eu(
+        _obligations(
+            "to keep a register of:"
+            "<P><LIST><ITEM><NP><NO.P>(i)</NO.P><TXT>every lamp lit;</TXT></NP></ITEM></LIST></P>"
+        )
+    )
+    point = _point_a(out)
+    assert point.find(f"{AKN}p").text == "to keep a register of:"
+    assert point.find(f"{AKN}blockList/{AKN}item/{AKN}p").text == "every lamp lit;"
+    assert out.count("every lamp lit;") == 1
+
+
+def _sequence(point: Any) -> list[str]:
+    """The point's blocks in order: each `<p>` by its text, a quote as `mod`, any
+    other block by its tag."""
+    out = []
+    for child in point:
+        tag = child.tag.removeprefix(AKN)
+        if tag == "p" and child.find(f"{AKN}mod") is None:
+            out.append(" ".join("".join(child.itertext()).split()))
+        elif tag == "p":
+            out.append("mod")
+        elif tag != "num":
+            out.append(tag)
+    return out
+
+
+SUB_POINT = "<LIST><ITEM><NP><NO.P>(i)</NO.P><TXT>lamps lit;</TXT></NP></ITEM></LIST>"
+
+
+def test_words_after_points_stay_after_them() -> None:
+    """A qualification after the list is not part of the lead-in."""
+    out = formex_to_akn4eu(_obligations(f"<P>for{SUB_POINT}all keepers</P>"))
+    assert _sequence(_point_a(out)) == ["for", "blockList", "all keepers"]
+
+
+def test_words_around_a_wrapped_list_stay_apart() -> None:
+    """The list's own P in the NP's loose text keeps a word boundary either side."""
+    out = formex_to_akn4eu(_obligations(f"for<P>{SUB_POINT}</P>all keepers"))
+    assert _sequence(_point_a(out)) == ["for", "blockList", "all keepers"]
+
+
+def test_a_p_before_the_txt_stays_before_it() -> None:
+    out = formex_to_akn4eu(_obligations("<P>First lamp.</P><TXT>Second lamp.</TXT>"))
+    assert _sequence(_point_a(out)) == ["First lamp.", "Second lamp."]
+
+
+def test_loose_lead_in_a_list_and_a_trailing_p_are_all_kept() -> None:
+    out = formex_to_akn4eu(_obligations(f"to keep:{SUB_POINT}<P>Each entry is signed.</P>"))
+    assert _sequence(_point_a(out)) == ["to keep:", "blockList", "Each entry is signed."]
+
+
+def test_a_quote_stays_between_its_instruction_and_what_follows() -> None:
+    """An amendment instruction reads lead-in, quoted text, then the words after."""
+    out = formex_to_akn4eu(
+        _obligations(
+            "<TXT>point 2 is replaced by:</TXT>"
+            "<QUOT.S><ALINEA>New lamp text.</ALINEA></QUOT.S>"
+            "<P>That replacement applies from 2025.</P>"
+        )
+    )
+    assert _sequence(_point_a(out)) == [
+        "point 2 is replaced by:",
+        "mod",
+        "That replacement applies from 2025.",
+    ]
+
+
+def test_a_footnote_call_alone_in_a_p_stays_with_its_sentence() -> None:
+    """A noteRef's marker is an attribute, so the call has no text; it annotates the
+    sentence before it rather than standing as a paragraph."""
+    out = formex_to_akn4eu(
+        _obligations(
+            "<TXT>to log the lamps;</TXT><P><FT TYPE='FOOTNOTE' REF.NOTE='E0003'>3</FT></P>"
+        )
+    )
+    (paragraph,) = _point_a(out).findall(f"{AKN}p")
+    assert paragraph.text == "to log the lamps;"
+    assert paragraph.find(f"{AKN}noteRef").get("href") == "#fn_E0003"
+
+
+def test_an_item_without_np_keeps_its_text_and_points() -> None:
+    """An item may hold its text in P blocks alone; it used to become `<p> </p>`."""
+    out = formex_to_akn4eu(
+        _wrap(
+            "<PARAG><ALINEA>Keepers are appointed by:"
+            "<LIST TYPE='DASH'>"
+            "<ITEM><P>their harbour board;</P></ITEM>"
+            "<ITEM><P>their guild, which shall consult:</P>"
+            "<P><LIST><ITEM><NP><NO.P>(a)</NO.P><TXT>the pilots.</TXT></NP></ITEM></LIST></P>"
+            "</ITEM>"
+            "</LIST></ALINEA></PARAG>"
+        )
+    )
+    assert "<p>their harbour board;</p>" in out
+    assert "<p>their guild, which shall consult:</p>" in out
+    assert "<p>the pilots.</p>" in out
+    assert "<p> </p>" not in out
+    assert out.index("which shall consult:") < out.index("the pilots.")
+
+
+def test_prose_beside_points_keeps_its_markup_and_drops_page_breaks() -> None:
+    """Prose around a list keeps its markup and footnotes; a page break is no text."""
+    out = formex_to_akn4eu(
+        _obligations(
+            "<TXT>to log the lamps;</TXT>"
+            "<P>see <HT TYPE='ITALIC'>the register</HT>"
+            "<NOTE NOTE.ID='E0002' NUMBERING='ARAB' TYPE='FOOTNOTE'><P>OJ L 9.</P></NOTE>"
+            " for:<?PAGE NO='10'?><LIST><ITEM><NP><NO.P>(i)</NO.P><TXT>lamps lit;</TXT></NP>"
+            "</ITEM></LIST>which the warden keeps.</P>"
+        )
+    )
+    assert "NO=" not in out
+    assert "<i>the register</i>" in out
+    assert 'eId="fn_E0002"' in out
+    sequence = _sequence(_point_a(out))
+    assert sequence[1].startswith("see the register") and sequence[1].endswith("for:")
+    assert sequence[2:] == ["blockList", "which the warden keeps."]
+
+
+def test_an_item_without_np_keeps_its_txt_ahead_of_its_points() -> None:
+    out = formex_to_akn4eu(
+        _wrap(
+            "<PARAG><ALINEA>Keepers shall:<LIST>"
+            "<ITEM><NO.ITEM>(a)</NO.ITEM><TXT>report weekly on:</TXT>"
+            "<P><LIST><ITEM><NP><NO.P>(i)</NO.P><TXT>the oil;</TXT></NP></ITEM></LIST></P></ITEM>"
+            "</LIST></ALINEA></PARAG>"
+        )
+    )
+    root = etree.fromstring(out.encode())
+    (point,) = root.iterfind(f".//{AKN}item[@eId='art_1__para_1__list_1__item_a']")
+    assert _sequence(point) == ["report weekly on:", "blockList"]
+    assert point.findtext(f"{AKN}blockList/{AKN}item/{AKN}p") == "the oil;"
+
+
+def _list_item(item_inner: str) -> Any:
+    """The first point of an invented list, with `item_inner` as its ITEM's content."""
+    out = formex_to_akn4eu(
+        _wrap(
+            f"<PARAG><ALINEA>Keepers shall:<LIST><ITEM>{item_inner}</ITEM></LIST></ALINEA></PARAG>"
+        )
+    )
+    root = etree.fromstring(out.encode())
+    return next(root.iterfind(f".//{AKN}item"))
+
+
+def test_loose_text_around_an_np_keeps_its_place() -> None:
+    point = _list_item("<NO.ITEM>(a)</NO.ITEM>Before<NP><TXT>inside</TXT></NP>after")
+    assert _sequence(point) == ["Before", "inside", "after"]
+
+
+def test_item_cont_is_read_in_source_order() -> None:
+    point = _list_item(
+        "<NO.ITEM>(a)</NO.ITEM><ITEM.CONT>report on:"
+        f"<P>{SUB_POINT}</P>then sign.<TXT>Kept.</TXT></ITEM.CONT>"
+    )
+    assert _sequence(point) == ["report on:", "blockList", "then sign.", "Kept."]
+
+
+def test_a_quote_before_a_list_stays_before_it() -> None:
+    point = _list_item(
+        "<NP><NO.P>(a)</NO.P><TXT>replace:</TXT><QUOT.S><ALINEA>New.</ALINEA></QUOT.S>"
+        f"{SUB_POINT}</NP>"
+    )
+    assert _sequence(point) == ["replace:", "mod", "blockList"]
+
+
+def test_a_marker_repeated_in_the_text_is_not_doubled() -> None:
+    point = _list_item("<NO.ITEM>(a)</NO.ITEM><NP>(a) the lamps are lit.</NP>")
+    assert point.findtext(f"{AKN}num") == "(a)"
+    assert _sequence(point) == ["the lamps are lit."]
+
+
+@pytest.mark.parametrize(
+    "item_inner, text",
+    [
+        ("<NO.ITEM>1</NO.ITEM><TXT>1990 levels apply.</TXT>", "1990 levels apply."),
+        ("<NO.ITEM>2.</NO.ITEM><TXT>2.5 % of the oil.</TXT>", "2.5 % of the oil."),
+        ("<NO.ITEM>(a)</NO.ITEM><NP>(a)(b) are deleted.</NP>", "(a)(b) are deleted."),
+        ("<NP><NO.P>(a)</NO.P><TXT>(a) is deleted.</TXT></NP>", "(a) is deleted."),
+        ("<NO.ITEM>1</NO.ITEM><P>1 January 2024 is the date.</P>", "1 January 2024 is the date."),
+    ],
+)
+def test_text_that_merely_starts_like_the_marker_is_kept(item_inner: str, text: str) -> None:
+    """Only a marker repeated as a word of its own at the start of an NP is dropped."""
+    assert _sequence(_list_item(item_inner)) == [text]
+
+
+def test_a_marker_repeated_in_markup_is_not_doubled() -> None:
+    point = _list_item("<NO.ITEM>(a)</NO.ITEM><NP><HT TYPE='BOLD'>(a)</HT> the lamps.</NP>")
+    assert _sequence(point) == ["the lamps."]
+
+
+@pytest.mark.parametrize(
+    "item_inner, expected",
+    [
+        (
+            "<NO.ITEM>a</NO.ITEM><NP><HT TYPE='BOLD'>a</HT>nd the lamps.</NP>",
+            "<b>a</b>nd the lamps.",
+        ),
+        ("<NO.ITEM>1</NO.ITEM><NP><HT TYPE='BOLD'>1</HT>990 levels.</NP>", "<b>1</b>990 levels."),
+        (
+            "<NO.ITEM>1</NO.ITEM><NP><P><HT TYPE='BOLD'>1</HT>990 levels.</P></NP>",
+            "<b>1</b>990 levels.",
+        ),
+    ],
+)
+def test_a_marker_closed_by_markup_mid_word_is_text(item_inner: str, expected: str) -> None:
+    """The word continues past the formatting: `<HT>a</HT>nd` is "and", not "(a)"."""
+    (paragraph,) = _list_item(item_inner).findall(f"{AKN}p")
+    inner = etree.tostring(paragraph, encoding="unicode", with_tail=False)
+    assert inner[inner.index(">") + 1 : inner.rindex("<")] == expected
+
+
+@pytest.mark.parametrize(
+    "np_inner, expected",
+    [
+        ("<HT TYPE='BOLD'>(a) the</HT> lamps;", "<b>the</b> lamps;"),
+        ("<HT TYPE='BOLD'><HT TYPE='ITALIC'>(a)</HT></HT> lamps;", "lamps;"),
+        (
+            "<FT TYPE='FOOTNOTE' REF.NOTE='E1'>(a)</FT> lamps",
+            '<noteRef href="#fn_E1" marker="(a)"/> lamps',
+        ),
+        # A footnote after the marker is not the word that follows it.
+        (
+            "(a)<FT TYPE='FOOTNOTE' REF.NOTE='E1'>1</FT> lamps",
+            '<noteRef href="#fn_E1" marker="1"/> lamps',
+        ),
+        (
+            "<HT TYPE='BOLD'>(a)</HT><NOTE NOTE.ID='E2' TYPE='FOOTNOTE'><P>See x.</P></NOTE> lamps",
+            '<authorialNote placement="bottom" eId="fn_E2"><p>See x.</p></authorialNote> lamps',
+        ),
+    ],
+)
+def test_the_repeated_marker_goes_from_markup_but_not_from_a_footnote(
+    np_inner: str, expected: str
+) -> None:
+    point = _list_item(f"<NO.ITEM>(a)</NO.ITEM><NP>{np_inner}</NP>")
+    (paragraph,) = point.findall(f"{AKN}p")
+    inner = etree.tostring(paragraph, encoding="unicode", with_tail=False)
+    assert inner[inner.index(">") + 1 : inner.rindex("<")] == expected
+
+
+def test_only_the_first_np_drops_the_repeated_marker() -> None:
+    point = _list_item("<NO.ITEM>(a)</NO.ITEM><NP>(a) one.</NP><NP>(a) two.</NP>")
+    assert _sequence(point) == ["one.", "(a) two."]
+
+
+@pytest.mark.parametrize(
+    "markers, expected",
+    [
+        ("<NO.P>(i)</NO.P><TXT>the oil;</TXT>", ["(i) the oil;"]),
+        ("<NO.P>(i)</NO.P><NO.P>(ii)</NO.P><TXT>the oil;</TXT>", ["(i) (ii) the oil;"]),
+        ("<NO.P>(i)</NO.P><HT TYPE='ITALIC'>the</HT> oil;", ["(i) the oil;"]),
+        ("<NO.P>(i)</NO.P><?PAGE NO='3'?>the oil;", ["(i) the oil;"]),
+        ("<NO.P>(i)</NO.P>", ["(i)"]),
+    ],
+)
+def test_a_nested_marker_reads_before_whatever_follows(markers: str, expected: list[str]) -> None:
+    point = _list_item(f"<NP><NO.P>(a)</NO.P><TXT>lead:</TXT><P><NP>{markers}</NP></P></NP>")
+    assert _sequence(point) == ["lead:", *expected]
+
+
+def test_a_paragraphs_own_quote_is_not_shifted_by_one_in_its_points() -> None:
+    out = formex_to_akn4eu(
+        _wrap(
+            "<PARAG><ALINEA>Amend:<LIST><ITEM><NP><NO.P>(1)</NO.P><TXT>insert:</TXT>"
+            "<P><QUOT.S><ALINEA>Inner.</ALINEA></QUOT.S></P></NP></ITEM></LIST></ALINEA>"
+            "<ALINEA><TXT>Add:</TXT><QUOT.S><ALINEA>Outer.</ALINEA></QUOT.S></ALINEA></PARAG>"
+        )
+    )
+    root = etree.fromstring(out.encode())
+    (content,) = root.iterfind(f".//{AKN}paragraph/{AKN}content")
+    assert [m.get("eId") for m in content.iterfind(f"{AKN}p/{AKN}mod")] == ["art_1__para_1__mod_1"]
+    assert len({e.get("eId") for e in root.iter() if e.get("eId")}) == len(
+        [e for e in root.iter() if e.get("eId")]
+    )
+
+
+def test_a_nested_points_marker_stays_with_its_text() -> None:
+    point = _list_item(
+        "<NP><NO.P>(a)</NO.P><TXT>lead:</TXT>"
+        "<P><NP><NO.P>(i)</NO.P><TXT>the oil;</TXT></NP></P></NP>"
+    )
+    assert _sequence(point) == ["lead:", "(i) the oil;"]
+
+
+def test_a_footnote_after_a_table_or_quote_does_not_join_it() -> None:
+    note = "<NOTE NOTE.ID='E0004' NUMBERING='ARAB' TYPE='FOOTNOTE'><P>OJ L 4.</P></NOTE>"
+    point = _list_item(
+        "<NP><NO.P>(a)</NO.P><TXT>rates:</TXT><TBL><CORPUS><ROW><CELL>Oil</CELL></ROW>"
+        f"</CORPUS></TBL>{note}<QUOT.S><ALINEA>New.</ALINEA></QUOT.S>{note}</NP>"
+    )
+    paragraphs = point.findall(f"{AKN}p")
+    cell = next(p for p in paragraphs if p.text == "Oil")
+    assert cell.find(f"{AKN}authorialNote") is None
+    assert all(
+        p.find(f"{AKN}mod") is None or p.find(f"{AKN}authorialNote") is None for p in paragraphs
+    )
+    assert len(point.findall(f".//{AKN}authorialNote")) == 2
+
+
+def test_definitions_sequences_and_displayed_formulae_keep_their_parts_apart() -> None:
+    point = _list_item(
+        "<NP><NO.P>(a)</NO.P><TXT>where:</TXT><P>"
+        "<DLIST><DLIST.ITEM><TERM>RW</TERM><DEFINITION>the risk weight;</DEFINITION>"
+        "</DLIST.ITEM></DLIST>"
+        "<FORMULA.S><FORMULA>a = b</FORMULA><FORMULA>c = d</FORMULA></FORMULA.S>"
+        "<GR.SEQ><TI.GR.SEQ><P>Part A</P></TI.GR.SEQ><P>Its body.</P></GR.SEQ>"
+        "</P></NP>"
+    )
+    assert _sequence(point) == [
+        "where:",
+        "RW",
+        "the risk weight;",
+        "a = b",
+        "c = d",
+        "Part A",
+        "Its body.",
+    ]
+
+
+def test_a_formula_in_a_sentence_stays_in_it() -> None:
+    point = _list_item(
+        "<NP><NO.P>(a)</NO.P><TXT>the rate <FORMULA>r = 2</FORMULA> applies.</TXT>"
+        "<P>so that <FORMULA>s = 3</FORMULA> holds.</P></NP>"
+    )
+    assert _sequence(point) == ["the rate r = 2 applies.", "so that s = 3 holds."]
+
+
+def test_a_table_in_an_item_keeps_its_cells_apart() -> None:
+    point = _list_item(
+        "<NP><NO.P>(a)</NO.P><TXT>rates:</TXT><P><TBL><CORPUS>"
+        "<ROW><CELL>Oil</CELL><CELL>5</CELL></ROW></CORPUS></TBL></P></NP>"
+    )
+    assert _sequence(point) == ["rates:", "Oil", "5"]
+
+
+def test_a_quote_in_a_nested_point_does_not_shift_the_items_own_quote() -> None:
+    point = _list_item(
+        "<NP><NO.P>(a)</NO.P><TXT>amend:</TXT><P><LIST><ITEM><NP><NO.P>(i)</NO.P>"
+        "<TXT>insert:</TXT><P><QUOT.S><ALINEA>Inner.</ALINEA></QUOT.S></P></NP></ITEM></LIST></P>"
+        "<P><QUOT.S><ALINEA>Outer.</ALINEA></QUOT.S></P></NP>"
+    )
+    own = [m.get("eId") for m in point.iterfind(f"{AKN}p/{AKN}mod")]
+    assert own == ["art_1__para_1__list_1__item_a__mod_1"]
+
+
 # --- Quoted structures in amending acts ------------------------------------
 
 
@@ -825,6 +1247,49 @@ def _annex(annex_inner: str) -> str:
         "</ENACTING.TERMS>"
         f"<ANNEX><TITLE><TI><P>ANNEX I</P></TI></TITLE>{annex_inner}</ANNEX></DOCUMENT>"
     )
+
+
+_ANNEX_ITEM_TABLE = "<TBL><CORPUS><ROW><CELL>Alpha</CELL><CELL>Beta</CELL></ROW></CORPUS></TBL>"
+
+
+def test_an_annex_table_kept_in_a_list_item_is_not_repeated() -> None:
+    """The item holds the table in place, cell by cell; the annex pass that adds an
+    article's tables must not emit it a second time."""
+    out = formex_to_akn4eu(
+        _annex(
+            "<CONTENTS><ARTICLE IDENTIFIER='A01'><TI.ART>Article A</TI.ART><PARAG><ALINEA>"
+            "Rates:<LIST><ITEM><NP><NO.P>(a)</NO.P><TXT>oil:</TXT>"
+            f"<P>{_ANNEX_ITEM_TABLE}</P></NP></ITEM></LIST></ALINEA></PARAG></ARTICLE></CONTENTS>"
+        )
+    )
+    assert out.count("Alpha") == 1
+    assert out.count("Beta") == 1
+    assert 'name="TAB"' not in out
+
+
+def test_an_annex_table_in_a_quote_is_not_repeated() -> None:
+    """A quote emits its table where it stands; the annex pass leaves it there."""
+    out = formex_to_akn4eu(
+        _annex(
+            "<CONTENTS><ARTICLE IDENTIFIER='A01'><TI.ART>Article A</TI.ART><PARAG><ALINEA>"
+            "Amend:<LIST><ITEM><NP><NO.P>(a)</NO.P><TXT>insert:</TXT>"
+            f"<QUOT.S>{_ANNEX_ITEM_TABLE}</QUOT.S></NP></ITEM></LIST></ALINEA></PARAG>"
+            "</ARTICLE></CONTENTS>"
+        )
+    )
+    assert out.count("Alpha") == 1
+    assert out.count('name="TAB"') == 1
+
+
+def test_an_annex_table_the_items_do_not_reach_is_still_a_table() -> None:
+    """A table outside any list item is the annex pass's to emit, as before."""
+    out = formex_to_akn4eu(
+        _annex(
+            "<CONTENTS><ARTICLE IDENTIFIER='A01'><TI.ART>Article A</TI.ART><PARAG><ALINEA>"
+            f"Rates:<P>{_ANNEX_ITEM_TABLE}</P></ALINEA></PARAG></ARTICLE></CONTENTS>"
+        )
+    )
+    assert out.count('name="TAB"') == 1
 
 
 class TestProseEitherSideOfAnAnnexTable:
@@ -1638,3 +2103,41 @@ def test_the_lane_validates_as_publisher_structured() -> None:
         "<content><p>t</p></content></article></body></act></akomaNtoso>"
     )
     assert not [i for i in eu_directive._validate_native(xml) if i["check"].startswith("identity_")]
+
+
+@pytest.mark.parametrize(
+    "content, expected",
+    [
+        ("<TXT>Lead</TXT><P>Exception applies.</P>", ["Lead", "Exception applies."]),
+        (f"<P>Before</P>{SUB_POINT}<P>After</P>", ["Before", "blockList", "After"]),
+    ],
+)
+def test_item_alinea_preserves_child_order(content: str, expected: list[str]) -> None:
+    assert _sequence(_list_item(f"<ALINEA>{content}</ALINEA>")) == expected
+
+
+def test_np_prose_run_around_p_retains_spacing() -> None:
+    out = formex_to_akn4eu(_obligations("for <P>all keepers</P> today"))
+    assert _sequence(_point_a(out)) == ["for all keepers today"]
+    paragraph = parse_akn4eu(out).body[0].children[0]
+    assert "for all keepers today" in paragraph.text
+
+
+def test_np_wrapped_marker_is_only_emitted_once() -> None:
+    point = _list_item("<NO.ITEM>(a)</NO.ITEM><NP><P>(a) the lamps.</P></NP>")
+    assert point.findtext(f"{AKN}num") == "(a)"
+    assert _sequence(point) == ["the lamps."]
+
+
+def test_a_placed_annex_table_reserves_its_number() -> None:
+    out = formex_to_akn4eu(
+        _annex(
+            "<CONTENTS><ARTICLE><PARAG><ALINEA><LIST><ITEM><NP><TXT>Rates:</TXT>"
+            f"<P>{_ANNEX_ITEM_TABLE}</P></NP></ITEM></LIST></ALINEA></PARAG>"
+            "<TBL><CORPUS><ROW><CELL>Later</CELL></ROW></CORPUS></TBL></ARTICLE></CONTENTS>"
+        )
+    )
+    root = etree.fromstring(out.encode())
+    (row,) = root.iter(f"{AKN}tr")
+    assert "".join(row.itertext()) == "Later"
+    assert row.get("eId") == "att_1__table_2__tbl__tr_1"
