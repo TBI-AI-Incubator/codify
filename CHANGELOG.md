@@ -195,6 +195,34 @@ Fixed:
   parent's own; a parent's quote that followed one in a nested point takes a
   lower number than before. Only converting an act again from
   its stored FORMEX picks this up: a re-derive rebuilds rows from the stored AKN.
+- `eu_html` keeps the sub-points of a point. Cellar's XHTML prints a point as a
+  two-column table and its sub-points as tables inside the point's text cell,
+  and the converter ran them into the point's text: Article 22(2)(c) of
+  Regulation (EU) 2021/241 was one `p` reading "(i) … (ii) …". A point whose
+  cell holds point tables now has its lead-in as `intro`, each sub-point as a
+  `point` (`art_22__para_2__point_c__point_i`) and text after the last as
+  `wrapUp`. A list item is a table of one row, a label cell and a text cell;
+  only such a table with a letter or roman label (`(c)`, `(iv)`) inside a point
+  becomes a sub-point, so a data table there stays text, and a point quoting
+  replacement points (`‘(c) …’`) keeps them in its own text, at any depth. A
+  cell with text outside its blocks, a bare `|` included, keeps the flat text,
+  so none is lost. A list item reads as its label then its text, so a point's
+  text no longer starts with `| `. Other tables keep the separator, now also
+  inside another table's cell, unless that cell holds loose text too. A list
+  item nested in another no longer starts an article or the signature when its
+  text cites one or opens "Done at" (`(i) Article 5 ...`, `2. Done at sea
+  ...`), unless loose text in the outer cell flattens it, and nor does a
+  paragraph opening with a bare label (`2. Article 5 ...`). The act's own
+  signature run into the end of its last item after such a "Done at" (`(b) Done
+  at sea, … closed. Done at Brussels, 4 February 2042.`) still starts the
+  conclusions when a signatory line (`For the Council`) follows. A paragraph or
+  list item opening with a label and reading `Choose: 1. Main` no longer opens
+  a numbered paragraph. Where the converter read such a false article or
+  paragraph before, the eIds after it change: the real Article 5, which took
+  `art_5_dup2`, now takes `art_5`, and `para_1_dup2` goes, so data keyed by the
+  old eIds is replaced, not carried across. Elsewhere, existing eIds are
+  unchanged. Only converting an act again from its stored HTML picks this up: a
+  re-derive rebuilds rows from the stored AKN.
 
 ## 0.7.0 (2026-11-13)
 
