@@ -358,9 +358,11 @@ async def test_restricted_search_overlaps_the_general_search(
     statements: list[str] = []
     engine = session.bind.sync_engine  # type: ignore[union-attr]
     general_pid, primary_pid = uuid.uuid4(), uuid.uuid4()
+    await session.execute(text("SET LOCAL TIME ZONE 'Pacific/Kiritimati'"))
     await session.execute(text("SET LOCAL statement_timeout = '1s'"))
     sql = (
-        "SELECT CAST(:pid AS uuid), 's', 'body', 1.0, CAST(:pid AS uuid) FROM pg_sleep(:delay)"
+        "SELECT CAST(:pid AS uuid), 's', current_setting('TimeZone'), 1.0, CAST(:pid AS uuid) "
+        "FROM pg_sleep(:delay)"
         " WHERE CAST(:query_vec AS halfvec) IS NOT NULL AND :jurisdiction_ids IS NOT NULL"
     )
 
@@ -404,6 +406,7 @@ async def test_restricted_search_overlaps_the_general_search(
     assert set(statements[:2]) == {"start general", "start restricted"}
     expected = [general_pid] if primary_delay > 1 else [primary_pid, general_pid]
     assert [row[0] for row in rows] == expected
+    assert all(row[2] == "Pacific/Kiritimati" for row in rows)
     assert (await session.execute(text("SELECT 1"))).scalar_one() == 1
 
 
@@ -484,7 +487,15 @@ async def test_exhausted_pool_returns_general_results_promptly() -> None:
         async with engine.connect():
             async with asyncio.timeout(1.5):
                 result = await retrieval._pooled_primary(
-                    engine, "SELECT 1", {}, 0, time.monotonic() + 8, "none", "public"
+                    engine,
+                    "SELECT 1",
+                    {},
+                    0,
+                    time.monotonic() + 8,
+                    "none",
+                    "public",
+                    "UTC",
+                    date.today(),
                 )
             assert result is None
     finally:

@@ -13,6 +13,7 @@ import asyncio
 import time
 import uuid
 from dataclasses import replace
+from datetime import date
 from typing import Any
 
 from pydantic import BaseModel
@@ -383,6 +384,8 @@ async def _pooled_primary(
     deadline: float,
     role: str,
     path: str,
+    zone: str,
+    today: date,
 ) -> list[_LawHit] | None:
     try:
         async with asyncio.timeout(max(0, deadline - time.monotonic())):
@@ -392,13 +395,16 @@ async def _pooled_primary(
                 await session.execute(text("SET TRANSACTION READ ONLY"))
                 await session.execute(text("SET LOCAL default_transaction_read_only = on"))
                 await session.execute(text("SET LOCAL hnsw.iterative_scan = 'relaxed_order'"))
-                await session.execute(
+                settings = await session.execute(
                     text(
                         "SELECT set_config('role', :role, true), "
-                        "set_config('search_path', :path, true)"
+                        "set_config('search_path', :path, true), set_config('TimeZone', :zone, true), "
+                        "timezone(:zone, transaction_timestamp())::date"
                     ),
-                    {"role": role, "path": path},
+                    {"role": role, "path": path, "zone": zone},
                 )
+                if settings.one()[3] != today:
+                    return None
                 return await _bounded_primary(session, sql, params, prior_ms, deadline)
     except (TimeoutError, PoolTimeout):
         return None
@@ -481,12 +487,13 @@ async def hybrid_search(
         result = await session.execute(scoped_text(sql, params), params)
         return [(r[0], r[1], r[2], float(r[3])) for r in result]
 
-    prior, shareable, role, path, indexed = (
+    prior, shareable, role, path, zone, today, indexed = (
         await session.execute(
             text(
                 "SELECT setting::integer, pg_current_xact_id_if_assigned() IS NULL "
                 "AND current_setting('transaction_isolation') = 'read committed', "
-                "current_setting('role'), current_setting('search_path'), "
+                "current_setting('role'), current_setting('search_path'), current_setting('TimeZone'), "
+                "CURRENT_DATE, "
                 "COALESCE((SELECT bool_and(CAST(:requested AS text[]) <@ j.primary_doctypes) "
                 "FROM jurisdictions j WHERE j.id = ANY(CAST(:jids AS uuid[]))), false) "
                 "FROM pg_settings WHERE name = 'statement_timeout'"
@@ -506,7 +513,9 @@ async def hybrid_search(
     task = None
     if shareable and isinstance(session.bind, AsyncEngine):
         task = asyncio.create_task(
-            _pooled_primary(session.bind, primary_sql, narrowed, prior, deadline, role, path)
+            _pooled_primary(
+                session.bind, primary_sql, narrowed, prior, deadline, role, path, zone, today
+            )
         )
     try:
         result = await session.execute(scoped_text(sql, params), params)
