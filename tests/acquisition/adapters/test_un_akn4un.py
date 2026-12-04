@@ -84,6 +84,10 @@ def _text(xml: bytes) -> str:
     return " ".join(etree.fromstring(xml).itertext())
 
 
+def test_the_parser_reads_past_a_leading_comment() -> None:
+    assert len(parse_document(SINGLE).body) == 2
+
+
 def test_reshape_reads_preambular_paragraphs_as_recitals() -> None:
     xml = reshape(SINGLE)
     doc = parse_document(xml)
