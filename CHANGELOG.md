@@ -47,6 +47,10 @@ Breaks:
 
 New, additive:
 
+- `codify ingest-one` writes an `identity` block (document class, number, year and
+  work URI as ingest would mint them) into `manifest.json`, because the AKN in the bundle
+  is built without that step. It also warns on stderr when pages came back unread and no
+  fallback model is set.
 - Jurisdictions can classify primary instrument types for keyword indexing and
   opt into giving distinct primary laws priority in search results.
 
