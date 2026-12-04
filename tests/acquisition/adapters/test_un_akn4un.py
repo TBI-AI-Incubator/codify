@@ -127,6 +127,9 @@ def test_file_index_reads_each_naming_scheme() -> None:
             "Emergency sessions/ES-14/Arabic/A_RES_ES-14_3-A.xml",
             "Emergency sessions/ES-14/Chinese/A_RES_ES-14_4_C.xml",
             "86session/German/A_RES_86_12-3100004G.xml",
+            "86session/English/A_RES_86_50AC-3100005E.xml",
+            "86session/Spanish/A_RES_86_51-3100006S_reisue.xml",
+            "86session/English/86_52_F.xml",
             "README.md",
         ]
     )
@@ -141,6 +144,9 @@ def test_file_index_reads_each_naming_scheme() -> None:
         "ara": "Emergency sessions/ES-14/Arabic/A_RES_ES-14_3-A.xml"
     }
     assert ("ES-14", "4", "") in index
+    assert ("86", "50", "A-C") in index
+    assert index[("86", "51", "")] == {"spa": "86session/Spanish/A_RES_86_51-3100006S_reisue.xml"}
+    assert ("86", "52", "") not in index
 
 
 def test_resolution_number() -> None:
@@ -153,6 +159,7 @@ _PATHS = [
     "86session/English/86_12_E.xml",
     "86session/French/86_12_F.xml",
     "86session/English/86_40A-B_E.xml",
+    "86session/English/A_RES_86_43-3100007E.xml",
     "data_extract/86.json",
 ]
 _RECORDS = [
@@ -161,6 +168,7 @@ _RECORDS = [
     {"symbol": "A/RES/86/40 A-B", "title": "Harbours and tides", "adoption_date": "4 March 2031"},
     {"symbol": "A/RES/86/41", "title": "No file", "adoption_date": "4 March 2031"},
     {"symbol": "A/RES/86/42", "title": "No date", "adoption_date": "0:00"},
+    {"symbol": "A/RES/86/43", "title": "Dated", "adoption_date": "2031-03-05 00:00:00"},
 ]
 
 
@@ -198,7 +206,7 @@ async def _discover(query: DiscoveryQuery) -> list[DocumentRef]:
 
 async def test_discover_joins_records_to_files_once_per_part() -> None:
     refs = await _discover(DiscoveryQuery())
-    assert [r.number for r in refs] == ["86-12", "86-40a", "86-40b"]
+    assert [r.number for r in refs] == ["86-12", "86-40a", "86-40b", "86-43"]
     single = refs[0]
     assert single.year == 2031 and single.doctype == "resolution"
     assert single.languages == ["eng", "fra"]

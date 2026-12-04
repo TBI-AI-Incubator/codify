@@ -55,11 +55,12 @@ UN_SITE_LANGUAGE: dict[str, str] = {
 }
 _SESSION = r"(?P<session>ES-\d+|S-\d+|\d+)"
 _SYMBOL = re.compile(rf"A/RES/{_SESSION}/(?P<num>\d+)(?: (?P<parts>[A-Z](?:-[A-Z])?))?")
-# `75_101A-B_E.xml`, `A_RES_80_100-2520108E.xml`, `A_RES_77_290B_2312999R.xml`.
+# `75_101A-B_E.xml`, `A_RES_78_80AB-2324937E.xml`, `A_RES_76_23-2118258F_reisue.xml`.
 _FILE = re.compile(
-    rf"(?:A_RES_)?{_SESSION}_(?P<num>\d+)[ _-]?(?P<parts>[A-Z](?:-[A-Z])?)?"
-    r"(?:[-_]\d{5,})?[-_]?[A-Z]\.xml"
+    rf"(?:A_RES_)?{_SESSION}_(?P<num>\d+)[ _-]?(?P<parts>[A-Z](?:-?[A-Z])?)?"
+    r"(?:[-_]\d{5,})?[-_]?(?P<letter>[A-Z])(?:[-_]re[a-z]*)?\.xml"
 )
+_LETTERS = {"E": "eng", "F": "fra", "S": "spa", "A": "ara", "C": "zho", "R": "rus"}
 _PART_URI = re.compile(r"-\d+(?P<part>[A-Z])/?$")
 
 Key = tuple[str, str, str]
@@ -83,11 +84,13 @@ def resolution_number(session: str, num: str, part: str = "") -> str:
 
 
 def _adopted(text: str) -> str:
-    """`29 October 2025` → `2025-10-29`; empty where the record has no date."""
-    try:
-        return datetime.strptime(text.strip(), "%d %B %Y").date().isoformat()
-    except ValueError:
-        return ""
+    """`29 October 2025` or `2025-10-29 00:00:00` → `2025-10-29`; empty where it is neither."""
+    for form in ("%d %B %Y", "%Y-%m-%d %H:%M:%S", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(text.strip(), form).date().isoformat()
+        except ValueError:
+            continue
+    return ""
 
 
 def file_index(paths: list[str]) -> dict[Key, dict[str, str]]:
@@ -97,9 +100,11 @@ def file_index(paths: list[str]) -> dict[Key, dict[str, str]]:
         segments = path.split("/")
         language = LANGUAGE_DIRS.get(segments[-2]) if len(segments) >= 2 else None
         m = _FILE.fullmatch(segments[-1])
-        if language is None or m is None:
+        # A file filed under one language but lettered for another is left out.
+        if language is None or m is None or _LETTERS.get(m["letter"]) != language:
             continue
-        key = (m["session"], m["num"], m["parts"] or "")
+        parts = m["parts"] or ""
+        key = (m["session"], m["num"], f"{parts[0]}-{parts[1]}" if len(parts) == 2 else parts)
         out.setdefault(key, {})[language] = path
     return out
 
