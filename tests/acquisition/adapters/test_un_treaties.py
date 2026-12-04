@@ -143,8 +143,14 @@ def test_protocol_title_comes_from_the_subtitle() -> None:
 
 
 def test_pdf_link_found_in_details_page() -> None:
-    html = '<a href="/doc/Treaties/1976/03/x%2006-17%20AM/Ch_IV_04.pdf">Text</a>'
-    assert pdf_link(html) == "/doc/Treaties/1976/03/x%2006-17%20AM/Ch_IV_04.pdf"
+    html = (
+        '<a href="/doc/Publication/MTDSG/Volume%20I/Chapter%20IV/IV-4.en.pdf">status</a>'
+        '<a id="x_hypCTC" href="/doc/Treaties/1976/x%2006-17%20AM/Ch_IV_04.pdf" target="_b">T</a>'
+    )
+    assert pdf_link(html) == "/doc/Treaties/1976/x%2006-17%20AM/Ch_IV_04.pdf"
+    assert pdf_link('<a id="x_hypCTC" href="/doc/Publication/CTC/charter.pdf">T</a>') == (
+        "/doc/Publication/CTC/charter.pdf"
+    )
     assert pdf_link("<p>none</p>") is None
 
 
@@ -176,7 +182,9 @@ def _handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(404)
     if url.path == "/Pages/ViewDetails.aspx":
         assert url.params["mtdsg_no"] in _STATUS
-        return httpx.Response(200, text='<a href="/doc/Treaties/x/Ch_IV_04.pdf">t</a>')
+        return httpx.Response(
+            200, text='<a id="a_hypCTC" href="/doc/Treaties/x/Ch_IV_04.pdf">t</a>'
+        )
     if url.path == "/doc/Treaties/x/Ch_IV_04.pdf":
         return httpx.Response(200, content=_PDF)
     return httpx.Response(500)

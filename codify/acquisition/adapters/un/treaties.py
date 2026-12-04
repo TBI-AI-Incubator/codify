@@ -41,7 +41,8 @@ CHAPTERS = range(1, 30)
 # Chapters I to XI sit in Volume I of the status publication, the rest in Volume II.
 LAST_VOLUME_I_CHAPTER = 11
 _ID = re.compile(r"mtdsg_no=([IVXL]+-[0-9A-Za-z-]+)", re.IGNORECASE)
-_PDF = re.compile(r"""href=["']([^"']*/doc/Treaties/[^"']+\.pdf)["']""", re.IGNORECASE)
+# The certified text is the anchor whose id ends hypCTC; not every one is under /doc/Treaties.
+_PDF = re.compile(r"""hypCTC["'][^>]*href=["']([^"']+\.pdf)["']""", re.IGNORECASE)
 _YEAR = re.compile(r"\b(1[6-9]\d\d|20\d\d)\b")
 _ROMAN = {"I": 1, "V": 5, "X": 10, "L": 50}
 _FIELDS = {
