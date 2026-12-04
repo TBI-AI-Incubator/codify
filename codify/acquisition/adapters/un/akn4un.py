@@ -12,7 +12,7 @@ import re
 from collections.abc import AsyncIterator
 from datetime import datetime
 from typing import Any, ClassVar
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import httpx
 import structlog
@@ -62,6 +62,7 @@ _FILE = re.compile(
     r"(?:[-_]\d{5,})?[-_]?(?P<letter>[A-Z])(?:[-_]re[a-z]*)?\.xml"
 )
 _LETTERS = {"E": "eng", "F": "fra", "S": "spa", "A": "ara", "C": "zho", "R": "rus"}
+_UN_DOCUMENT_HOSTS = {"docs.un.org", "undocs.org", "documents.un.org"}
 _PART_URI = re.compile(r"-\d+(?P<part>[A-Z])/?$")
 
 Key = tuple[str, str, str]
@@ -118,6 +119,7 @@ def _record_extra(record: dict[str, Any]) -> dict[str, str]:
         "originating_document": record.get("originating_document"),
         "agenda_item": record.get("agenda_item_name"),
         "committee": record.get("committee"),
+        "adoption": record.get("adoption_type"),
         "voting": record.get("voting_type"),
         "in_favour": record.get("MS_in_favour_count"),
         "against": record.get("MS_against_count"),
@@ -144,6 +146,7 @@ def reshape(content: bytes, part: str = "") -> bytes:
     preamble = doc.find(f"{{{AKN_NS}}}preamble")
     if preamble is not None:
         _recitals(preamble)
+    _citations(doc)
     return bytes(etree.tostring(root, xml_declaration=True, encoding="UTF-8"))
 
 
@@ -184,6 +187,13 @@ def _component(root: etree._Element, part: str) -> etree._Element:
             if isinstance(d.tag, str) and _part_of(d) == part:
                 return _with_shared_references(copy.deepcopy(d), document_element(root))
     raise UnResolutionMissing(f"the publication holds no part {part or '(none named)'}")
+
+
+def _citations(doc: etree._Element) -> None:
+    """Links to UN official documents become `<ref>`s, which Codify reads as citations."""
+    for link in doc.iter(f"{{{AKN_NS}}}a"):
+        if urlsplit(link.get("href", "")).hostname in _UN_DOCUMENT_HOSTS:
+            link.tag = f"{{{AKN_NS}}}ref"
 
 
 def _recitals(preamble: etree._Element) -> None:

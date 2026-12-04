@@ -100,6 +100,19 @@ def test_reshape_reads_preambular_paragraphs_as_recitals() -> None:
     assert etree.fromstring(xml).find(f".//{{{AKN}}}preamble/{{{AKN}}}container") is None
 
 
+def test_reshape_reads_links_to_un_documents_as_citations() -> None:
+    linked = SINGLE.replace(
+        b"Recalling its resolution on lighthouse keepers,",
+        b'Recalling its resolution <a href="https://docs.un.org/en/A/RES/85/7">85/7</a> and '
+        b'<a href="https://example.org/keepers">the keepers</a>,',
+    )
+    doc = parse_document(reshape(linked))
+    refs = doc.recitals[0].references
+    assert [(r.kind, r.target_uri) for r in refs] == [
+        ("citation", "https://docs.un.org/en/A/RES/85/7")
+    ]
+
+
 def test_reshape_takes_the_named_part_of_a_publication() -> None:
     xml = reshape(COLLECTION, "B")
     root = etree.fromstring(xml)
@@ -166,7 +179,12 @@ _PATHS = [
     "data_extract/86.json",
 ]
 _RECORDS = [
-    {"symbol": "A/RES/86/12", "title": "Lighthouse keepers", "adoption_date": "4 March 2031"},
+    {
+        "symbol": "A/RES/86/12",
+        "title": "Lighthouse keepers",
+        "adoption_date": "4 March 2031",
+        "adoption_type": "adoptedWithoutVote",
+    },
     {"symbol": "A/RES/86/12", "title": "Lighthouse keepers", "adoption_date": "4 March 2031"},
     {"symbol": "A/RES/86/40 A-B", "title": "Harbours and tides", "adoption_date": "4 March 2031"},
     {"symbol": "A/RES/86/41", "title": "No file", "adoption_date": "4 March 2031"},
@@ -218,6 +236,7 @@ async def test_discover_joins_records_to_files_once_per_part() -> None:
     assert single.extra["symbol"] == "A/RES/86/12"
     assert single.extra["commit"] == COMMIT
     assert single.extra["adopted"] == "2031-03-04"
+    assert single.extra["adoption"] == "adoptedWithoutVote"
     assert refs[2].extra["symbol"] == "A/RES/86/40 B"
     assert refs[2].extra["path_eng"] == "86session/English/86_40A-B_E.xml"
 
