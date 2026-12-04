@@ -280,6 +280,13 @@ class HierarchyEntry(BaseModel):
                 f"hierarchy level {self.local_term!r} is prefixed_dotted but declares no "
                 "marker_prefixes"
             )
+        if self.marker_form == "prefixed_dotted" and not all(
+            re.fullmatch(r"[A-Za-z]+", p) for p in self.marker_prefixes
+        ):
+            raise ValueError(
+                f"hierarchy level {self.local_term!r}: marker_prefixes must be letters only, "
+                "since the prefix becomes part of the eId"
+            )
         if self.marker_form != "prefixed_dotted" and self.marker_prefixes:
             raise ValueError(
                 f"hierarchy level {self.local_term!r} declares marker_prefixes "

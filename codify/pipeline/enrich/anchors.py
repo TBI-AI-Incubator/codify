@@ -2535,6 +2535,16 @@ _OUTLINE_RES: dict[str, re.Pattern[str]] = {
 }
 
 
+_PREFIXED_DOTTED_PASS = "prefixed_dotted"  # noqa: S105, pass name, not a credential
+
+
+def _prefixed_dotted_eid_token(number: str) -> str:
+    """A prefixed dotted clause number as the parser's own eId token: no space, and a hyphen
+    for each dot, so the scanner and Bluebell agree on `sec_AA6-6`. Scoped to this form's
+    anchors, so no other form's number is rewritten."""
+    return re.sub(r"\s+", "", number).replace(".", "-")
+
+
 def _prefixed_dotted_re(prefixes: Sequence[str]) -> re.Pattern[str]:
     """A clause marker: a declared letter prefix, an optional space and a dotted number at
     the start of a line ("OC 6.6", "MC 21.2.7."). Longest prefix first, so "MTC" is not read
@@ -2777,7 +2787,18 @@ def _scan_declared_markers(
         elif entry.marker_form == "prefixed_dotted":
             if mask is None:
                 mask = _quote_mask(text, country)
-            for m in _prefixed_dotted_re(entry.marker_prefixes).finditer(text):
+            marker_re = _prefixed_dotted_re(entry.marker_prefixes)
+            stray = _stray_quote_mask(text, country)
+            # As the outline forms: a marker inside a span nothing closes is the loss the
+            # coverage gate must see, and a ratio over the filtered scan alone reads 1.0.
+            masked.extend(
+                m.start()
+                for m in marker_re.finditer(text)
+                if stray[m.start()]
+                and m.start() >= toc_end
+                and not _is_prose_reference(text, _probe_from(text, m.start()), country)
+            )
+            for m in marker_re.finditer(text):
                 if (
                     m.start() < toc_end
                     or mask[m.start()]
@@ -2794,6 +2815,7 @@ def _scan_declared_markers(
                         char_offset=m.start(),
                         line=text.count("\n", 0, m.start()) + 1,
                         matched_text=m.group(0).strip(),
+                        source_pass=_PREFIXED_DOTTED_PASS,
                     )
                 )
         elif entry.marker_form == "upper_roman_title":
@@ -3336,6 +3358,11 @@ def _basic_unit_line_re(country: str) -> re.Pattern[str] | None:
     # A keyword-less unit ("2. …") is a heading by its declared marker form.
     for form in sorted({e.marker_form for e in entries if e.marker_form in _OUTLINE_RES}):
         branches.append(_OUTLINE_RES[form].pattern.removeprefix("(?m)").replace("(?P<num>", "(?:"))
+    # A clause cited by prefix and dotted number is a heading by its declared prefixes.
+    for entry in entries:
+        if entry.marker_form == "prefixed_dotted" and entry.marker_prefixes:
+            pattern = _prefixed_dotted_re(entry.marker_prefixes).pattern.removeprefix("(?m)")
+            branches.append(pattern.replace("(?P<prefix>", "(?:").replace("(?P<num>", "(?:"))
     if not branches:
         return None
     return re.compile("(?m)" + "|".join(f"(?:{b})" for b in branches))
@@ -4452,9 +4479,6 @@ def _bis_idx_ascii(idx: str) -> str:
     return latin
 
 
-_PREFIXED_DOTTED_NUMBER_RE = re.compile(r"([A-Za-z]{1,6}) (\d+(?:\.\d+)*)")
-
-
 def _normalise_number(num: str | None) -> str:
     """Canonicalise a number for eid derivation and TOC-vs-body dedup.
 
@@ -4472,10 +4496,6 @@ def _normalise_number(num: str | None) -> str:
     stripped = normalise_digits(num).strip()
     if not stripped:
         return "0"
-    # A prefixed dotted clause ("OC 6.6") keys as the parser's own eId form: no space, and
-    # a hyphen for each dot, so the scanner and Bluebell agree on `sec_OC6-6`.
-    if prefixed := _PREFIXED_DOTTED_NUMBER_RE.fullmatch(stripped):
-        return f"{prefixed.group(1)}{prefixed.group(2).replace('.', '-')}"
     if (inserted := fold_inserted_suffix(stripped)) is not None:
         return inserted
     if (folded := ordinal_word_folds().get(re.sub(r"\s+", " ", stripped))) is not None:
@@ -4654,7 +4674,11 @@ def _assign_eids(
             stack.pop()
         parent_eid = stack[-1][1] if stack else None
         abbrev = (abbrevs or {}).get(anchor.kind) or eid_abbrev(anchor.kind)
-        num = _normalise_number(anchor.number)
+        num = (
+            _prefixed_dotted_eid_token(anchor.number or "")
+            if anchor.source_pass == _PREFIXED_DOTTED_PASS
+            else _normalise_number(anchor.number)
+        )
         own = f"{abbrev}_{num}"
         # The suffix makes the eId unique but hides why: a genuine repeat, a
         # missed TOC twin, or the "0" bucket unnumbered anchors land in.

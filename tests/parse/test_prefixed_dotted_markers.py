@@ -30,7 +30,7 @@ _CONFIG = JurisdictionConfig.model_validate(
                         "level": "basic",
                         "bluebell_keyword": "SECTION",
                         "marker_form": "prefixed_dotted",
-                        "marker_prefixes": ["QA", "QB", "QC", "QCX"],
+                        "marker_prefixes": ["QA", "QB", "QC", "QCX", "QUITELONG"],
                     }
                 ],
             }
@@ -66,13 +66,14 @@ QA 6.6.1 The assessment covers the next five years.
 QB 6.6 A different clause that shares the number.
 QCX 3.1 Metering of the interconnector.
 QC 12 Precedence over earlier provisions.
+QUITELONG 2.1 A prefix longer than six letters.
 The rules in QA 6.6 apply to every operator.
 """
 
 
 def test_prefixed_dotted_clauses_are_anchored_with_their_prefix() -> None:
     numbers = [a.number for a in _scan(_TEXT)]
-    assert numbers == ["QA 6.6", "QA 6.6.1", "QB 6.6", "QCX 3.1", "QC 12"]
+    assert numbers == ["QA 6.6", "QA 6.6.1", "QB 6.6", "QCX 3.1", "QC 12", "QUITELONG 2.1"]
 
 
 def test_the_same_dotted_number_under_two_prefixes_gets_two_eids() -> None:
@@ -172,6 +173,52 @@ def test_the_scanner_and_the_parser_agree_on_each_clause_eid() -> None:
     xml = parse_to_akn(filled, country="xx", doctype="act", date="2020", number="1", language="eng")
     parsed = re.findall(r'<section[^>]*eId="([^"]*)"', xml)
     assert parsed == [a.akn_eid for a in anchors]
-    assert parsed == ["sec_QA6-6", "sec_QA6-6-1", "sec_QB6-6", "sec_QCX3-1", "sec_QC12"]
+    assert parsed == [
+        "sec_QA6-6",
+        "sec_QA6-6-1",
+        "sec_QB6-6",
+        "sec_QCX3-1",
+        "sec_QC12",
+        "sec_QUITELONG2-1",
+    ]
     for a in anchors:
         assert f"Text of {a.number}." in xml
+
+
+def test_a_stray_closing_quote_does_not_hide_the_clauses_before_a_later_quotation() -> None:
+    """A dropped closer in one clause can pair with a later opener, and the span between them
+    reads as quoted text unless a clause line bounds it. Clause lines must count as bounds."""
+    text = (
+        "QA 1.1 First clause with a stray closing quote\u201d left in the text by the scan.\n\n"
+        "QA 1.2 Second clause stating a rule for every participant in the market.\n\n"
+        "QA 1.3 Third clause that quotes \u201cthe participant\u201d as defined in the glossary.\n"
+    )
+    assert [a.number for a in _scan(text)] == ["QA 1.1", "QA 1.2", "QA 1.3"]
+
+
+def test_prefixes_must_be_letters_only() -> None:
+    with pytest.raises(ValueError, match="letters only"):
+        JurisdictionConfig.model_validate(
+            {
+                "code": "xy",
+                "name": "x",
+                "tradition": ["civil_law"],
+                "languages": ["eng"],
+                "document_classes": {
+                    "act": {
+                        "label": "Code",
+                        "akn_element": "act",
+                        "basic_unit": "section",
+                        "hierarchy": [
+                            {
+                                "local_term": "Clause",
+                                "akn_element": "section",
+                                "level": "basic",
+                                "marker_form": "prefixed_dotted",
+                                "marker_prefixes": ["Q-A"],
+                            }
+                        ],
+                    }
+                },
+            }
+        )
