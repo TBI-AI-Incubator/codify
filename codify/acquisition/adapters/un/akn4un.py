@@ -27,8 +27,9 @@ from codify.acquisition.base import (
 )
 from codify.acquisition.politeness import make_polite_client
 from codify.akn._schema import AKN_NS, document_element, parse_xml
-from codify.frbr import build_frbr_work_uri
+from codify.frbr import build_frbr_expression_uri, build_frbr_work_uri
 from codify.jurisdictions import SourceAdapter
+from codify.pipeline.formats.akn_native import canonicalise_identification
 from codify.provenance import OfficialRef
 
 logger = structlog.get_logger()
@@ -178,6 +179,16 @@ def _recitals(preamble: etree._Element) -> None:
         preamble.remove(container)
 
 
+def identified(content: bytes, work: str, language: str) -> bytes:
+    """The document's own work and expression URIs rewritten to Codify's."""
+    root = parse_xml(content, huge_tree=True)
+    dated = root.find(f"./*/{{{AKN_NS}}}meta//{{{AKN_NS}}}FRBRExpression/{{{AKN_NS}}}FRBRdate")
+    expression = build_frbr_expression_uri(
+        work, language, dated.get("date") if dated is not None else None
+    )
+    return canonicalise_identification(content.decode("utf-8"), work, expression).encode("utf-8")
+
+
 class UnGaResolutionsAcquirer(BaseAcquirer):
     JURISDICTION: ClassVar[str] = "un"
     DEFAULT_RATE: ClassVar[int] = 60
@@ -215,6 +226,8 @@ class UnGaResolutionsAcquirer(BaseAcquirer):
     async def discover(self, query: DiscoveryQuery) -> AsyncIterator[DocumentRef]:
         """Every resolution the repository holds a file for, one ref per part, pinned to
         the commit read. A record with no file, or a file with no record, is skipped."""
+        if query.doctype not in (None, "resolution"):
+            return
         commit, paths = await self._tree()
         files = file_index(paths)
         records = await self._records(commit, paths)
@@ -265,28 +278,47 @@ class UnGaResolutionsAcquirer(BaseAcquirer):
         logger.info("un_ga_discovered", resolutions=emitted, unmatched=unmatched)
 
     async def fetch(self, ref: DocumentRef) -> AcquiredDocument:
-        language = ref.languages[0] if ref.languages else "eng"
-        path = ref.extra.get(f"path_{language}")
+        """The languages the ref asks for, the first primary and the rest translations, each
+        naming the Codify work in its own identification."""
+        wanted = ref.languages or ["eng"]
         commit = ref.extra.get("commit")
-        if not path or not commit:
-            raise UnResolutionMissing(f"{ref.extra.get('symbol', ref.number)} in {language}")
-        resp = await self._get(self._raw(commit, path))
-        content = reshape(resp.content, ref.extra.get("part", ""))
-        symbol = ref.extra.get("symbol", "")
+        symbol = ref.extra.get("symbol", ref.number)
+        if not commit or not ref.extra.get(f"path_{wanted[0]}"):
+            raise UnResolutionMissing(f"{symbol} in {wanted[0]}")
+        work = build_frbr_work_uri(self.JURISDICTION, "resolution", ref.year, ref.number)
+        bodies: list[Body] = []
+        editions: list[OfficialRef] = []
+        for language in wanted:
+            path = ref.extra.get(f"path_{language}")
+            if not path:
+                continue
+            resp = await self._get(self._raw(commit, path))
+            content = identified(reshape(resp.content, ref.extra.get("part", "")), work, language)
+            bodies.append(
+                Body(
+                    media_type="application/xml",
+                    content=content,
+                    role="primary" if not bodies else "translation",
+                    language=language,
+                )
+            )
+            editions.append(
+                OfficialRef(
+                    publisher="un-documents",
+                    work_id=symbol,
+                    edition_id=UN_SITE_LANGUAGE.get(language),
+                    edition_date=ref.extra.get("adopted") or None,
+                )
+            )
+        primary_path = ref.extra[f"path_{wanted[0]}"]
         meta = {k: v for k, v in ref.extra.items() if k != "commit" and not k.startswith("path_")}
         return AcquiredDocument(
             ref=ref,
-            frbr_work_uri=build_frbr_work_uri(
-                self.JURISDICTION, "resolution", ref.year, ref.number
-            ),
-            bodies=[Body(media_type="application/xml", content=content, language=language)],
-            source_url=f"https://github.com/{REPOSITORY}/blob/{commit}/{quote(path)}",
+            frbr_work_uri=work,
+            bodies=bodies,
+            source_url=f"https://github.com/{REPOSITORY}/blob/{commit}/{quote(primary_path)}",
             licence="un_attribution",
             upstream_metadata=meta,
-            official=OfficialRef(
-                publisher="un-documents",
-                work_id=symbol,
-                edition_id=UN_SITE_LANGUAGE.get(language),
-                edition_date=ref.extra.get("adopted") or None,
-            ),
+            official=editions[0],
+            official_translations=editions[1:],
         )

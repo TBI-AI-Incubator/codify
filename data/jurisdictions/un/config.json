@@ -8,12 +8,12 @@
   "akn_profile": "AKN4UN",
   "calendar": "gregorian",
   "languages": [
-    "ara",
-    "zho",
     "eng",
     "fra",
-    "rus",
-    "spa"
+    "spa",
+    "ara",
+    "zho",
+    "rus"
   ],
   "authoritative_language": "eng",
   "members": [],

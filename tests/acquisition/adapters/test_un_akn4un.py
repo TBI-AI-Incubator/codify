@@ -183,6 +183,8 @@ def _handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, text="\n".join(json.dumps(r) for r in _RECORDS))
     if url.endswith(f"/{COMMIT}/86session/English/86_12_E.xml"):
         return httpx.Response(200, content=SINGLE)
+    if url.endswith(f"/{COMMIT}/86session/French/86_12_F.xml"):
+        return httpx.Response(200, content=SINGLE.replace(b"lighthouse", b"phare"))
     if url.endswith(f"/{COMMIT}/86session/English/86_40A-B_E.xml"):
         return httpx.Response(200, content=COLLECTION)
     return httpx.Response(404)
@@ -232,6 +234,28 @@ async def test_fetch_returns_the_reshaped_part_under_a_codify_work_uri() -> None
     assert doc.official.edition_id == "en"
     assert "commit" not in doc.upstream_metadata
     assert doc.source_url.startswith(f"https://github.com/UNxml/GAresolutions/blob/{COMMIT}/")
+
+
+async def test_fetch_names_the_codify_work_inside_the_xml() -> None:
+    refs = await _discover(DiscoveryQuery())
+    doc = await _acquirer().fetch(refs[0])
+    ident = parse_document(doc.primary().content)
+    assert ident.frbr_work_uri.rstrip("/") == "/akn/un/statement/resolution/2031/86-12"
+    assert ident.frbr_expression_uri.startswith("/akn/un/statement/resolution/2031/86-12/eng@")
+
+
+async def test_fetch_carries_each_language_asked_for() -> None:
+    refs = await _discover(DiscoveryQuery())
+    doc = await _acquirer().fetch(refs[0].model_copy(update={"languages": ["eng", "fra"]}))
+    assert [(b.role, b.language) for b in doc.bodies] == [
+        ("primary", "eng"),
+        ("translation", "fra"),
+    ]
+    assert [o.edition_id for o in doc.official_translations] == ["fr"]
+
+
+async def test_discover_yields_nothing_for_another_class() -> None:
+    assert await _discover(DiscoveryQuery(doctype="treaty")) == []
 
 
 async def test_fetch_refuses_a_language_the_repository_lacks() -> None:
