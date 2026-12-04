@@ -1,0 +1,262 @@
+{
+  "code": "un",
+  "name": "United Nations",
+  "type": "supranational",
+  "tradition": [
+    "sui_generis"
+  ],
+  "akn_profile": "AKN4UN",
+  "calendar": "gregorian",
+  "languages": [
+    "ara",
+    "zho",
+    "eng",
+    "fra",
+    "rus",
+    "spa"
+  ],
+  "authoritative_language": null,
+  "members": [],
+  "document_classes": {
+    "resolution": {
+      "label": "Resolution (GA/SC/ECOSOC)",
+      "akn_element": "statement",
+      "bluebell_compatible": false,
+      "basic_unit": "paragraph",
+      "hierarchy": [
+        {
+          "local_term": "Part",
+          "akn_element": "part",
+          "level": "higher",
+          "bluebell_keyword": "PART"
+        },
+        {
+          "local_term": "Section",
+          "akn_element": "section",
+          "level": "higher",
+          "bluebell_keyword": "SECTION"
+        },
+        {
+          "local_term": "Division",
+          "akn_element": "division",
+          "level": "higher",
+          "bluebell_keyword": "DIVISION"
+        },
+        {
+          "local_term": "Operative paragraph",
+          "akn_element": "paragraph",
+          "level": "basic",
+          "bluebell_keyword": "PARAGRAPH",
+          "numbering": "arabic"
+        }
+      ],
+      "hcontainers": [],
+      "note": "Resolutions use <statement> with <mainBody>, not <act> with <body>. Bluebell is not directly applicable."
+    },
+    "treaty": {
+      "label": "Treaty / Convention",
+      "akn_element": "act",
+      "bluebell_compatible": true,
+      "basic_unit": "article",
+      "hierarchy": [
+        {
+          "local_term": "Part",
+          "akn_element": "part",
+          "level": "higher",
+          "bluebell_keyword": "PART"
+        },
+        {
+          "local_term": "Chapter",
+          "akn_element": "chapter",
+          "level": "higher",
+          "bluebell_keyword": "CHAPTER"
+        },
+        {
+          "local_term": "Section",
+          "akn_element": "section",
+          "level": "higher",
+          "bluebell_keyword": "SECTION"
+        },
+        {
+          "local_term": "Article",
+          "akn_element": "article",
+          "level": "basic",
+          "bluebell_keyword": "ARTICLE",
+          "numbering": "arabic"
+        },
+        {
+          "local_term": "Paragraph",
+          "akn_element": "paragraph",
+          "level": "subdivision",
+          "bluebell_keyword": "PARAGRAPH",
+          "numbering": "arabic"
+        }
+      ],
+      "hcontainers": [],
+      "note": "Treaties use <act> with hierarchical <body>"
+    },
+    "charter": {
+      "label": "Charter / Constitution (UN Charter, FAO Constitution)",
+      "akn_element": "act",
+      "bluebell_compatible": true,
+      "basic_unit": "article",
+      "hierarchy": [
+        {
+          "local_term": "Chapter",
+          "akn_element": "chapter",
+          "level": "higher",
+          "bluebell_keyword": "CHAPTER",
+          "numbering": "roman"
+        },
+        {
+          "local_term": "Article",
+          "akn_element": "article",
+          "level": "basic",
+          "bluebell_keyword": "ARTICLE",
+          "numbering": "arabic_continuous"
+        },
+        {
+          "local_term": "Paragraph",
+          "akn_element": "paragraph",
+          "level": "subdivision",
+          "bluebell_keyword": "PARAGRAPH",
+          "numbering": "arabic"
+        }
+      ],
+      "hcontainers": [],
+      "note": "UN Charter: 19 Chapters, 111 Articles"
+    },
+    "rules_of_procedure": {
+      "label": "Rules of Procedure",
+      "akn_element": "act",
+      "bluebell_compatible": true,
+      "basic_unit": "rule",
+      "hierarchy": [
+        {
+          "local_term": "Part",
+          "akn_element": "part",
+          "level": "higher",
+          "bluebell_keyword": "PART"
+        },
+        {
+          "local_term": "Chapter",
+          "akn_element": "chapter",
+          "level": "higher",
+          "bluebell_keyword": "CHAPTER"
+        },
+        {
+          "local_term": "Rule",
+          "akn_element": "rule",
+          "level": "basic",
+          "bluebell_keyword": "SECTION",
+          "numbering": "arabic"
+        }
+      ],
+      "hcontainers": [],
+      "note": "Uses <rule> instead of <article> as basic unit"
+    }
+  },
+  "default_document_class": "resolution",
+  "identification": {
+    "system": "un_symbol",
+    "pattern": "{organ}/{type}/{session}/{number}",
+    "eli_base": ""
+  },
+  "source_adapters": [
+    {
+      "kind": "un_akn4un",
+      "name": "un-ga-resolutions-akn4un",
+      "base_url": "https://github.com/UNxml/GAresolutions",
+      "rate_limit_per_minute": 60,
+      "licence": "un_attribution"
+    },
+    {
+      "kind": "un_treaties",
+      "name": "un-treaty-collection",
+      "base_url": "https://treaties.un.org",
+      "rate_limit_per_minute": 30,
+      "licence": "un_attribution"
+    }
+  ],
+  "frbr": {
+    "country_code": "un",
+    "uri_patterns": {},
+    "date_calendar": "gregorian"
+  },
+  "numbering": {
+    "act_citation": "A/RES/{session}/{number}",
+    "act_citation_alt": "S/RES/{number} ({year})",
+    "insertion_style": ""
+  },
+  "amendments": {
+    "style": "supersession",
+    "phrasing": "Decides to amend / replaces resolution",
+    "cross_reference_format": "un_symbol"
+  },
+  "core_tlcs": [
+    {
+      "eId": "un",
+      "class": "TLCOrganization",
+      "href": "/ontology/org/un/un",
+      "showAs": "United Nations"
+    },
+    {
+      "eId": "ga",
+      "class": "TLCOrganization",
+      "href": "/ontology/org/un/un-ga",
+      "showAs": "General Assembly"
+    },
+    {
+      "eId": "sc",
+      "class": "TLCOrganization",
+      "href": "/ontology/org/un/un-sc",
+      "showAs": "Security Council"
+    },
+    {
+      "eId": "ecosoc",
+      "class": "TLCOrganization",
+      "href": "/ontology/org/un/un-ecosoc",
+      "showAs": "Economic and Social Council"
+    },
+    {
+      "eId": "secretaryGeneral",
+      "class": "TLCRole",
+      "href": "/ontology/role/un/secretary-general",
+      "showAs": "Secretary-General"
+    },
+    {
+      "eId": "icj",
+      "class": "TLCOrganization",
+      "href": "/ontology/org/un/un-icj",
+      "showAs": "International Court of Justice"
+    },
+    {
+      "eId": "codify",
+      "class": "TLCOrganization",
+      "href": "/ontology/org/codify",
+      "showAs": "Codify"
+    }
+  ],
+  "structuring": {
+    "prompt_variant": "structure_civil.txt",
+    "prompt_additions": "UN resolutions use <statement> with <mainBody> not <act> with <body>. Bluebell is not directly applicable to resolutions. Treaties use standard article-based hierarchy. Preambular paragraphs begin with present participles (Recalling, Noting). Operative paragraphs begin with action verbs (Decides, Requests). FRBR URIs include actor codes and ISO 8601 dates."
+  },
+  "supranational_memberships": [],
+  "display": {
+    "heading_type": "centered",
+    "heading_case": "upper_case",
+    "script": "latin",
+    "rtl": false,
+    "font_preference": "serif"
+  },
+  "validation": {
+    "status": "draft",
+    "documents_examined": 8,
+    "bluebell_tested": false,
+    "unresolved_ambiguities": 4,
+    "note": "AKN4UN is the official standard with good documentation. Resolution modelling requires custom parser, not Bluebell. Treaty modelling fits standard Bluebell."
+  },
+  "tier": 3,
+  "status": "draft",
+  "public_reference": true
+}

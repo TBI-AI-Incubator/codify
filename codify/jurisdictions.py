@@ -1483,6 +1483,8 @@ SourceAdapterKind = Literal[
     "gazette_xml",  # Official-gazette XML per item (BOE).
     "json_portal",  # JSON document API with per-unit sections (OCS, Diário da República).
     "oecd_compendium",  # Compendium of OECD Legal Instruments (JSON API + HTML bodies).
+    "un_akn4un",  # UN General Assembly resolutions in AKN4UN XML, from the UN's Git repository.
+    "un_treaties",  # Multilateral treaties deposited with the UN Secretary-General.
 ]
 
 
@@ -1497,6 +1499,8 @@ _ADAPTER_TIER: dict[SourceAdapterKind, Literal[1, 2, 3]] = {
     "gazette_xml": 2,
     "json_portal": 2,
     "oecd_compendium": 2,
+    "un_akn4un": 1,
+    "un_treaties": 3,
     "paragraf_propisi": 3,
     "pdf_gazette": 3,
 }
