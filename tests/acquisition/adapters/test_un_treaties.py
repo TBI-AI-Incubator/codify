@@ -1,0 +1,231 @@
+"""UN treaty acquirer unit tests via httpx.MockTransport and generated PDFs."""
+
+from __future__ import annotations
+
+import io
+
+import httpx
+import pytest
+from pypdf import PdfReader
+
+import codify.acquisition.adapters  # noqa: F401  registers adapters
+from codify.acquisition import DiscoveryQuery, DocumentRef, get_acquirer, registered_kinds
+from codify.acquisition.adapters.un import (
+    AmbiguousEnglishBlocks,
+    EnglishBlockNotFound,
+    UnTreatyAcquirer,
+    UnTreatyMissing,
+    english_pages,
+)
+from codify.acquisition.adapters.un.treaties import (
+    chapter_ids,
+    conclusion_parts,
+    parse_status,
+    pdf_link,
+    roman_to_int,
+)
+from codify.jurisdictions import SourceAdapter
+
+BASE = "https://treaties.un.org"
+
+_EN = (
+    "The Parties to this Convention agree that the lanterns shall be lit in the harbour "
+    "and that each Party shall keep a register of them, which is to be open to the public."
+)
+_FR = (
+    "Les Parties à la présente Convention conviennent que les lanternes seront allumées "
+    "dans le port et que chaque Partie tiendra un registre, qui est ouvert au public."
+)
+_ES = (
+    "Las Partes en la presente Convención acuerdan que los faroles se encenderán en el "
+    "puerto y que cada Parte llevará un registro de los mismos, que es público."
+)
+_RU = "Государства участники настоящей Конвенции договорились о следующем порядке"
+_LIST = "Done at Lantern Town. Signed: A. Smith."
+
+
+def make_pdf(pages: list[str]) -> bytes:
+    """A PDF with one Helvetica text line per page; an empty string gives a page without text."""
+    objs: list[bytes] = []
+    n = len(pages)
+    kids = " ".join(f"{3 + 2 * i} 0 R" for i in range(n))
+    objs.append(b"<< /Type /Catalog /Pages 2 0 R >>")
+    objs.append(f"<< /Type /Pages /Kids [{kids}] /Count {n} >>".encode())
+    for i, text in enumerate(pages):
+        content_id = 4 + 2 * i
+        objs.append(
+            f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents {content_id} 0 R "
+            f"/Resources << /Font << /F1 << /Type /Font /Subtype /Type1 "
+            f"/BaseFont /Helvetica >> >> >> >>".encode()
+        )
+        safe = text.encode("latin-1", "replace").decode("latin-1")
+        safe = safe.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+        stream = f"BT /F1 9 Tf 10 700 Td ({safe}) Tj ET".encode("latin-1") if text else b""
+        objs.append(b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"\nendstream")
+    out = io.BytesIO(b"%PDF-1.4\n")
+    offsets = []
+    for i, body in enumerate(objs, 1):
+        offsets.append(out.tell())
+        out.write(f"{i} 0 obj\n".encode() + body + b"\nendobj\n")
+    xref = out.tell()
+    out.write(f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode())
+    for off in offsets:
+        out.write(f"{off:010d} 00000 n \n".encode())
+    out.write(
+        f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF".encode()
+    )
+    return out.getvalue()
+
+
+def test_english_block_is_the_contiguous_run_with_blank_pages_kept() -> None:
+    texts = [_FR, _FR, _EN, "", _EN, _LIST, _ES, _ES, _RU]
+    assert english_pages(texts) == range(2, 6)
+
+
+def test_blank_pages_before_the_block_are_not_claimed_but_trailing_ones_are() -> None:
+    assert english_pages(["", _FR, "", _EN, _EN, "", _ES]) == range(3, 6)
+
+
+def test_no_english_raises() -> None:
+    with pytest.raises(EnglishBlockNotFound):
+        english_pages([_FR, _ES, "", _RU])
+
+
+def test_disjoint_english_blocks_raise() -> None:
+    with pytest.raises(AmbiguousEnglishBlocks) as err:
+        english_pages([_EN, _FR, _EN, _ES])
+    assert err.value.blocks == [range(0, 1), range(2, 3)]
+
+
+def test_roman_numerals() -> None:
+    assert [roman_to_int(s) for s in ("IV", "XXVII", "XXIX", "XVIII")] == [4, 27, 29, 18]
+
+
+def test_chapter_ids_are_unique_and_keep_protocol_suffixes() -> None:
+    html = (
+        '<a href="ViewDetails.aspx?src=TREATY&mtdsg_no=IV-4&chapter=4">x</a>'
+        '<a href="ViewDetails.aspx?src=TREATY&amp;mtdsg_no=IV-11-A&amp;chapter=4">y</a>'
+        '<a href="ViewDetails.aspx?src=TREATY&mtdsg_no=IV-4&chapter=4&clang=_en">dup</a>'
+    )
+    assert chapter_ids(html) == ["IV-4", "IV-11-a"]
+
+
+def test_status_fields_and_conclusion() -> None:
+    xml = (
+        '<?xml version="1.0" encoding="ISO-8859-1"?><Treaty><Titlesect>Lantern\n Convention'
+        "</Titlesect><Conclusion>Lantern Town, 16 December 1966</Conclusion>"
+        "<TreatyText>UNTS vol. 9, p. 1</TreatyText></Treaty>"
+    ).encode("latin-1")
+    assert parse_status(xml) == {
+        "title": "Lantern Convention",
+        "conclusion": "Lantern Town, 16 December 1966",
+        "treaty_text": "UNTS vol. 9, p. 1",
+    }
+    assert conclusion_parts("Lantern Town, 16 December 1966") == ("Lantern Town", 1966)
+    assert conclusion_parts("") == ("", 0)
+
+
+def test_pdf_link_found_in_details_page() -> None:
+    html = '<a href="/doc/Treaties/1976/03/x%2006-17%20AM/Ch_IV_04.pdf">Text</a>'
+    assert pdf_link(html) == "/doc/Treaties/1976/03/x%2006-17%20AM/Ch_IV_04.pdf"
+    assert pdf_link("<p>none</p>") is None
+
+
+_PDF = make_pdf([_FR, _FR, _EN, "", _EN, _ES, _RU])
+_CHAPTER = (
+    '<a href="ViewDetails.aspx?src=TREATY&mtdsg_no=IV-4&chapter=4">a</a>'
+    '<a href="ViewDetails.aspx?src=TREATY&mtdsg_no=XXVII-7-d&chapter=27">b</a>'
+)
+_STATUS = {
+    "IV-4": "<T><Titlesect>Lantern Convention</Titlesect>"
+    "<Conclusion>Lantern Town, 16 December 1966</Conclusion></T>",
+    "XXVII-7-d": "<T><Titlesect>Harbour Accord</Titlesect>"
+    "<Conclusion>Harbour City, 12 December 2015</Conclusion></T>",
+}
+
+
+def _handler(request: httpx.Request) -> httpx.Response:
+    url = request.url
+    if url.path == "/Pages/Treaties.aspx":
+        return httpx.Response(200, text=_CHAPTER if url.params["id"] == "4" else "<p></p>")
+    if url.path.endswith(".en.xml"):
+        mtdsg = url.path.rsplit("/", 1)[-1].removesuffix(".en.xml")
+        volume = "Volume I" if "Volume%20I/" in str(url) else "Volume II"
+        expected = "Volume I" if mtdsg == "IV-4" else "Volume II"
+        if mtdsg in _STATUS and volume == expected:
+            return httpx.Response(200, content=_STATUS[mtdsg].encode())
+        return httpx.Response(404)
+    if url.path == "/Pages/ViewDetails.aspx":
+        assert url.params["mtdsg_no"] in _STATUS
+        return httpx.Response(200, text='<a href="/doc/Treaties/x/Ch_IV_04.pdf">t</a>')
+    if url.path == "/doc/Treaties/x/Ch_IV_04.pdf":
+        return httpx.Response(200, content=_PDF)
+    return httpx.Response(500)
+
+
+def _acquirer() -> UnTreatyAcquirer:
+    adapter = SourceAdapter(
+        kind="un_treaties", name="un-treaty-collection", base_url=BASE, rate_limit_per_minute=30
+    )
+    return UnTreatyAcquirer(
+        adapter, client=httpx.AsyncClient(transport=httpx.MockTransport(_handler))
+    )
+
+
+def test_kind_is_registered_and_config_resolves() -> None:
+    assert "un_treaties" in registered_kinds()
+    assert type(get_acquirer("un", kind="un_treaties")).__name__ == "UnTreatyAcquirer"
+
+
+@pytest.mark.asyncio
+async def test_discover_reads_status_from_either_volume() -> None:
+    refs = [r async for r in _acquirer().discover(DiscoveryQuery())]
+    assert [(r.doctype, r.year, r.number) for r in refs] == [
+        ("treaty", 1966, "iv-4"),
+        ("treaty", 2015, "xxvii-7-d"),
+    ]
+    assert refs[1].extra["mtdsg_no"] == "XXVII-7-d"
+    assert refs[1].extra["chapter"] == "27"
+    assert refs[0].extra["title"] == "Lantern Convention"
+    assert refs[0].extra["place"] == "Lantern Town"
+
+
+@pytest.mark.asyncio
+async def test_discover_honours_limit_and_year_filter() -> None:
+    assert len([r async for r in _acquirer().discover(DiscoveryQuery(limit=1))]) == 1
+    refs = [r async for r in _acquirer().discover(DiscoveryQuery(year_from=2000))]
+    assert [r.number for r in refs] == ["xxvii-7-d"]
+
+
+@pytest.mark.asyncio
+async def test_fetch_returns_the_english_pages_only() -> None:
+    ref = DocumentRef(jurisdiction_code="un", doctype="treaty", year=1966, number="iv-4")
+    doc = await _acquirer().fetch(ref)
+    assert doc.frbr_work_uri == "/akn/un/act/treaty/1966/iv-4"
+    assert doc.licence == "un_attribution"
+    assert doc.source_url.endswith("mtdsg_no=IV-4&chapter=4&clang=_en")
+    body = doc.primary()
+    assert (body.media_type, body.language, body.role) == ("application/pdf", "eng", "primary")
+    pages = PdfReader(io.BytesIO(body.content)).pages
+    assert len(pages) == 3
+    assert "lanterns" in (pages[0].extract_text() or "")
+    meta = doc.upstream_metadata
+    assert (meta["total_pages"], meta["english_first_page"], meta["english_last_page"]) == (7, 3, 5)
+    assert meta["english_pages_without_text"] == 1
+    assert meta["title"] == "Lantern Convention"
+
+
+@pytest.mark.asyncio
+async def test_fetch_without_a_certified_text_link_raises() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/Pages/ViewDetails.aspx":
+            return httpx.Response(200, text="<p>nothing</p>")
+        return _handler(request)
+
+    adapter = SourceAdapter(kind="un_treaties", name="x", base_url=BASE, rate_limit_per_minute=30)
+    acquirer = UnTreatyAcquirer(
+        adapter, client=httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    )
+    ref = DocumentRef(jurisdiction_code="un", doctype="treaty", year=1966, number="iv-4")
+    with pytest.raises(UnTreatyMissing):
+        await acquirer.fetch(ref)

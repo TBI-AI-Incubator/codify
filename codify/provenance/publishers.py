@@ -529,6 +529,7 @@ ADAPTER_PUBLISHERS: dict[str, str | None] = {
     "UnGaResolutionsAcquirer": "un-documents",
     "ParagrafAcquirer": None,
     "QbzAcquirer": "qbz",
+    "UnTreatyAcquirer": None,
     "ZakonRadaAcquirer": "zakon-rada",
 }
 
