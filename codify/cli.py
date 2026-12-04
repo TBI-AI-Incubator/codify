@@ -132,8 +132,8 @@ def _resolved_identity(
 ) -> dict[str, str] | None:
     """The document class, number, year and work URI that ingest would file this under.
 
-    `ingest-one` builds its own AKN without this step, so the URI inside the AKN can differ
-    from the one a real ingest mints (the date in the year slot, for one). None when the
+    The URI inside the bundle's AKN can differ from the one a real ingest mints (the date in
+    the year slot, for one). None when the
     resolution fails, since a bundle is still worth writing.
     """
     from codify.frbr import build_frbr_work_uri
