@@ -41,7 +41,7 @@ from typing import Any
 import structlog
 from pydantic import ValidationError
 
-from codify.core.llm import create_llm_client
+from codify.core.llm import content_filtered, create_llm_client
 from codify.jurisdictions import CONFIG_FAULTS, JURISDICTIONS_DIR, load_config, resolve_config
 from codify.pipeline.enrich.ocr import (
     PageResult,
@@ -101,6 +101,59 @@ def _anchor_row(anchor: Any) -> dict[str, Any]:
     # char_offset locates the full text in source.txt; a preview identifies it.
     row["matched_text"] = row["matched_text"][:120]
     return row
+
+
+def _unreadable_warning(unreadable: dict[int, str], fallback_model: str | None) -> str | None:
+    """A stderr line when pages the content filter refused came back unread and no fallback
+    model was set, else None.
+
+    Only a content-filter refusal is retried on the fallback model; a page that came back
+    empty (`empty_read`) is not, so those pages never earn the advice. The validator flags
+    every unread page either way; this is the console's say.
+    """
+    # Providers suffix the cause ("content_filter: RECITATION"), so a prefix test, not equality.
+    refused = sorted(n for n, reason in unreadable.items() if content_filtered(reason))
+    if not refused or fallback_model:
+        return None
+    pages = ", ".join(str(n) for n in refused)
+    return (
+        f"warning: {len(refused)} page(s) were refused by the content filter ({pages}) and no "
+        "fallback model is set, so their content is missing. Pass --fallback-model, or set "
+        "LLM_CONTENT_FILTER_FALLBACK_MODEL, to retry them."
+    )
+
+
+def _resolved_identity(
+    metadata: dict[str, Any],
+    jurisdiction: str,
+    source: bytes,
+    stem: str,
+    classification_text: str,
+) -> dict[str, str] | None:
+    """The document class, number, year and work URI that ingest would file this under.
+
+    The URI inside the bundle's AKN can differ from the one a real ingest mints (the date in
+    the year slot, for one). None when the
+    resolution fails, since a bundle is still worth writing.
+    """
+    from codify.frbr import build_frbr_work_uri
+    from codify.pipeline.stages import resolve_descriptors
+
+    try:
+        # The extracted text, as ingest passes it: a class or date that depends on the text
+        # must resolve the same here, and the bytes stay for the draft-number hash.
+        d = resolve_descriptors(
+            metadata,
+            jurisdiction_code=jurisdiction,
+            source_bytes=source,
+            fallback_stem=stem,
+            classification_text=classification_text,
+        )
+        uri = build_frbr_work_uri(jurisdiction, d.doctype, d.year, d.number)
+    except Exception as exc:  # noqa: BLE001, a bundle is still worth writing
+        logger.warning("identity_unresolved", error=str(exc)[:200])
+        return None
+    return {"doctype": d.doctype, "number": d.number, "year": str(d.year), "work_uri": uri}
 
 
 def _coverage_json(
@@ -315,6 +368,9 @@ async def _run(args: argparse.Namespace) -> int:
         encoding="utf-8",
     )
     unreadable = {} if is_text else unreadable_pages(pages)
+    warning = _unreadable_warning(unreadable, args.fallback_model)
+    if warning:
+        print(warning, file=sys.stderr)
     coverage = _coverage_json(trace, pages=None if is_text else len(pages), unreadable=unreadable)
     (out / "coverage.json").write_text(json.dumps(coverage, indent=2, ensure_ascii=False))
     ambiguity = trace.ambiguity if trace else ()
@@ -351,6 +407,8 @@ async def _run(args: argparse.Namespace) -> int:
         # alone cannot distinguish two runs against a config that changed
         # between them, and cannot show that one was found at all.
         "jurisdiction_config": config.model_dump(),
+        # What ingest would file this under, which the AKN inside the bundle may not show.
+        "identity": _resolved_identity(metadata, config.code, raw_bytes, source.stem, source_text),
         "model": args.model,
         "ocr_model": None if is_text else (args.ocr_model or None),
         "fallback_model": args.fallback_model or None,
