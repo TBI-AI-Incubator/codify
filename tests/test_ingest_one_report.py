@@ -69,3 +69,10 @@ def test_the_extracted_text_reaches_classification(monkeypatch: pytest.MonkeyPat
     _resolved_identity({"title": "T", "number": "7", "year": "1992"}, "gb", b"raw", "t", "TEXT")
     assert seen["classification_text"] == "TEXT"
     assert seen["source_bytes"] == b"raw"
+
+
+def test_a_suffixed_content_filter_reason_still_earns_the_warning() -> None:
+    """Gemini's endpoint reports 'content_filter: RECITATION', so equality never saw it."""
+    line = _unreadable_warning({9: "content_filter: RECITATION"}, None)
+    assert line is not None
+    assert "(9)" in line

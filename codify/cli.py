@@ -41,7 +41,7 @@ from typing import Any
 import structlog
 from pydantic import ValidationError
 
-from codify.core.llm import create_llm_client
+from codify.core.llm import content_filtered, create_llm_client
 from codify.jurisdictions import CONFIG_FAULTS, JURISDICTIONS_DIR, load_config, resolve_config
 from codify.pipeline.enrich.ocr import (
     PageResult,
@@ -111,7 +111,8 @@ def _unreadable_warning(unreadable: dict[int, str], fallback_model: str | None) 
     empty (`empty_read`) is not, so those pages never earn the advice. The validator flags
     every unread page either way; this is the console's say.
     """
-    refused = sorted(n for n, reason in unreadable.items() if reason == "content_filter")
+    # Providers suffix the cause ("content_filter: RECITATION"), so a prefix test, not equality.
+    refused = sorted(n for n, reason in unreadable.items() if content_filtered(reason))
     if not refused or fallback_model:
         return None
     pages = ", ".join(str(n) for n in refused)
