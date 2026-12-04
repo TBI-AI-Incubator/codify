@@ -50,8 +50,7 @@
           "numbering": "arabic"
         }
       ],
-      "hcontainers": [],
-      "note": "Resolutions use <statement> with <mainBody>, not <act> with <body>. Bluebell is not directly applicable."
+      "hcontainers": []
     },
     "treaty": {
       "label": "Treaty / Convention",
@@ -92,8 +91,7 @@
           "numbering": "arabic"
         }
       ],
-      "hcontainers": [],
-      "note": "Treaties use <act> with hierarchical <body>"
+      "hcontainers": []
     },
     "charter": {
       "label": "Charter / Constitution (UN Charter, FAO Constitution)",
@@ -123,8 +121,7 @@
           "numbering": "arabic"
         }
       ],
-      "hcontainers": [],
-      "note": "UN Charter: 19 Chapters, 111 Articles"
+      "hcontainers": []
     },
     "rules_of_procedure": {
       "label": "Rules of Procedure",
@@ -148,12 +145,11 @@
           "local_term": "Rule",
           "akn_element": "rule",
           "level": "basic",
-          "bluebell_keyword": "SECTION",
+          "bluebell_keyword": "RULE",
           "numbering": "arabic"
         }
       ],
-      "hcontainers": [],
-      "note": "Uses <rule> instead of <article> as basic unit"
+      "hcontainers": []
     }
   },
   "default_document_class": "resolution",
@@ -238,7 +234,6 @@
     }
   ],
   "structuring": {
-    "prompt_variant": "structure_civil.txt",
     "prompt_additions": "UN resolutions use <statement> with <mainBody> not <act> with <body>. Bluebell is not directly applicable to resolutions. Treaties use standard article-based hierarchy. Preambular paragraphs begin with present participles (Recalling, Noting). Operative paragraphs begin with action verbs (Decides, Requests). FRBR URIs include actor codes and ISO 8601 dates."
   },
   "supranational_memberships": [],
