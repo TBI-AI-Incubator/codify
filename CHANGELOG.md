@@ -54,6 +54,11 @@ New, additive:
   work URI as ingest would mint them) into `manifest.json`, because the work URI inside the
   bundle's AKN can differ. It also warns on stderr when the content filter refused pages and no
   fallback model is set.
+- A hierarchy level can set `marker_form: prefixed_dotted` with `marker_prefixes` to anchor
+  clauses cited by a letter prefix and a dotted number ("OC 6.6", "MC 21.2.7"), as the
+  West African regional market codes number them. Each clause is its own unit, and its eId
+  keeps the prefix (`sec_OC6-6`). The scanner treats clauses as basic units only where
+  the level's element is `article`, `section` or `rule`.
 - Jurisdictions can classify primary instrument types for keyword indexing and
   opt into giving distinct primary laws priority in search results.
 

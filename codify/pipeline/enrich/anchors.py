@@ -2535,6 +2535,31 @@ _OUTLINE_RES: dict[str, re.Pattern[str]] = {
 }
 
 
+_PREFIXED_DOTTED_PASS = "prefixed_dotted"  # noqa: S105, pass name, not a credential
+
+
+def _prefixed_dotted_eid_token(number: str) -> str:
+    """A prefixed dotted clause number as the parser's own eId token: no space, and a hyphen
+    for each dot, so the scanner and Bluebell agree on `sec_AA6-6`. Scoped to this form's
+    anchors, so no other form's number is rewritten."""
+    return re.sub(r"\s+", "", normalise_digits(number)).replace(".", "-")
+
+
+def _prefixed_dotted_re(prefixes: Sequence[str]) -> re.Pattern[str]:
+    """A clause marker: a declared letter prefix, an optional space and a dotted number at
+    the start of a line ("OC 6.6", "MC 21.2.7."). Longest prefix first, so "MTC" is not read
+    as "MT" followed by junk; ties break by value so the pattern is stable across processes."""
+    ordered = sorted({p.strip() for p in prefixes if p.strip()}, key=lambda p: (-len(p), p))
+    alts = "|".join(re.escape(p) for p in ordered)
+    return re.compile(
+        rf"(?m)^[^\S\n]{{0,12}}(?:\*\*)?(?P<prefix>{alts})[^\S\n]?"
+        # Content on the same line, or the end of it: a heading may follow on the next line.
+        # A wrapped citation ("as per" then "OC 1.7.") also ends here, so a config that
+        # sets this form should declare `prose_precursors` to keep those out.
+        r"(?P<num>\d{1,3}(?:\.\d{1,3})*)\.?(?:\*\*)?(?:[^\S\n]+(?=\S)|[^\S\n]*(?=\n|$))"
+    )
+
+
 def _caption_re(captions: Sequence[str]) -> re.Pattern[str]:
     """Match any declared caption as a whole heading line.
 
@@ -2760,6 +2785,43 @@ def _scan_declared_markers(
                         char_offset=m.start(),
                         line=text.count("\n", 0, m.start()) + 1,
                         matched_text=m.group(0).strip(),
+                    )
+                )
+        elif entry.marker_form == "prefixed_dotted":
+            if mask is None:
+                mask = _quote_mask(text, country)
+            marker_re = _prefixed_dotted_re(entry.marker_prefixes)
+            stray = _stray_quote_mask(text, country)
+            # As the outline forms: a marker inside a span nothing closes is the loss the
+            # coverage gate must see, and a ratio over the filtered scan alone reads 1.0.
+            masked.extend(
+                m.start()
+                for m in marker_re.finditer(text)
+                if stray[m.start()]
+                and m.start() >= toc_end
+                and not _is_prose_reference(text, _probe_from(text, m.start()), country)
+                and not _opens_citation_run(text, m.end(), country)
+            )
+            for m in marker_re.finditer(text):
+                if (
+                    m.start() < toc_end
+                    or mask[m.start()]
+                    or _is_prose_reference(text, _probe_from(text, m.start()), country)
+                    # "QA 6.6 and QA 6.7 apply here": a line opening on a citation list.
+                    or _opens_citation_run(text, m.end(), country)
+                ):
+                    continue
+                out.append(
+                    StructuralAnchor(
+                        kind=entry.akn_element,
+                        keyword=m.group("prefix"),
+                        # The prefix stays in the number: OC 6.6 and MC 6.6 are different
+                        # clauses, and the bare "6.6" would collide across codes.
+                        number=f"{m.group('prefix')} {normalise_digits(m.group('num'))}",
+                        char_offset=m.start(),
+                        line=text.count("\n", 0, m.start()) + 1,
+                        matched_text=m.group(0).strip(),
+                        source_pass=_PREFIXED_DOTTED_PASS,
                     )
                 )
         elif entry.marker_form == "upper_roman_title":
@@ -3302,6 +3364,11 @@ def _basic_unit_line_re(country: str) -> re.Pattern[str] | None:
     # A keyword-less unit ("2. …") is a heading by its declared marker form.
     for form in sorted({e.marker_form for e in entries if e.marker_form in _OUTLINE_RES}):
         branches.append(_OUTLINE_RES[form].pattern.removeprefix("(?m)").replace("(?P<num>", "(?:"))
+    # A clause cited by prefix and dotted number is a heading by its declared prefixes.
+    for entry in entries:
+        if entry.marker_form == "prefixed_dotted" and entry.marker_prefixes:
+            pattern = _prefixed_dotted_re(entry.marker_prefixes).pattern.removeprefix("(?m)")
+            branches.append(pattern.replace("(?P<prefix>", "(?:").replace("(?P<num>", "(?:"))
     if not branches:
         return None
     return re.compile("(?m)" + "|".join(f"(?:{b})" for b in branches))
@@ -4613,7 +4680,11 @@ def _assign_eids(
             stack.pop()
         parent_eid = stack[-1][1] if stack else None
         abbrev = (abbrevs or {}).get(anchor.kind) or eid_abbrev(anchor.kind)
-        num = _normalise_number(anchor.number)
+        num = (
+            _prefixed_dotted_eid_token(anchor.number or "")
+            if anchor.source_pass == _PREFIXED_DOTTED_PASS
+            else _normalise_number(anchor.number)
+        )
         own = f"{abbrev}_{num}"
         # The suffix makes the eId unique but hides why: a genuine repeat, a
         # missed TOC twin, or the "0" bucket unnumbered anchors land in.

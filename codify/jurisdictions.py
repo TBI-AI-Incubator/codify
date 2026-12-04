@@ -97,6 +97,9 @@ MarkerForm = Literal[
     # A body container headed by a bare Roman numeral and an all-caps title,
     # "II. ORCHARD COUNCILS", taken only in an I, II, III sequence.
     "upper_roman_title",
+    # A clause cited by a letter prefix and a dotted number, "OC 6.6" or "MC 21.2.7",
+    # with the prefixes declared in `marker_prefixes`.
+    "prefixed_dotted",
 ]
 ValidationStatus = Literal["production", "draft", "stub"]
 JurisdictionType = Literal["national", "supranational", "subnational", "crown_dependency"]
@@ -247,6 +250,17 @@ class HierarchyEntry(BaseModel):
         default_factory=list,
         description="The closed caption vocabulary a `caption` level answers to.",
     )
+    marker_prefixes: list[str] = Field(
+        default_factory=list,
+        description=(
+            "For `marker_form: prefixed_dotted`, the letter prefixes a marker may open with, "
+            'such as `["AA", "BB"]`. A marker is a prefix, an optional space and a dotted '
+            'number ("AA 6.6") at the start of a line; its eId keeps the prefix and turns each '
+            "dot into a hyphen (`sec_AA6-6`). A marker may also stand alone on its line with the "
+            "heading below it; declare the structuring `prose_precursors` so a citation wrapped "
+            'onto its own line ("as per" then "AA 6.6.") is not read as a clause.'
+        ),
+    )
 
     @model_validator(mode="after")
     def _captions_match_marker_form(self) -> "HierarchyEntry":
@@ -260,6 +274,25 @@ class HierarchyEntry(BaseModel):
             raise ValueError(
                 f"hierarchy level {self.local_term!r} declares captions "
                 "without marker_form='caption'"
+            )
+        if self.marker_form == "prefixed_dotted" and not [
+            p for p in self.marker_prefixes if p.strip()
+        ]:
+            raise ValueError(
+                f"hierarchy level {self.local_term!r} is prefixed_dotted but declares no "
+                "marker_prefixes"
+            )
+        if self.marker_form == "prefixed_dotted" and not all(
+            re.fullmatch(r"[A-Za-z]+", p) for p in self.marker_prefixes
+        ):
+            raise ValueError(
+                f"hierarchy level {self.local_term!r}: marker_prefixes must be letters only, "
+                "since the prefix becomes part of the eId"
+            )
+        if self.marker_form != "prefixed_dotted" and self.marker_prefixes:
+            raise ValueError(
+                f"hierarchy level {self.local_term!r} declares marker_prefixes "
+                "without marker_form='prefixed_dotted'"
             )
         return self
 
