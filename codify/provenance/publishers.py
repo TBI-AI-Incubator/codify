@@ -285,7 +285,8 @@ def _un_docs_parse(u: SplitResult) -> ParsedUrl | None:
     m = _UN_DOCS_PATH.match(unquote(u.path))
     if m is None:
         return None
-    work = m[2].upper()
+    # `A/RES/75/290b` names the part the acquirer files as `A/RES/75/290 B`.
+    work = re.sub(r"(\d)\s*([A-Z])$", r"\1 \2", m[2].upper())
     return ParsedUrl("un-documents", work, m[1].lower(), None, (work,))
 
 

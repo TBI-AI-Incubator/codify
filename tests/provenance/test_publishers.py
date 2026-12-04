@@ -141,6 +141,7 @@ def test_every_builder_has_a_flag() -> None:
         ),
         ("https://docs.un.org/fr/A/RES/86/40%20B", "un-documents", "A/RES/86/40 B", "fr", None),
         ("https://undocs.org/en/A/RES/ES-14/3", "un-documents", "A/RES/ES-14/3", "en", None),
+        ("https://docs.un.org/en/A/RES/86/40b", "un-documents", "A/RES/86/40 B", "en", None),
         ("https://zakon.rada.gov.ua/laws/show/435-15", "zakon-rada", "435-15", None, None),
         (
             "https://zakon.rada.gov.ua/laws/show/435-15/ed20260525#n14",
