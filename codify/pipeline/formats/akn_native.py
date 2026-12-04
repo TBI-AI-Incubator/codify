@@ -17,7 +17,7 @@ import structlog
 from lxml import etree
 
 from codify.akn._parser import carried_ids
-from codify.akn._schema import AKN_NS, main_body, parse_xml
+from codify.akn._schema import AKN_NS, document_element, main_body, parse_xml
 from codify.akn.document import Document
 from codify.akn.eids import ensure_unique_eids
 from codify.akn.io import parse_akn
@@ -121,7 +121,7 @@ def mint_missing_eids(xml: str) -> tuple[str, int]:
     number minted.
     """
     root = parse_xml(xml)
-    doc_root = next(iter(root), None)
+    doc_root = document_element(root)
     if doc_root is None:
         return xml, 0
     pool = _EidPool(carried_ids(root))

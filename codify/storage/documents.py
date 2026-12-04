@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from codify.akn._schema import safe_parser
+from codify.akn._schema import document_element, safe_parser
 from codify.akn.vocabulary import RECITAL, TAG_TO_KIND, is_lifted_note, table_row_eid
 from codify.pipeline.formats.eu_directive import on_the_cpu_pool
 from codify.storage.models import Jurisdiction, Law, Provision, Section, Version
@@ -1051,7 +1051,7 @@ async def get_version_document(
     preamble_nodes: list[InlineNode] = []
     conclusions_nodes: list[InlineNode] = []
     if root_xml is not None:
-        doc_root = next(iter(root_xml), None)  # <act>/<bill>/…
+        doc_root = document_element(root_xml)  # <act>/<bill>/…
         if doc_root is not None:
             preface_el = _direct_child(doc_root, "preface")
             preamble_el = _direct_child(doc_root, "preamble")

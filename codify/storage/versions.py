@@ -18,7 +18,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
 
-from codify.akn._schema import AKN_NS
+from codify.akn._schema import AKN_NS, document_element
 from codify.akn.elements import ElementBase
 from codify.storage.models import Jurisdiction, Law, Version
 from codify.storage.schema_gate import gate_akn
@@ -596,8 +596,8 @@ def _restore_non_body(source_xml: str, emitted_xml: str) -> str:
     """
     src_root = etree.fromstring(source_xml.encode("utf-8"))
     out_root = etree.fromstring(emitted_xml.encode("utf-8"))
-    src_doc = next(iter(src_root), None)
-    out_doc = next(iter(out_root), None)
+    src_doc = document_element(src_root)
+    out_doc = document_element(out_root)
     if src_doc is None or out_doc is None:
         return emitted_xml
 

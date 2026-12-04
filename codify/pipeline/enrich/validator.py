@@ -825,6 +825,7 @@ _REQUIRES_PARENT = {
         f"{{{AKN_NS}}}section",
         f"{{{AKN_NS}}}article",
         f"{{{AKN_NS}}}subsection",
+        f"{{{AKN_NS}}}mainBody",
     }
     | _PERMISSIVE_PARENTS,
     f"{{{AKN_NS}}}subparagraph": {f"{{{AKN_NS}}}paragraph", f"{{{AKN_NS}}}subsection"}
