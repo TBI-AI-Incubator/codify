@@ -148,7 +148,11 @@ def _coverage_json(
         page_ratio = round((pages - len(lost)) / pages, 4)
         ratios.append(page_ratio)
         out["pages"] = {"total": pages, "unreadable": lost, "ratio": page_ratio}
-    out["ratio"] = min(ratios) if ratios else None
+    # An anchor ratio that could not be measured is not a pass. Taking the lowest of the
+    # others alone read 1.0 for a document the scanner found no structure in, because
+    # body-fill had nothing to fill and every page was read.
+    unmeasured = cov is not None and cov.ratio is None
+    out["ratio"] = None if unmeasured else (min(ratios) if ratios else None)
     return out
 
 

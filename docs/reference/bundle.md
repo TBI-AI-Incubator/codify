@@ -173,7 +173,7 @@ single: 1 acts, 0 held
 | `container` | `present` (grouping headings counted in the text), `found` (those that produced a container) and `grouping_declared` (whether the class declares a grouping level). A heading starting with its keyword counts only when a digit or Arabic-script ordinal word follows, so Roman-numbered headings such as `PART I` read `0`. `codify scan-corpus` measures each grouping kind as `container_recall`. |
 | `body_fill` | `windows`, `calls`, `calls_failed`, `expected` (units with body text in the source), `verbatim` (eIds whose body is copied source text), `empty` (eIds with no body), `model_filled` and `ratio`. Absent when body-fill did not run. |
 | `pages` | PDF lane only: `total`, the `unreadable` page numbers, and the share read. |
-| `ratio` | The lowest of `anchor_ratio`, `body_fill.ratio` and `pages.ratio`, so a good measurement cannot hide a bad one. |
+| `ratio` | The lowest of `anchor_ratio`, `body_fill.ratio` and `pages.ratio`, so a good measurement cannot hide a bad one. `null` when `anchor_ratio` is `null`, because the others then read clean on a document the scanner found no structure in. |
 
 A three-section synthetic text (not shipped), model unreachable: the scan was complete, no body was written, so `ratio` is 0.
 
