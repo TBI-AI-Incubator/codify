@@ -254,8 +254,9 @@ class HierarchyEntry(BaseModel):
         default_factory=list,
         description=(
             "For `marker_form: prefixed_dotted`, the letter prefixes a marker may open with, "
-            'such as `["GC", "OC", "MC"]`. A marker is a prefix, an optional space and a dotted '
-            'number ("OC 6.6") at the start of a line.'
+            'such as `["AA", "BB"]`. A marker is a prefix, an optional space and a dotted '
+            'number ("AA 6.6") at the start of a line; its eId keeps the prefix and turns each '
+            "dot into a hyphen (`sec_AA6-6`)."
         ),
     )
 
