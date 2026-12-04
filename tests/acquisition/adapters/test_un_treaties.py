@@ -137,6 +137,11 @@ def test_status_fields_and_conclusion() -> None:
     assert conclusion_parts("") == ("", 0)
 
 
+def test_protocol_title_comes_from_the_subtitle() -> None:
+    xml = b"<D><ExternalData><Subtitlesect>Amendment to article 4</Subtitlesect></ExternalData></D>"
+    assert parse_status(xml) == {"title": "Amendment to article 4"}
+
+
 def test_pdf_link_found_in_details_page() -> None:
     html = '<a href="/doc/Treaties/1976/03/x%2006-17%20AM/Ch_IV_04.pdf">Text</a>'
     assert pdf_link(html) == "/doc/Treaties/1976/03/x%2006-17%20AM/Ch_IV_04.pdf"
@@ -166,6 +171,8 @@ def _handler(request: httpx.Request) -> httpx.Response:
         expected = "Volume I" if mtdsg == "IV-4" else "Volume II"
         if mtdsg in _STATUS and volume == expected:
             return httpx.Response(200, content=_STATUS[mtdsg].encode())
+        if volume == "Volume I":
+            return httpx.Response(200, content=b"<Document><Treaty><Header/></Treaty></Document>")
         return httpx.Response(404)
     if url.path == "/Pages/ViewDetails.aspx":
         assert url.params["mtdsg_no"] in _STATUS

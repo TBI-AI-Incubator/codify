@@ -38,14 +38,14 @@ from codify.provenance import OfficialRef
 logger = structlog.get_logger()
 
 CHAPTERS = range(1, 30)
-# Chapters I to XV sit in Volume I of the status publication, the rest in Volume II.
-LAST_VOLUME_I_CHAPTER = 15
+# Chapters I to XI sit in Volume I of the status publication, the rest in Volume II.
+LAST_VOLUME_I_CHAPTER = 11
 _ID = re.compile(r"mtdsg_no=([IVXL]+-[0-9A-Za-z-]+)", re.IGNORECASE)
 _PDF = re.compile(r"""href=["']([^"']*/doc/Treaties/[^"']+\.pdf)["']""", re.IGNORECASE)
 _YEAR = re.compile(r"\b(1[6-9]\d\d|20\d\d)\b")
 _ROMAN = {"I": 1, "V": 5, "X": 10, "L": 50}
 _FIELDS = {
-    "title": ("titlesect",),
+    "title": ("titlesect", "subtitlesect"),
     "conclusion": ("conclusion",),
     "entry_into_force": ("eif",),
     "registration": ("registration",),
@@ -165,13 +165,20 @@ class UnTreatyAcquirer(BaseAcquirer):
         ]
 
     async def status(self, mtdsg: str) -> dict[str, str]:
-        """The treaty's status record, trying the other volume when the first has none."""
+        """The treaty's status record, trying the other volume when the first has none.
+
+        A volume without the treaty answers 200 with a placeholder page, so a record
+        with neither title nor conclusion counts as absent.
+        """
         for url in self._status_urls(mtdsg):
             try:
-                return parse_status((await self._get(url)).content)
+                fields = parse_status((await self._get(url)).content)
             except httpx.HTTPStatusError as exc:
                 if exc.response.status_code != 404:
                     raise
+                continue
+            if "title" in fields or "conclusion" in fields:
+                return fields
         raise UnTreatyMissing(mtdsg)
 
     async def discover(self, query: DiscoveryQuery) -> AsyncIterator[DocumentRef]:
