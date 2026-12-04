@@ -2553,7 +2553,10 @@ def _prefixed_dotted_re(prefixes: Sequence[str]) -> re.Pattern[str]:
     alts = "|".join(re.escape(p) for p in ordered)
     return re.compile(
         rf"(?m)^[^\S\n]{{0,12}}(?:\*\*)?(?P<prefix>{alts})[^\S\n]?"
-        r"(?P<num>\d{1,3}(?:\.\d{1,3})*)\.?(?:\*\*)?[^\S\n]+(?=\S)"
+        # Content on the same line, or the end of it: a heading may follow on the next line.
+        # A wrapped citation ("as per" then "OC 1.7.") also ends here, so a config that
+        # sets this form should declare `prose_precursors` to keep those out.
+        r"(?P<num>\d{1,3}(?:\.\d{1,3})*)\.?(?:\*\*)?(?:[^\S\n]+(?=\S)|[^\S\n]*(?=\n|$))"
     )
 
 

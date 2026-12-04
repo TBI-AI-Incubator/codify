@@ -427,7 +427,7 @@ Accepts unknown keys and keeps them.
 | `akn_name` | string or null | `null` | The element name a publisher's own AKN uses in hyphenated eIds for this level (`section` in `section-55-2`), where it differs from `akn_element`. |
 | `marker_form` | `"caption"` or `"bracketed_decimal"` or `"upper_letter_period"` or `"upper_roman_period"` or `"lower_letter_period"` or `"arabic_period"` or `"alphanumeric_period"` or `"arabic_closing_paren"` or `"lower_letter_closing_paren"` or `"parenthesized_arabic"` or `"upper_roman_title"` or `"prefixed_dotted"` or null | `null` | For genres whose levels carry no keyword, such as a judgment that numbers its paragraphs "[1.1]" and never names the level. Unset keeps keyword matching. |
 | `captions` | list of string | `[]` | The closed caption vocabulary a `caption` level answers to. |
-| `marker_prefixes` | list of string | `[]` | For `marker_form: prefixed_dotted`, the letter prefixes a marker may open with, such as `["AA", "BB"]`. A marker is a prefix, an optional space and a dotted number ("AA 6.6") at the start of a line; its eId keeps the prefix and turns each dot into a hyphen (`sec_AA6-6`). |
+| `marker_prefixes` | list of string | `[]` | For `marker_form: prefixed_dotted`, the letter prefixes a marker may open with, such as `["AA", "BB"]`. A marker is a prefix, an optional space and a dotted number ("AA 6.6") at the start of a line; its eId keeps the prefix and turns each dot into a hyphen (`sec_AA6-6`). A marker may also stand alone on its line with the heading below it; declare the structuring `prose_precursors` so a citation wrapped onto its own line ("as per" then "AA 6.6.") is not read as a clause. |
 
 ## HContainer
 

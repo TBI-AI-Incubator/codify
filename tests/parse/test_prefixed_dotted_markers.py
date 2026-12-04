@@ -36,7 +36,7 @@ _CONFIG = JurisdictionConfig.model_validate(
             }
         },
         "default_document_class": "act",
-        "structuring": {"citation_successors": ["and"]},
+        "structuring": {"citation_successors": ["and"], "prose_precursors": ["per"]},
     }
 )
 
@@ -256,6 +256,28 @@ def test_a_line_opening_on_a_citation_list_is_not_a_clause() -> None:
     text = (
         "QA 6.1 Scope. This code applies to every operator connected to the regional grid.\n\n"
         "QA 6.6 and QA 6.7 apply here, and nothing in them limits the other.\n\n"
+        "QA 6.2 Definitions. Terms in capitals have the meaning given in the glossary.\n"
+    )
+    assert [a.number for a in _scan(text)] == ["QA 6.1", "QA 6.2"]
+
+
+def test_a_marker_alone_on_its_line_is_a_clause_when_the_heading_follows() -> None:
+    """A clause may print its number on one line and its heading on the next, with or without
+    a closing full stop."""
+    text = (
+        "QA 6.1 Scope. This code applies to every operator connected to the regional grid.\n\n"
+        "QA 6.2\nAdequacy assessments\nThe operator shall assess adequacy each year.\n\n"
+        "QA 6.3.\nReview of the assessment\nThe regulator shall review it every five years.\n"
+    )
+    assert [a.number for a in _scan(text)] == ["QA 6.1", "QA 6.2", "QA 6.3"]
+
+
+def test_a_wrapped_citation_alone_on_its_line_is_not_a_clause_with_a_precursor_declared() -> None:
+    """'as per' at the end of a line and the reference at the start of the next is a citation,
+    not a heading, once the config declares 'per' as a precursor."""
+    text = (
+        "QA 6.1 Scope. This code applies to every operator connected to the regional grid, as per\n"
+        "QA 6.9.\n"
         "QA 6.2 Definitions. Terms in capitals have the meaning given in the glossary.\n"
     )
     assert [a.number for a in _scan(text)] == ["QA 6.1", "QA 6.2"]
