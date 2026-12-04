@@ -122,25 +122,6 @@ def _unreadable_warning(unreadable: dict[int, str], fallback_model: str | None) 
     )
 
 
-def _findings_for_grade(
-    findings: list[dict[str, Any]], identity: dict[str, str] | None
-) -> list[dict[str, Any]]:
-    """The findings the bundle's grade is taken from.
-
-    The AKN in the bundle is built without descriptor resolution, so it always carries a
-    date-in-the-year URI and the validator reports `uncitable_work_uri` for it. When
-    `identity` resolved a citable URI (a draft number or unknown year is not one), that
-    finding describes the CLI and not the document,
-    and it would grade a document that ingests cleanly as a warning. `validator.json` keeps
-    every finding as the validator issued it.
-    """
-    from codify.frbr import is_citable_work_uri
-
-    if identity is None or not is_citable_work_uri(identity["work_uri"]):
-        return findings
-    return [f for f in findings if f.get("check") != "uncitable_work_uri"]
-
-
 def _resolved_identity(
     metadata: dict[str, Any],
     jurisdiction: str,
@@ -406,7 +387,6 @@ async def _run(args: argparse.Namespace) -> int:
 
     # A refusal is known, not unmeasured, so it outranks a validator that did not finish.
     halted = any(f.get("check") == "structure_halted" for f in findings)
-    identity = _resolved_identity(metadata, config.code, raw_bytes, source.stem, source_text)
     manifest = {
         "source": str(source),
         "source_bytes": len(raw_bytes),
@@ -423,7 +403,7 @@ async def _run(args: argparse.Namespace) -> int:
         # between them, and cannot show that one was found at all.
         "jurisdiction_config": config.model_dump(),
         # What ingest would file this under, which the AKN inside the bundle may not show.
-        "identity": identity,
+        "identity": _resolved_identity(metadata, config.code, raw_bytes, source.stem, source_text),
         "model": args.model,
         "ocr_model": None if is_text else (args.ocr_model or None),
         "fallback_model": args.fallback_model or None,
@@ -452,11 +432,7 @@ async def _run(args: argparse.Namespace) -> int:
         "validator_findings": len(findings),
         # The grade a store would record for this bundle, so a run that finished
         # with blocking findings cannot read as a clean one.
-        "grade": asdict(
-            structural_quality_grade(
-                _findings_for_grade(findings, identity), degraded=not (validated or halted)
-            )
-        ),
+        "grade": asdict(structural_quality_grade(findings, degraded=not (validated or halted))),
         "akn_bytes": len(akn_xml),
         # Set when the segmenter raised, so a missing segmentation.json is explained.
         "segmentation_failed": segmentation_failed,

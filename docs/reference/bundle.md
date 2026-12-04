@@ -51,7 +51,7 @@ uv run codify ingest-one data/fixtures/synthetic/xa/legislation-act-1992.pdf --j
 | `jurisdiction` | The config code resolved; case may differ from the argument. |
 | `metadata` | `title`, `doctype`, `year`, `number` and `date` as the model read them, all `null` if extraction failed. `codify load` takes its default title from here. |
 | `jurisdiction_config` | `code`, `path` and `sha256` of the config used, to tell apart runs against a changed config. |
-| `identity` | `doctype`, `number`, `year` and `work_uri` that ingest would file the document under, resolved from `metadata`. The AKN in the bundle is built without this step, so its own work URI can differ. `null` if resolution failed. When it resolved, the `grade` leaves out the validator's `uncitable_work_uri` finding, which describes the CLI's own AKN, not the document; `validator.json` keeps every finding. |
+| `identity` | `doctype`, `number`, `year` and `work_uri` that ingest would file the document under, resolved from `metadata`. The AKN in the bundle is built without this step, so its own work URI can differ. `null` if resolution failed. |
 | `model`, `ocr_model`, `fallback_model` | From `--model`, `--ocr-model` and `--fallback-model`. `ocr_model` is `null` on the text lane and when no transcription engine was named (the vision route on the body-fill model). |
 | `elapsed_seconds` | Wall-clock time of the run. |
 | `pages` | Page images written. `null` on the text lane; `0` if rendering failed. |

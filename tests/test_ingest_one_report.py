@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pytest
 
-from codify.cli import _findings_for_grade, _resolved_identity, _unreadable_warning
+from codify.cli import _resolved_identity, _unreadable_warning
 
 
 def test_no_warning_when_every_page_was_read() -> None:
@@ -69,26 +69,3 @@ def test_the_extracted_text_reaches_classification(monkeypatch: pytest.MonkeyPat
     _resolved_identity({"title": "T", "number": "7", "year": "1992"}, "gb", b"raw", "t", "TEXT")
     assert seen["classification_text"] == "TEXT"
     assert seen["source_bytes"] == b"raw"
-
-
-_URI_FINDING = {"check": "uncitable_work_uri", "severity": "warning"}
-_OTHER = {"check": "empty_article", "severity": "warning"}
-
-
-def test_the_clis_own_uri_finding_is_not_graded_when_the_identity_is_citable() -> None:
-    identity = {"doctype": "act", "number": "7", "year": "1992", "work_uri": "/akn/gb/act/1992/7"}
-    assert _findings_for_grade([_URI_FINDING, _OTHER], identity) == [_OTHER]
-
-
-def test_the_uri_finding_stays_when_no_identity_resolved() -> None:
-    assert _findings_for_grade([_URI_FINDING, _OTHER], None) == [_URI_FINDING, _OTHER]
-
-
-def test_the_uri_finding_stays_when_the_identity_is_only_a_draft() -> None:
-    draft = {
-        "doctype": "act",
-        "number": "draft-abc",
-        "year": "0001",
-        "work_uri": "/akn/gb/act/0001/draft-abc",
-    }
-    assert _findings_for_grade([_URI_FINDING, _OTHER], draft) == [_URI_FINDING, _OTHER]
