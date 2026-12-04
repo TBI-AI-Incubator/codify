@@ -156,11 +156,33 @@ def _part_of(doc: etree._Element) -> str:
     return m["part"] if m else ""
 
 
+def _with_shared_references(
+    doc: etree._Element, collection: etree._Element | None
+) -> etree._Element:
+    """The part with the publication's TLC definitions it lacks, which its metadata cites."""
+    shared = (
+        collection.find(f"{{{AKN_NS}}}meta/{{{AKN_NS}}}references")
+        if collection is not None
+        else None
+    )
+    meta = doc.find(f"{{{AKN_NS}}}meta")
+    if shared is None or meta is None:
+        return doc
+    own = meta.find(f"{{{AKN_NS}}}references")
+    if own is None:
+        own = etree.SubElement(meta, f"{{{AKN_NS}}}references", source=shared.get("source", ""))
+    held = {e.get("eId") for e in own}
+    for tlc in shared:
+        if isinstance(tlc.tag, str) and tlc.get("eId") not in held:
+            own.append(copy.deepcopy(tlc))
+    return doc
+
+
 def _component(root: etree._Element, part: str) -> etree._Element:
     for component in root.iterfind(f"{{{AKN_NS}}}components/{{{AKN_NS}}}component"):
         for d in component:
             if isinstance(d.tag, str) and _part_of(d) == part:
-                return copy.deepcopy(d)
+                return _with_shared_references(copy.deepcopy(d), document_element(root))
     raise UnResolutionMissing(f"the publication holds no part {part or '(none named)'}")
 
 

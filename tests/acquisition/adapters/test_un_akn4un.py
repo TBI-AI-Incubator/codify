@@ -68,7 +68,9 @@ COLLECTION = (
     '<documentCollection name="publication"><meta><identification source="#DGACM"><FRBRWork>'
     f'<FRBRthis value="{_C}A-B/!main/"/><FRBRuri value="{_C}A-B/"/>'
     '<FRBRdate date="2031-03-04" name="adoption"/><FRBRauthor href="#ga"/>'
-    '<FRBRcountry value="un"/></FRBRWork></identification></meta>'
+    '<FRBRcountry value="un"/></FRBRWork></identification><references source="#DGACM">'
+    '<TLCOrganization eId="ga" href="/ontology/organization/un/ga" showAs="General Assembly"/>'
+    "</references></meta>"
     '<collectionBody><component eId="comp_def_0"><documentRef eId="compRef_0" href="#comp_0"'
     ' showAs="A"/></component><component eId="comp_def_1"><documentRef eId="compRef_1"'
     ' href="#comp_1" showAs="B"/></component></collectionBody></documentCollection>'
@@ -104,6 +106,7 @@ def test_reshape_takes_the_named_part_of_a_publication() -> None:
     assert etree.QName(root[0]).localname == "statement"
     assert "tide tables" in _text(xml) and "harbour charts" not in _text(xml)
     assert len(parse_document(xml).recitals) == 1
+    assert root.find(f".//{{{AKN}}}references/{{{AKN}}}TLCOrganization[@eId='ga']") is not None
 
 
 def test_reshape_refuses_a_part_the_file_does_not_hold() -> None:
