@@ -1258,7 +1258,12 @@ export interface components {
              * Marker Form
              * @description For genres whose levels carry no keyword, such as a judgment that numbers its paragraphs "[1.1]" and never names the level. Unset keeps keyword matching.
              */
-            marker_form?: ("caption" | "bracketed_decimal" | "upper_letter_period" | "upper_roman_period" | "lower_letter_period" | "arabic_period" | "alphanumeric_period" | "arabic_closing_paren" | "lower_letter_closing_paren" | "parenthesized_arabic" | "upper_roman_title") | null;
+            marker_form?: ("caption" | "bracketed_decimal" | "upper_letter_period" | "upper_roman_period" | "lower_letter_period" | "arabic_period" | "alphanumeric_period" | "arabic_closing_paren" | "lower_letter_closing_paren" | "parenthesized_arabic" | "upper_roman_title" | "prefixed_dotted") | null;
+            /**
+             * Marker Prefixes
+             * @description For `marker_form: prefixed_dotted`, the letter prefixes a marker may open with, such as `["GC", "OC", "MC"]`. A marker is a prefix, an optional space and a dotted number ("OC 6.6") at the start of a line.
+             */
+            marker_prefixes?: string[];
             /**
              * Note
              * @description Free-text note for config authors. The pipeline does not read it.

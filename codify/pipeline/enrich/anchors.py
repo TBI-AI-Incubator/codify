@@ -2535,6 +2535,18 @@ _OUTLINE_RES: dict[str, re.Pattern[str]] = {
 }
 
 
+def _prefixed_dotted_re(prefixes: Sequence[str]) -> re.Pattern[str]:
+    """A clause marker: a declared letter prefix, an optional space and a dotted number at
+    the start of a line ("OC 6.6", "MC 21.2.7."). Longest prefix first, so "MTC" is not read
+    as "MT" followed by junk; ties break by value so the pattern is stable across processes."""
+    ordered = sorted({p.strip() for p in prefixes if p.strip()}, key=lambda p: (-len(p), p))
+    alts = "|".join(re.escape(p) for p in ordered)
+    return re.compile(
+        rf"(?m)^[^\S\n]{{0,12}}(?:\*\*)?(?P<prefix>{alts})[^\S\n]?"
+        r"(?P<num>\d{1,3}(?:\.\d{1,3})*)\.?(?:\*\*)?[^\S\n]+(?=\S)"
+    )
+
+
 def _caption_re(captions: Sequence[str]) -> re.Pattern[str]:
     """Match any declared caption as a whole heading line.
 
@@ -2757,6 +2769,28 @@ def _scan_declared_markers(
                         kind=entry.akn_element,
                         keyword=m.group(0).strip(),
                         number=m.group("num"),
+                        char_offset=m.start(),
+                        line=text.count("\n", 0, m.start()) + 1,
+                        matched_text=m.group(0).strip(),
+                    )
+                )
+        elif entry.marker_form == "prefixed_dotted":
+            if mask is None:
+                mask = _quote_mask(text, country)
+            for m in _prefixed_dotted_re(entry.marker_prefixes).finditer(text):
+                if (
+                    m.start() < toc_end
+                    or mask[m.start()]
+                    or _is_prose_reference(text, _probe_from(text, m.start()), country)
+                ):
+                    continue
+                out.append(
+                    StructuralAnchor(
+                        kind=entry.akn_element,
+                        keyword=m.group("prefix"),
+                        # The prefix stays in the number: OC 6.6 and MC 6.6 are different
+                        # clauses, and the bare "6.6" would collide across codes.
+                        number=f"{m.group('prefix')} {m.group('num')}",
                         char_offset=m.start(),
                         line=text.count("\n", 0, m.start()) + 1,
                         matched_text=m.group(0).strip(),
@@ -4418,6 +4452,9 @@ def _bis_idx_ascii(idx: str) -> str:
     return latin
 
 
+_PREFIXED_DOTTED_NUMBER_RE = re.compile(r"([A-Za-z]{1,6}) (\d+(?:\.\d+)*)")
+
+
 def _normalise_number(num: str | None) -> str:
     """Canonicalise a number for eid derivation and TOC-vs-body dedup.
 
@@ -4435,6 +4472,10 @@ def _normalise_number(num: str | None) -> str:
     stripped = normalise_digits(num).strip()
     if not stripped:
         return "0"
+    # A prefixed dotted clause ("OC 6.6") keys as the parser's own eId form: no space, and
+    # a hyphen for each dot, so the scanner and Bluebell agree on `sec_OC6-6`.
+    if prefixed := _PREFIXED_DOTTED_NUMBER_RE.fullmatch(stripped):
+        return f"{prefixed.group(1)}{prefixed.group(2).replace('.', '-')}"
     if (inserted := fold_inserted_suffix(stripped)) is not None:
         return inserted
     if (folded := ordinal_word_folds().get(re.sub(r"\s+", " ", stripped))) is not None:

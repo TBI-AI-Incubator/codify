@@ -425,8 +425,9 @@ Accepts unknown keys and keeps them.
 | `note` | string | `""` | Free-text note for config authors. The pipeline does not read it. |
 | `local_terms` | map of string to string or null | `null` | The level's local names, keyed by ISO 639-3 language code, or by "script:&lt;ISO 15924 code&gt;" for a script variant. |
 | `akn_name` | string or null | `null` | The element name a publisher's own AKN uses in hyphenated eIds for this level (`section` in `section-55-2`), where it differs from `akn_element`. |
-| `marker_form` | `"caption"` or `"bracketed_decimal"` or `"upper_letter_period"` or `"upper_roman_period"` or `"lower_letter_period"` or `"arabic_period"` or `"alphanumeric_period"` or `"arabic_closing_paren"` or `"lower_letter_closing_paren"` or `"parenthesized_arabic"` or `"upper_roman_title"` or null | `null` | For genres whose levels carry no keyword, such as a judgment that numbers its paragraphs "[1.1]" and never names the level. Unset keeps keyword matching. |
+| `marker_form` | `"caption"` or `"bracketed_decimal"` or `"upper_letter_period"` or `"upper_roman_period"` or `"lower_letter_period"` or `"arabic_period"` or `"alphanumeric_period"` or `"arabic_closing_paren"` or `"lower_letter_closing_paren"` or `"parenthesized_arabic"` or `"upper_roman_title"` or `"prefixed_dotted"` or null | `null` | For genres whose levels carry no keyword, such as a judgment that numbers its paragraphs "[1.1]" and never names the level. Unset keeps keyword matching. |
 | `captions` | list of string | `[]` | The closed caption vocabulary a `caption` level answers to. |
+| `marker_prefixes` | list of string | `[]` | The letter prefixes a `prefixed_dotted` level may open with, such as `["GC", "OC", "MC"]`. A marker is a prefix, an optional space and a dotted number ("OC 6.6") at the start of a line; its eId keeps the prefix and turns each dot into a hyphen (`sec_OC6-6`). Required for `prefixed_dotted`, refused otherwise. |
 
 ## HContainer
 
