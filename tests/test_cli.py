@@ -502,3 +502,31 @@ async def test_the_grade_knows_whether_the_validator_finished(  # type: ignore[n
     """No findings because nothing was checked must not read as clean, and a
     refusal is known even when the validator did not finish."""
     assert await _bundle_grade(monkeypatch, tmp_path, fail=fail, crash=crash) == expected
+
+
+def test_no_structure_found_is_not_reported_as_complete() -> None:
+    """The scanner found nothing, so body-fill had nothing to fill and every page was read.
+    The lowest of those measured ratios is 1.0, which passed an unstructured document."""
+    from codify.pipeline.enrich.structure import BodyFillTrace
+
+    cov = AnchorCoverage(kind="section", ratio=None, captured=frozenset(), expected=frozenset())
+    fill = BodyFillTrace(windows=1, calls=1, calls_failed=0, expected=3)
+    trace = ScanTrace(anchors=(), coverage=cov, scaffold=None, fallback=None, body_fill=fill)
+    out = _coverage_json(trace, pages=100, unreadable={})
+    assert out is not None
+    assert out["state"] == "empty"
+    assert out["body_fill"]["ratio"] == 1.0
+    assert out["pages"]["ratio"] == 1.0
+    assert out["ratio"] is None
+
+
+def test_a_measured_anchor_ratio_still_takes_the_lowest() -> None:
+    cov = AnchorCoverage(
+        kind="article",
+        ratio=0.75,
+        captured=frozenset({"1", "2", "3"}),
+        expected=frozenset({"1", "2", "3", "4"}),
+    )
+    out = _coverage_json(_trace(cov), pages=10, unreadable={9: "content_filter"})
+    assert out is not None
+    assert out["ratio"] == 0.75

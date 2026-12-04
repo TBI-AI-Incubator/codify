@@ -7,6 +7,9 @@ the launch tag.
 
 Breaks:
 
+- The `ratio` in an `ingest-one` bundle's `coverage.json` is `null`, not the lowest of
+  the others, when `anchor_ratio` is `null`. A document the scanner found no structure in
+  read 1.0, because body-fill had nothing to fill and every page was read.
 - Ingest no longer inserts an enacting formula the source does not print.
   `JurisdictionConfig.enacting_formulae` and `EnactingFormula` are removed, as are
   `select_formula`, `inject_enacting_formula` and `emit_enacting_formula`;
