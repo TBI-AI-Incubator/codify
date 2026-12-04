@@ -1,4 +1,4 @@
-"""Clauses cited by a letter prefix and a dotted number ("OC 6.6"), as a regional code
+"""Clauses cited by a letter prefix and a dotted number ("QA 6.6"), as a regional code
 numbers them, declared with `marker_form: prefixed_dotted`."""
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ _CONFIG = JurisdictionConfig.model_validate(
                         "level": "basic",
                         "bluebell_keyword": "SECTION",
                         "marker_form": "prefixed_dotted",
-                        "marker_prefixes": ["GC", "OC", "MC", "MTC"],
+                        "marker_prefixes": ["QA", "QB", "QC", "QCX"],
                     }
                 ],
             }
@@ -61,35 +61,35 @@ def _scan(text: str) -> list[StructuralAnchor]:
     return scan_anchors(text, build_anchor_regex(_CONFIG, "act"), country="xx")
 
 
-_TEXT = """OC 6.6 Adequacy assessments. The operator shall assess adequacy each year.
-OC 6.6.1 The assessment covers the next five years.
-MC 6.6 A different clause that shares the number.
-MTC 3.1 Metering of the interconnector.
-GC 12 Precedence over earlier provisions.
-The rules in OC 6.6 apply to every operator.
+_TEXT = """QA 6.6 Adequacy assessments. The operator shall assess adequacy each year.
+QA 6.6.1 The assessment covers the next five years.
+QB 6.6 A different clause that shares the number.
+QCX 3.1 Metering of the interconnector.
+QC 12 Precedence over earlier provisions.
+The rules in QA 6.6 apply to every operator.
 """
 
 
 def test_prefixed_dotted_clauses_are_anchored_with_their_prefix() -> None:
     numbers = [a.number for a in _scan(_TEXT)]
-    assert numbers == ["OC 6.6", "OC 6.6.1", "MC 6.6", "MTC 3.1", "GC 12"]
+    assert numbers == ["QA 6.6", "QA 6.6.1", "QB 6.6", "QCX 3.1", "QC 12"]
 
 
 def test_the_same_dotted_number_under_two_prefixes_gets_two_eids() -> None:
     eids = {a.number: a.akn_eid for a in _scan(_TEXT)}
-    assert eids["OC 6.6"] != eids["MC 6.6"]
+    assert eids["QA 6.6"] != eids["QB 6.6"]
     assert len(set(eids.values())) == len(eids)
 
 
 def test_a_mid_sentence_citation_is_not_a_clause() -> None:
     text = (
-        "OC 1.1 Scope. This code applies to every operator connected to the regional grid and "
+        "QA 1.1 Scope. This code applies to every operator connected to the regional grid and "
         "to every participant in the market.\n"
-        "The rules in OC 6.6 apply here, and nothing in this clause limits them.\n"
-        "OC 1.2 Definitions. Terms in capitals have the meaning given in the glossary of "
+        "The rules in QA 6.6 apply here, and nothing in this clause limits them.\n"
+        "QA 1.2 Definitions. Terms in capitals have the meaning given in the glossary of "
         "definitions that opens this code.\n"
     )
-    assert [a.number for a in _scan(text)] == ["OC 1.1", "OC 1.2"]
+    assert [a.number for a in _scan(text)] == ["QA 1.1", "QA 1.2"]
 
 
 def test_a_prefix_not_declared_is_not_a_marker() -> None:
@@ -141,7 +141,7 @@ def test_prefixes_without_the_form_are_refused() -> None:
                                 "local_term": "Article",
                                 "akn_element": "article",
                                 "level": "basic",
-                                "marker_prefixes": ["OC"],
+                                "marker_prefixes": ["QA"],
                             }
                         ],
                     }
@@ -172,6 +172,6 @@ def test_the_scanner_and_the_parser_agree_on_each_clause_eid() -> None:
     xml = parse_to_akn(filled, country="xx", doctype="act", date="2020", number="1", language="eng")
     parsed = re.findall(r'<section[^>]*eId="([^"]*)"', xml)
     assert parsed == [a.akn_eid for a in anchors]
-    assert parsed == ["sec_OC6-6", "sec_OC6-6-1", "sec_MC6-6", "sec_MTC3-1", "sec_GC12"]
+    assert parsed == ["sec_QA6-6", "sec_QA6-6-1", "sec_QB6-6", "sec_QCX3-1", "sec_QC12"]
     for a in anchors:
         assert f"Text of {a.number}." in xml
