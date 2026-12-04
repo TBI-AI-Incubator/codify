@@ -2542,7 +2542,7 @@ def _prefixed_dotted_eid_token(number: str) -> str:
     """A prefixed dotted clause number as the parser's own eId token: no space, and a hyphen
     for each dot, so the scanner and Bluebell agree on `sec_AA6-6`. Scoped to this form's
     anchors, so no other form's number is rewritten."""
-    return re.sub(r"\s+", "", number).replace(".", "-")
+    return re.sub(r"\s+", "", normalise_digits(number)).replace(".", "-")
 
 
 def _prefixed_dotted_re(prefixes: Sequence[str]) -> re.Pattern[str]:
@@ -2797,12 +2797,15 @@ def _scan_declared_markers(
                 if stray[m.start()]
                 and m.start() >= toc_end
                 and not _is_prose_reference(text, _probe_from(text, m.start()), country)
+                and not _opens_citation_run(text, m.end(), country)
             )
             for m in marker_re.finditer(text):
                 if (
                     m.start() < toc_end
                     or mask[m.start()]
                     or _is_prose_reference(text, _probe_from(text, m.start()), country)
+                    # "QA 6.6 and QA 6.7 apply here": a line opening on a citation list.
+                    or _opens_citation_run(text, m.end(), country)
                 ):
                     continue
                 out.append(
@@ -2811,7 +2814,7 @@ def _scan_declared_markers(
                         keyword=m.group("prefix"),
                         # The prefix stays in the number: OC 6.6 and MC 6.6 are different
                         # clauses, and the bare "6.6" would collide across codes.
-                        number=f"{m.group('prefix')} {m.group('num')}",
+                        number=f"{m.group('prefix')} {normalise_digits(m.group('num'))}",
                         char_offset=m.start(),
                         line=text.count("\n", 0, m.start()) + 1,
                         matched_text=m.group(0).strip(),

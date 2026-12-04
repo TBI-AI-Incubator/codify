@@ -36,6 +36,7 @@ _CONFIG = JurisdictionConfig.model_validate(
             }
         },
         "default_document_class": "act",
+        "structuring": {"citation_successors": ["and"]},
     }
 )
 
@@ -222,3 +223,39 @@ def test_prefixes_must_be_letters_only() -> None:
                 },
             }
         )
+
+
+def test_non_ascii_digits_give_the_same_eid_as_the_parser() -> None:
+    """The marker accepts any decimal digit, and Bluebell folds them to ASCII, so the scanner
+    must too or the two disagree on the eId."""
+    import re
+
+    from codify.pipeline.enrich.bluebell import parse_to_akn
+    from codify.pipeline.enrich.scaffold import (
+        BodyBlock,
+        BodyFillResponse,
+        assemble_filled_scaffold,
+        scaffold_from_anchors,
+    )
+
+    text = (
+        "QA \u0666.\u0666 Adequacy of the supply, which every operator shall assess each year.\n\n"
+        "QA \u0666.\u0667 Review of the assessment, which the regulator shall carry out.\n"
+    )
+    anchors = _scan(text)
+    assert [a.number for a in anchors] == ["QA 6.6", "QA 6.7"]
+    scaffold, eid_to_anchor = scaffold_from_anchors(anchors)
+    bodies = [BodyBlock(eid=a.akn_eid, lines=["Text."]) for a in anchors]
+    filled = assemble_filled_scaffold(scaffold, eid_to_anchor, BodyFillResponse(bodies=bodies))
+    xml = parse_to_akn(filled, country="xx", doctype="act", date="2020", number="1", language="eng")
+    assert re.findall(r'<section[^>]*eId="([^"]*)"', xml) == [a.akn_eid for a in anchors]
+    assert [a.akn_eid for a in anchors] == ["sec_QA6-6", "sec_QA6-7"]
+
+
+def test_a_line_opening_on_a_citation_list_is_not_a_clause() -> None:
+    text = (
+        "QA 6.1 Scope. This code applies to every operator connected to the regional grid.\n\n"
+        "QA 6.6 and QA 6.7 apply here, and nothing in them limits the other.\n\n"
+        "QA 6.2 Definitions. Terms in capitals have the meaning given in the glossary.\n"
+    )
+    assert [a.number for a in _scan(text)] == ["QA 6.1", "QA 6.2"]
