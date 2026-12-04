@@ -246,10 +246,16 @@ def assemble_filled_scaffold(
         stripped = line.strip()
         return stripped.startswith(f"{kw} ") or stripped == kw
 
+    # Headers are matched only inside BODY. A contents table in PREFACE opens its lines
+    # with the same keyword ("ARTICLE 1 ... 4"), and matching from the top filed every
+    # body under its contents entry and left the BODY articles empty. A scaffold with no
+    # BODY line keeps the old whole-text match.
+    body_start = next((n for n, ln in enumerate(scaffold_lines) if ln.strip() == "BODY"), 0)
+
     i = 0
     while i < len(scaffold_lines):
         line = scaffold_lines[i]
-        if pending is not None and _is_header(line, pending):
+        if pending is not None and i >= body_start and _is_header(line, pending):
             block = bodies_by_eid.get(pending.akn_eid)
             # A heading the scanner captured is the source's own words and wins over
             # the model's. The reverse precedence let fill overwrite captured headings
