@@ -104,23 +104,30 @@ def _anchor_row(anchor: Any) -> dict[str, Any]:
 
 
 def _unreadable_warning(unreadable: dict[int, str], fallback_model: str | None) -> str | None:
-    """A stderr line when pages came back unread and nothing was set to retry them, else None.
+    """A stderr line when pages the content filter refused came back unread and no fallback
+    model was set, else None.
 
-    Without a fallback model a content-filter refusal drops the page for good and the
-    bundle reads as a finished run; the validator flags it, but nothing at the console did.
+    Only a content-filter refusal is retried on the fallback model; a page that came back
+    empty (`empty_read`) is not, so those pages never earn the advice. The validator flags
+    every unread page either way; this is the console's say.
     """
-    if not unreadable or fallback_model:
+    refused = sorted(n for n, reason in unreadable.items() if reason == "content_filter")
+    if not refused or fallback_model:
         return None
-    pages = ", ".join(str(n) for n in sorted(unreadable))
+    pages = ", ".join(str(n) for n in refused)
     return (
-        f"warning: {len(unreadable)} page(s) came back unread ({pages}) and no fallback model "
-        "is set, so their content is missing. Pass --fallback-model, or set "
+        f"warning: {len(refused)} page(s) were refused by the content filter ({pages}) and no "
+        "fallback model is set, so their content is missing. Pass --fallback-model, or set "
         "LLM_CONTENT_FILTER_FALLBACK_MODEL, to retry them."
     )
 
 
 def _resolved_identity(
-    metadata: dict[str, Any], jurisdiction: str, source: bytes, stem: str
+    metadata: dict[str, Any],
+    jurisdiction: str,
+    source: bytes,
+    stem: str,
+    classification_text: str,
 ) -> dict[str, str] | None:
     """The document class, number, year and work URI that ingest would file this under.
 
@@ -132,8 +139,14 @@ def _resolved_identity(
     from codify.pipeline.stages import resolve_descriptors
 
     try:
+        # The extracted text, as ingest passes it: a class or date that depends on the text
+        # must resolve the same here, and the bytes stay for the draft-number hash.
         d = resolve_descriptors(
-            metadata, jurisdiction_code=jurisdiction, source_bytes=source, fallback_stem=stem
+            metadata,
+            jurisdiction_code=jurisdiction,
+            source_bytes=source,
+            fallback_stem=stem,
+            classification_text=classification_text,
         )
         uri = build_frbr_work_uri(jurisdiction, d.doctype, d.year, d.number)
     except Exception as exc:  # noqa: BLE001, a bundle is still worth writing
@@ -390,7 +403,7 @@ async def _run(args: argparse.Namespace) -> int:
         # between them, and cannot show that one was found at all.
         "jurisdiction_config": config.model_dump(),
         # What ingest would file this under, which the AKN inside the bundle may not show.
-        "identity": _resolved_identity(metadata, config.code, raw_bytes, source.stem),
+        "identity": _resolved_identity(metadata, config.code, raw_bytes, source.stem, source_text),
         "model": args.model,
         "ocr_model": None if is_text else (args.ocr_model or None),
         "fallback_model": args.fallback_model or None,
