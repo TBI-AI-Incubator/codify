@@ -77,13 +77,18 @@ def make_pdf(pages: list[str]) -> bytes:
     return out.getvalue()
 
 
-def test_english_block_is_the_contiguous_run_with_blank_pages_kept() -> None:
-    texts = [_FR, _FR, _EN, "", _EN, _LIST, _ES, _ES, _RU]
-    assert english_pages(texts) == range(2, 6)
+def test_english_block_keeps_blank_pages_inside_and_takes_its_cover() -> None:
+    texts = [_FR, _FR, "COVER TITLE", "", _EN, "", _EN, _LIST, _EN, "", "TITRE", "", _FR, _ES]
+    assert english_pages(texts) == range(2, 10)
 
 
-def test_blank_pages_before_the_block_are_not_claimed_but_trailing_ones_are() -> None:
-    assert english_pages(["", _FR, "", _EN, _EN, "", _ES]) == range(3, 6)
+def test_blank_pages_before_the_cover_are_not_claimed() -> None:
+    assert english_pages([_FR, "", "", _EN, _EN, "", _ES]) == range(3, 6)
+
+
+def test_a_stray_certificate_page_is_ignored_beside_a_dominant_block() -> None:
+    texts = [_EN] * 6 + [_FR] * 4 + ["I certify that this is a true copy. " + _EN]
+    assert english_pages(texts) == range(0, 6)
 
 
 def test_no_english_raises() -> None:
@@ -91,10 +96,10 @@ def test_no_english_raises() -> None:
         english_pages([_FR, _ES, "", _RU])
 
 
-def test_disjoint_english_blocks_raise() -> None:
+def test_comparable_english_blocks_raise() -> None:
     with pytest.raises(AmbiguousEnglishBlocks) as err:
-        english_pages([_EN, _FR, _EN, _ES])
-    assert err.value.blocks == [range(0, 1), range(2, 3)]
+        english_pages([_EN, _EN, _FR, _EN, _ES])
+    assert err.value.blocks == [range(0, 2), range(3, 4)]
 
 
 def test_roman_numerals() -> None:
@@ -112,13 +117,20 @@ def test_chapter_ids_are_unique_and_keep_protocol_suffixes() -> None:
 
 def test_status_fields_and_conclusion() -> None:
     xml = (
-        '<?xml version="1.0" encoding="ISO-8859-1"?><Treaty><Titlesect>Lantern\n Convention'
-        "</Titlesect><Conclusion>Lantern Town, 16 December 1966</Conclusion>"
-        "<TreatyText>UNTS vol. 9, p. 1</TreatyText></Treaty>"
+        '<?xml version="1.0" encoding="ISO-8859-1"?><Document><Treaty><Header><ExternalData>'
+        "<Titlesect>Lantern\n Convention</Titlesect>"
+        "<Conclusion>Lantern Town, 16 December 1966</Conclusion>"
+        "<EIF><Label>Entry into force</Label><Labeltext>1 May 1970</Labeltext></EIF>"
+        "<Registration><Label>Registration</Label><Labeltext>1 May 1970, No. 1</Labeltext>"
+        "</Registration><TreatyText><Label>Text</Label><Text>UNTS vol. 9, p. 1</Text></TreatyText>"
+        "</ExternalData></Header><Participants><Titlesect>Ignored</Titlesect></Participants>"
+        "</Treaty></Document>"
     ).encode("latin-1")
     assert parse_status(xml) == {
         "title": "Lantern Convention",
         "conclusion": "Lantern Town, 16 December 1966",
+        "entry_into_force": "1 May 1970",
+        "registration": "1 May 1970, No. 1",
         "treaty_text": "UNTS vol. 9, p. 1",
     }
     assert conclusion_parts("Lantern Town, 16 December 1966") == ("Lantern Town", 1966)
@@ -137,10 +149,10 @@ _CHAPTER = (
     '<a href="ViewDetails.aspx?src=TREATY&mtdsg_no=XXVII-7-d&chapter=27">b</a>'
 )
 _STATUS = {
-    "IV-4": "<T><Titlesect>Lantern Convention</Titlesect>"
-    "<Conclusion>Lantern Town, 16 December 1966</Conclusion></T>",
-    "XXVII-7-d": "<T><Titlesect>Harbour Accord</Titlesect>"
-    "<Conclusion>Harbour City, 12 December 2015</Conclusion></T>",
+    "IV-4": "<D><ExternalData><Titlesect>Lantern Convention</Titlesect>"
+    "<Conclusion>Lantern Town, 16 December 1966</Conclusion></ExternalData></D>",
+    "XXVII-7-d": "<D><ExternalData><Titlesect>Harbour Accord</Titlesect>"
+    "<Conclusion>Harbour City, 12 December 2015</Conclusion></ExternalData></D>",
 }
 
 

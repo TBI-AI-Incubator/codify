@@ -22,7 +22,7 @@ import structlog
 from lxml import etree
 from pypdf import PdfReader, PdfWriter
 
-from codify.acquisition.adapters.un.english_pages import english_pages
+from codify.acquisition.adapters.un.english_pages import english_blocks, english_pages
 from codify.acquisition.base import (
     AcquiredDocument,
     BaseAcquirer,
@@ -47,7 +47,7 @@ _ROMAN = {"I": 1, "V": 5, "X": 10, "L": 50}
 _FIELDS = {
     "title": ("titlesect",),
     "conclusion": ("conclusion",),
-    "entry_into_force": ("entryintoforce", "entry"),
+    "entry_into_force": ("eif",),
     "registration": ("registration",),
     "treaty_text": ("treatytext",),
 }
@@ -89,13 +89,18 @@ def parse_status(xml: bytes) -> dict[str, str]:
     out: dict[str, str] = {}
     if root is None:
         return out
-    for field, names in _FIELDS.items():
-        for el in root.iter():
-            if _local(el.tag) in names:
-                text = " ".join("".join(el.itertext()).split())
-                if text:
-                    out[field] = text
-                    break
+    # Participant tables and declarations follow; the treaty's own fields sit in ExternalData.
+    scope = next((el for el in root.iter() if _local(el.tag) == "externaldata"), None)
+    if scope is None:
+        return out
+    for el in scope:
+        for field, names in _FIELDS.items():
+            if _local(el.tag) not in names or field in out:
+                continue
+            body = next((c for c in el if _local(c.tag) in ("labeltext", "text")), el)
+            text = " ".join("".join(body.itertext()).split())
+            if text:
+                out[field] = text
     return out
 
 
@@ -115,12 +120,13 @@ def cut_english(pdf: bytes) -> tuple[bytes, dict[str, int]]:
     """The English pages of a multi-language certified copy as a new PDF, with page counts."""
     reader = PdfReader(io.BytesIO(pdf))
     pages = reader.pages
-    block = english_pages([p.extract_text() or "" for p in pages])
+    texts = [p.extract_text() or "" for p in pages]
+    block = english_pages(texts)
     writer = PdfWriter()
     blank = 0
     for i in block:
         writer.add_page(pages[i])
-        blank += not (pages[i].extract_text() or "").strip()
+        blank += not texts[i].strip()
     buf = io.BytesIO()
     writer.write(buf)
     stats = {
@@ -128,6 +134,7 @@ def cut_english(pdf: bytes) -> tuple[bytes, dict[str, int]]:
         "english_first_page": block.start + 1,
         "english_last_page": block.stop,
         "english_pages_without_text": blank,
+        "other_english_blocks": len(english_blocks(texts)) - 1,
     }
     return buf.getvalue(), stats
 
