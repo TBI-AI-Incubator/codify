@@ -6,7 +6,7 @@ from typing import Literal, cast
 
 from lxml import etree
 
-from codify.akn._schema import AKN_NS, parse_xml
+from codify.akn._schema import AKN_NS, document_element, parse_xml
 from codify.akn.analysis import (
     AknAction,
     EventType,
@@ -74,7 +74,7 @@ def parse_document(xml: str | bytes, *, huge_tree: bool = False) -> Document:
     if _local(root) != "akomaNtoso":
         raise ValueError(f"Expected <akomaNtoso> root, got <{_local(root)}>")
 
-    doc_root = next(iter(root), None)
+    doc_root = document_element(root)
     if doc_root is None:
         raise ValueError("akomaNtoso has no document child")
 
