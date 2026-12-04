@@ -1,0 +1,287 @@
+"""UN General Assembly resolutions from the UN's AKN4UN repository on GitHub.
+
+Discovery joins the per-language files to the `data_extract/` records by symbol;
+the fetch reshapes a file to one resolution whose preambular paragraphs are recitals.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import re
+from collections.abc import AsyncIterator
+from datetime import datetime
+from typing import Any, ClassVar
+from urllib.parse import quote
+
+import httpx
+import structlog
+from lxml import etree
+
+from codify.acquisition.base import (
+    AcquiredDocument,
+    BaseAcquirer,
+    Body,
+    DiscoveryQuery,
+    DocumentRef,
+)
+from codify.acquisition.politeness import make_polite_client
+from codify.akn._schema import AKN_NS, document_element, parse_xml
+from codify.frbr import build_frbr_work_uri
+from codify.jurisdictions import SourceAdapter
+from codify.provenance import OfficialRef
+
+logger = structlog.get_logger()
+
+REPOSITORY = "UNxml/GAresolutions"
+API = "https://api.github.com"
+RAW = "https://raw.githubusercontent.com"
+LANGUAGE_DIRS: dict[str, str] = {
+    "English": "eng",
+    "French": "fra",
+    "Spanish": "spa",
+    "Arabic": "ara",
+    "Chinese": "zho",
+    "Russian": "rus",
+}
+# docs.un.org takes the two-letter code.
+UN_SITE_LANGUAGE: dict[str, str] = {
+    "eng": "en",
+    "fra": "fr",
+    "spa": "es",
+    "ara": "ar",
+    "zho": "zh",
+    "rus": "ru",
+}
+_SESSION = r"(?P<session>ES-\d+|S-\d+|\d+)"
+_SYMBOL = re.compile(rf"A/RES/{_SESSION}/(?P<num>\d+)(?: (?P<parts>[A-Z](?:-[A-Z])?))?")
+# `75_101A-B_E.xml`, `A_RES_80_100-2520108E.xml`, `A_RES_77_290B_2312999R.xml`.
+_FILE = re.compile(
+    rf"(?:A_RES_)?{_SESSION}_(?P<num>\d+)[ _-]?(?P<parts>[A-Z](?:-[A-Z])?)?"
+    r"(?:[-_]\d{5,})?[-_]?[A-Z]\.xml"
+)
+_PART_URI = re.compile(r"-\d+(?P<part>[A-Z])/?$")
+
+Key = tuple[str, str, str]
+
+
+class UnResolutionMissing(LookupError):
+    """The repository holds no file for this resolution in the language asked for."""
+
+
+def _parts(parts: str | None) -> list[str]:
+    """`"A-C"` → `["A", "B", "C"]`, `"B"` → `["B"]`, none → `[""]`."""
+    if not parts:
+        return [""]
+    first, _, last = parts.partition("-")
+    return [chr(c) for c in range(ord(first), ord(last or first) + 1)]
+
+
+def resolution_number(session: str, num: str, part: str = "") -> str:
+    """`("80", "4")` → `80-4`; `("ES-11", "6")` → `es-11-6`; a part letter joins the number."""
+    return f"{session.lower()}-{num}{part.lower()}"
+
+
+def _adopted(text: str) -> str:
+    """`29 October 2025` → `2025-10-29`; empty where the record has no date."""
+    try:
+        return datetime.strptime(text.strip(), "%d %B %Y").date().isoformat()
+    except ValueError:
+        return ""
+
+
+def file_index(paths: list[str]) -> dict[Key, dict[str, str]]:
+    """Each resolution file by (session, number, parts), then by language."""
+    out: dict[Key, dict[str, str]] = {}
+    for path in paths:
+        segments = path.split("/")
+        language = LANGUAGE_DIRS.get(segments[-2]) if len(segments) >= 2 else None
+        m = _FILE.fullmatch(segments[-1])
+        if language is None or m is None:
+            continue
+        key = (m["session"], m["num"], m["parts"] or "")
+        out.setdefault(key, {})[language] = path
+    return out
+
+
+def _record_extra(record: dict[str, Any]) -> dict[str, str]:
+    """The record's details that travel with the ref, as strings."""
+    fields = {
+        "title": record.get("title"),
+        "meeting": record.get("adoption_meeting"),
+        "originating_document": record.get("originating_document"),
+        "agenda_item": record.get("agenda_item_name"),
+        "committee": record.get("committee"),
+        "voting": record.get("voting_type"),
+        "in_favour": record.get("MS_in_favour_count"),
+        "against": record.get("MS_against_count"),
+        "abstaining": record.get("MS_abstaining_count"),
+    }
+    return {k: str(v).strip() for k, v in fields.items() if v not in (None, "")}
+
+
+def reshape(content: bytes, part: str = "") -> bytes:
+    """One resolution as Codify reads it: the named part of a multi-part publication,
+    and the preambular paragraphs as recitals."""
+    root = parse_xml(content, huge_tree=True)
+    for node in [c for c in root if not isinstance(c.tag, str)]:
+        root.remove(node)
+    doc = document_element(root)
+    if doc is None:
+        raise ValueError("akomaNtoso has no document")
+    if etree.QName(doc).localname == "documentCollection":
+        doc = _component(root, part)
+        root = etree.Element(root.tag, nsmap=root.nsmap)
+        root.append(doc)
+    elif part and _part_of(doc) not in ("", part):
+        raise UnResolutionMissing(f"the file holds part {_part_of(doc)}, not {part}")
+    preamble = doc.find(f"{{{AKN_NS}}}preamble")
+    if preamble is not None:
+        _recitals(preamble)
+    return bytes(etree.tostring(root, xml_declaration=True, encoding="UTF-8"))
+
+
+def _part_of(doc: etree._Element) -> str:
+    """The part letter the document's own work URI names, if any."""
+    uri = doc.find(
+        f"{{{AKN_NS}}}meta/{{{AKN_NS}}}identification/{{{AKN_NS}}}FRBRWork/{{{AKN_NS}}}FRBRuri"
+    )
+    m = _PART_URI.search(uri.get("value", "") if uri is not None else "")
+    return m["part"] if m else ""
+
+
+def _component(root: etree._Element, part: str) -> etree._Element:
+    for component in root.iterfind(f"{{{AKN_NS}}}components/{{{AKN_NS}}}component"):
+        for d in component:
+            if isinstance(d.tag, str) and _part_of(d) == part:
+                return copy.deepcopy(d)
+    raise UnResolutionMissing(f"the publication holds no part {part or '(none named)'}")
+
+
+def _recitals(preamble: etree._Element) -> None:
+    """AKN4UN gives each preambular paragraph a `<container>`; Codify cites `<recital>`s."""
+    containers = [
+        c for c in preamble if isinstance(c.tag, str) and c.tag == f"{{{AKN_NS}}}container"
+    ]
+    if not containers:
+        return
+    recitals = etree.Element(f"{{{AKN_NS}}}recitals", eId="recitals")
+    containers[0].addprevious(recitals)
+    for n, container in enumerate(containers, start=1):
+        recital = etree.SubElement(recitals, f"{{{AKN_NS}}}recital", eId=f"recitals__rec_{n}")
+        recital.extend(list(container))
+        preamble.remove(container)
+
+
+class UnGaResolutionsAcquirer(BaseAcquirer):
+    JURISDICTION: ClassVar[str] = "un"
+    DEFAULT_RATE: ClassVar[int] = 60
+    _CONCURRENCY: ClassVar[int] = 2
+    _client: httpx.AsyncClient
+
+    def __init__(self, adapter: SourceAdapter, *, client: httpx.AsyncClient | None = None) -> None:
+        super().__init__(adapter, client=client)
+        self._client = client or make_polite_client(adapter)
+
+    async def _get(self, url: str) -> httpx.Response:
+        resp = await self._client.get(url)
+        resp.raise_for_status()
+        return resp
+
+    async def _tree(self) -> tuple[str, list[str]]:
+        commit = (await self._get(f"{API}/repos/{REPOSITORY}/commits/HEAD")).json()["sha"]
+        tree = (await self._get(f"{API}/repos/{REPOSITORY}/git/trees/{commit}?recursive=1")).json()
+        if tree.get("truncated"):
+            raise ValueError("the repository listing came back truncated")
+        return commit, [e["path"] for e in tree["tree"] if e.get("type") == "blob"]
+
+    async def _records(self, commit: str, paths: list[str]) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        for path in sorted(
+            p for p in paths if p.startswith("data_extract/") and p.endswith(".json")
+        ):
+            text = (await self._get(self._raw(commit, path))).text
+            out.extend(json.loads(line) for line in text.splitlines() if line.strip())
+        return out
+
+    def _raw(self, commit: str, path: str) -> str:
+        return f"{RAW}/{REPOSITORY}/{commit}/{quote(path)}"
+
+    async def discover(self, query: DiscoveryQuery) -> AsyncIterator[DocumentRef]:
+        """Every resolution the repository holds a file for, one ref per part, pinned to
+        the commit read. A record with no file, or a file with no record, is skipped."""
+        commit, paths = await self._tree()
+        files = file_index(paths)
+        records = await self._records(commit, paths)
+        emitted = unmatched = 0
+        seen: set[str] = set()
+        for record in records:
+            m = _SYMBOL.fullmatch(str(record.get("symbol") or "").strip())
+            adopted = _adopted(str(record.get("adoption_date") or ""))
+            if m is None or not adopted:
+                unmatched += 1
+                continue
+            year = int(adopted[:4])
+            if (query.year_from and year < query.year_from) or (
+                query.year_to and year > query.year_to
+            ):
+                continue
+            session, num = m["session"], m["num"]
+            if record["symbol"] in seen:
+                continue
+            seen.add(record["symbol"])
+            # A multi-part publication's file may omit its parts; a single part's may not.
+            found = files.get((session, num, m["parts"] or "")) or (
+                files.get((session, num, "")) if "-" in (m["parts"] or "-") else None
+            )
+            for part in _parts(m["parts"]):
+                if not found:
+                    unmatched += 1
+                    continue
+                symbol = f"A/RES/{session}/{num}" + (f" {part}" if part else "")
+                yield DocumentRef(
+                    jurisdiction_code=self.JURISDICTION,
+                    doctype="resolution",
+                    year=year,
+                    number=resolution_number(session, num, part),
+                    languages=[lang for lang in LANGUAGE_DIRS.values() if lang in found],
+                    extra={
+                        **_record_extra(record),
+                        "symbol": symbol,
+                        "part": part,
+                        "adopted": adopted,
+                        "commit": commit,
+                        **{f"path_{lang}": path for lang, path in found.items()},
+                    },
+                )
+                emitted += 1
+                if query.limit and emitted >= query.limit:
+                    return
+        logger.info("un_ga_discovered", resolutions=emitted, unmatched=unmatched)
+
+    async def fetch(self, ref: DocumentRef) -> AcquiredDocument:
+        language = ref.languages[0] if ref.languages else "eng"
+        path = ref.extra.get(f"path_{language}")
+        commit = ref.extra.get("commit")
+        if not path or not commit:
+            raise UnResolutionMissing(f"{ref.extra.get('symbol', ref.number)} in {language}")
+        resp = await self._get(self._raw(commit, path))
+        content = reshape(resp.content, ref.extra.get("part", ""))
+        symbol = ref.extra.get("symbol", "")
+        meta = {k: v for k, v in ref.extra.items() if k != "commit" and not k.startswith("path_")}
+        return AcquiredDocument(
+            ref=ref,
+            frbr_work_uri=build_frbr_work_uri(
+                self.JURISDICTION, "resolution", ref.year, ref.number
+            ),
+            bodies=[Body(media_type="application/xml", content=content, language=language)],
+            source_url=f"https://github.com/{REPOSITORY}/blob/{commit}/{quote(path)}",
+            licence="un_attribution",
+            upstream_metadata=meta,
+            official=OfficialRef(
+                publisher="un-documents",
+                work_id=symbol,
+                edition_id=UN_SITE_LANGUAGE.get(language),
+                edition_date=ref.extra.get("adopted") or None,
+            ),
+        )

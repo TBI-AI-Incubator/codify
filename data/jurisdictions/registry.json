@@ -1882,6 +1882,29 @@
       "public_reference": true
     },
     {
+      "code": "un",
+      "name": "United Nations",
+      "type": "supranational",
+      "tradition": [
+        "sui_generis"
+      ],
+      "languages": [
+        "ara",
+        "zho",
+        "eng",
+        "fra",
+        "rus",
+        "spa"
+      ],
+      "calendar": "gregorian",
+      "tier": 3,
+      "status": "draft",
+      "effective_tier": 1,
+      "coverage_status": "in_scope",
+      "subsumed_by": null,
+      "public_reference": true
+    },
+    {
       "code": "us",
       "name": "United States",
       "type": "national",

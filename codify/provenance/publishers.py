@@ -116,6 +116,8 @@ PATTERN_VERIFIED: dict[str, bool] = {
     "eur-lex.fragment": True,
     "oecd-compendium.act": True,
     "oecd-compendium.edition": True,
+    "un-documents.act": True,
+    "un-documents.edition": True,
     "zakon-rada.act": True,
     "zakon-rada.edition": True,
     "zakon-rada.current": True,
@@ -267,6 +269,24 @@ def _oecd_parse(u: SplitResult) -> ParsedUrl | None:
         return None
     work = m[2].upper().replace("-", "/")
     return ParsedUrl("oecd-compendium", work, m[1].lower(), None, (work,))
+
+
+# UN official documents
+
+_UN_DOCS = "https://docs.un.org"
+_UN_DOCS_PATH = re.compile(r"^/(ar|zh|en|fr|ru|es)/(A/RES/.+)$", re.I)
+
+
+def _un_docs_url(work_id: str, language: str) -> str:
+    return f"{_UN_DOCS}/{language}/{quote(work_id)}"
+
+
+def _un_docs_parse(u: SplitResult) -> ParsedUrl | None:
+    m = _UN_DOCS_PATH.match(unquote(u.path))
+    if m is None:
+        return None
+    work = m[2].upper()
+    return ParsedUrl("un-documents", work, m[1].lower(), None, (work,))
 
 
 # Verkhovna Rada
@@ -422,6 +442,14 @@ def _build() -> tuple[Publisher, ...]:
             edition=lambda w, e: _oecd_url(w, e),
         ),
         Publisher(
+            "un-documents",
+            "UN Official Document System",
+            ("docs.un.org", "undocs.org", "documents.un.org"),
+            _un_docs_parse,
+            act=lambda w, e: _un_docs_url(w, e or "en"),
+            edition=lambda w, e: _un_docs_url(w, e),
+        ),
+        Publisher(
             "zakon-rada",
             "Verkhovna Rada",
             ("zakon.rada.gov.ua",),
@@ -497,6 +525,7 @@ ADAPTER_PUBLISHERS: dict[str, str | None] = {
     "GacetaAcquirer": "gaceta-oficial-do",
     "OcsAcquirer": "ocs",
     "OecdCompendiumAcquirer": "oecd-compendium",
+    "UnGaResolutionsAcquirer": "un-documents",
     "ParagrafAcquirer": None,
     "QbzAcquirer": "qbz",
     "ZakonRadaAcquirer": "zakon-rada",

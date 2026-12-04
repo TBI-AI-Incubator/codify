@@ -14,6 +14,7 @@ from codify.acquisition.adapters import (
     oecd,  # noqa: F401  (registers oecd_compendium)
     rs,  # noqa: F401  (registers paragraf_propisi)
     ua,  # noqa: F401  (registers html_portal)
+    un,  # noqa: F401  (registers un_akn4un)
 )
 from codify.acquisition.adapters.akn_native import AknNativeAcquirer
 from codify.acquisition.adapters.al import QbzAcquirer
