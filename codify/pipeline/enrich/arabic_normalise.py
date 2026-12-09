@@ -163,7 +163,8 @@ def _apply_to_paragraph(p: etree._Element, transform: Callable[[str], tuple[str,
 def normalise_arabic_in_tree(root: etree._Element, *, country: str = "") -> int:
     """Fold Arabic OCR mojibake across every ``<p>`` descendant, returning the substitution
     count. The Arabic-only transforms run when the jurisdiction declares Arabic script,
-    or when it declares nothing usable and the content is Arabic. A separately attached text follows its own dominant script.
+    or when it declares nothing usable and the content is Arabic. A separately attached text
+    follows its own dominant script.
     """
     from codify.jurisdictions import load_config
     from codify.pipeline.enrich.scripts import (
