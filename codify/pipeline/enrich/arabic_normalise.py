@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
+from functools import partial
 
 from lxml import etree
 
@@ -121,7 +122,7 @@ def normalise_arabic_text(text: str, *, apply_arabic_only: bool = True) -> tuple
     The list-bullet remap, fused-numbering and duplicate-marker collapse run only when
     ``apply_arabic_only`` is set, so an English fragment inside an Arabic document is
     still rewritten while a wholly English one is untouched. Callers walking a tree
-    decide the flag once for the document and pass it down per fragment. The joiner
+    choose the flag for the host or attached text and pass it down per fragment. The joiner
     strip, ta-marbuta and doubled-hamza fixes are script-safe and always run.
     """
     cleaned, joiner_count = _JOINERS.subn("", text)
@@ -134,46 +135,66 @@ def normalise_arabic_text(text: str, *, apply_arabic_only: bool = True) -> tuple
         cleaned, bullet_count = _remap_latin_bullets(cleaned)
         cleaned, fused_count = _FUSED_NUMBERING_RE.subn(r"\1. \2", cleaned)
         cleaned, dup_count = _DUP_INDEX_MARKER_RE.subn(r"\1", cleaned)
-    return cleaned, joiner_count + mid_count + hamza_count + bullet_count + fused_count + dup_count
+    return (
+        cleaned,
+        joiner_count + mid_count + hamza_count + bullet_count + fused_count + dup_count,
+    )
 
 
-def _apply_to_p_text(root: etree._Element, transform: Callable[[str], tuple[str, int]]) -> int:
-    """Apply ``transform`` to every ``<p>`` descendant's ``.text`` and each
+def _apply_to_paragraph(p: etree._Element, transform: Callable[[str], tuple[str, int]]) -> int:
+    """Apply ``transform`` to one paragraph’s ``.text`` and each
     child element's ``.tail``. Returns the total substitution count. The
     mark-up structure is untouched, only rendered body text changes."""
     total = 0
-    for p in root.iter(f"{{{AKN_NS}}}p"):
-        if p.text:
-            fixed, n = transform(p.text)
+    if p.text:
+        fixed, n = transform(p.text)
+        if n:
+            p.text = fixed
+            total += n
+    for child in p:
+        if child.tail:
+            fixed, n = transform(child.tail)
             if n:
-                p.text = fixed
+                child.tail = fixed
                 total += n
-        for child in p:
-            if child.tail:
-                fixed, n = transform(child.tail)
-                if n:
-                    child.tail = fixed
-                    total += n
     return total
 
 
 def normalise_arabic_in_tree(root: etree._Element, *, country: str = "") -> int:
     """Fold Arabic OCR mojibake across every ``<p>`` descendant, returning the substitution
     count. The Arabic-only transforms run when the jurisdiction declares Arabic script,
-    or when it declares nothing usable and the content is Arabic. Decided once for the
-    tree, so an English fragment inside an Arabic act is rewritten while a gb, us or
-    eu-27 corpus cannot have a lettered sub-list mapped to Arabic-index letters.
+    or when it declares nothing usable and the content is Arabic. A separately attached text follows its own dominant script.
     """
     from codify.jurisdictions import load_config
-    from codify.pipeline.enrich.scripts import ARABIC_SCRIPT, resolve_pack
+    from codify.pipeline.enrich.scripts import (
+        ARABIC_SCRIPT,
+        dominant_script,
+        resolve_pack,
+    )
 
     document_text = " ".join(t for t in root.itertext() if t)
     cfg = load_config(country) if country else None
     pack = resolve_pack(cfg, document_text)
     apply_arabic_only = pack is not None and pack.script == ARABIC_SCRIPT
-    return _apply_to_p_text(
-        root, lambda t: normalise_arabic_text(t, apply_arabic_only=apply_arabic_only)
-    )
+    # The host's script governs its paragraphs. An attached document can have
+    # its own writing system, even when it shares the host's FRBR language.
+    groups: dict[etree._Element | None, list[etree._Element]] = {}
+    for p in root.iter(f"{{{AKN_NS}}}p"):
+        owner = (
+            next(p.iterancestors(f"{{{AKN_NS}}}attachment"), None) if apply_arabic_only else None
+        )
+        groups.setdefault(owner, []).append(p)
+    total = 0
+    for owner, paragraphs in groups.items():
+        enabled = apply_arabic_only
+        if owner is not None:
+            script = dominant_script(" ".join(t for p in paragraphs for t in p.itertext()))
+            enabled = script in (None, "ARABIC")
+        for paragraph in paragraphs:
+            total += _apply_to_paragraph(
+                paragraph, partial(normalise_arabic_text, apply_arabic_only=enabled)
+            )
+    return total
 
 
 def _compile_patterns(patterns: list[str]) -> list[re.Pattern[str]]:
@@ -230,7 +251,10 @@ def strip_ocr_headers(root: etree._Element, patterns: list[str]) -> int:
     if not patterns:
         return 0
     compiled = _compile_patterns(patterns)
-    return _apply_to_p_text(root, lambda t: strip_ocr_headers_text(t, compiled))
+    return sum(
+        _apply_to_paragraph(p, lambda t: strip_ocr_headers_text(t, compiled))
+        for p in root.iter(f"{{{AKN_NS}}}p")
+    )
 
 
 # Arabic ordinal words used as chapter or part numbers, mapped to Latin integers so

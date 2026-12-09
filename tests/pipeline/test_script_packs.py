@@ -153,3 +153,19 @@ def test_anchors_and_validator_read_the_pack_rather_than_their_own_copies() -> N
     assert validator._ARABIC_LETTER_ORDER is ARABIC.letter_order
     assert validator._ARABIC_LETTER_ALIAS is ARABIC.letter_alias
     assert validator._ARABIC_DIGIT_RE is ARABIC.digit_re
+
+
+def test_parallel_attachments_keep_their_own_enumerators() -> None:
+    root = _doc("o) قائمة تمهيدية")
+    ns = etree.QName(next(iter(root.iter()))).namespace
+    for text in ["o) هذا حكم عربي", "o) An original English provision"]:
+        attachment = etree.SubElement(root, f"{{{ns}}}attachment")
+        para = etree.SubElement(attachment, f"{{{ns}}}p")
+        para.text = text
+    normalise_arabic_in_tree(root, country="ps")
+    texts = [p.text for p in root.iter(f"{{{ns}}}p")]
+    assert texts == [
+        "أ- قائمة تمهيدية",
+        "أ- هذا حكم عربي",
+        "o) An original English provision",
+    ]
