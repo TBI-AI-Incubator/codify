@@ -162,7 +162,7 @@ def test_parallel_attachments_keep_their_own_enumerators() -> None:
         attachment = etree.SubElement(root, f"{{{ns}}}attachment")
         para = etree.SubElement(attachment, f"{{{ns}}}p")
         para.text = text
-    normalise_arabic_in_tree(root, country="ps")
+    normalise_arabic_in_tree(root, country="xz")
     texts = [p.text for p in root.iter(f"{{{ns}}}p")]
     assert texts == [
         "أ- قائمة تمهيدية",
