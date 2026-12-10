@@ -1,9 +1,4 @@
-"""The UK effects feed: what the parser must not lose.
-
-The two facts these protect are that the export's own date column is always
-blank, so the sidecar is the source, and that a full page is a truncation the
-feed never announces.
-"""
+"""UK Atom effects and the legacy CSV reader."""
 
 from __future__ import annotations
 
@@ -16,6 +11,7 @@ from codify.acquisition.effects import FeedTruncated
 from codify.acquisition.effects.types import EffectsAdapter
 from codify.acquisition.effects.uk import (
     RESULTS_CAP,
+    UkEffectsAdapter,
     compare_version_dates,
     crosswalk,
     effects_csv_url,
@@ -260,9 +256,6 @@ def test_truncation_is_an_error_type_callers_can_catch() -> None:
     assert issubclass(FeedTruncated, RuntimeError)
 
 
-# --- The two facts the fetch itself has to get right --------------------------
-
-
 class _FakeResponse:
     def __init__(self, content: bytes) -> None:
         self.content = content
@@ -288,65 +281,110 @@ class _FakeClient:
         )
 
 
-def _feed_page(pairs: list[tuple[str, str]]) -> bytes:
-    effects = "".join(
-        f'<ukm:Effect EffectId="key-{eid}"><ukm:InForceDates>'
-        f'<ukm:InForce Date="{when}"/></ukm:InForceDates></ukm:Effect>'
-        for eid, when in pairs
-    )
-    ns = "http://www.legislation.gov.uk/namespaces/metadata"
-    return f'<feed xmlns:ukm="{ns}">{effects}</feed>'.encode()
+_SECTION = '<ukm:Section Ref="part-9">Pt. 9</ukm:Section>'
+_DATES = '<ukm:InForce Date="2024-02-01"/><ukm:InForce Date="2024-01-01"/>'
+
+
+def _feed_page(
+    reference: str = _SECTION,
+    timing: str = _DATES,
+    label: str = "Pt. 9",
+    pid: str = "key-new",
+    total: int = 1,
+) -> bytes:
+    return f"""
+    <feed xmlns:ukm="http://www.legislation.gov.uk/namespaces/metadata"
+          xmlns:os="http://a9.com/-/spec/opensearch/1.1/">
+      <os:totalResults>{total}</os:totalResults>
+      <entry><content><ukm:Effect EffectId="{pid}" Type="words substituted" Applied="false"
+          AffectedURI="http://www.legislation.gov.uk/id/asp/2020/1"
+          AffectingURI="http://www.legislation.gov.uk/id/ssi/2023/2"
+          AffectedProvisions="{label}" AffectingProvisions="reg. 1">
+        <ukm:AffectedProvisions>{reference}</ukm:AffectedProvisions>
+        <ukm:AffectingProvisions><ukm:Section Ref="regulation-1"/></ukm:AffectingProvisions>
+        <ukm:InForceDates>{timing}</ukm:InForceDates>
+      </ukm:Effect></content></entry>
+    </feed>""".encode()
 
 
 @pytest.mark.asyncio
-async def test_the_paging_keeps_going_past_the_first_page() -> None:
-    """A single page would date only the first two hundred effects, and the
-    rest would be stored undated with nothing to say why."""
-    from codify.acquisition.effects.uk import UkEffectsAdapter
-
-    rows = "".join(
-        f'"id{n}","2018 c. 012","s. {n}","inserted","2020 c. 001","s. 1","","Y"\n' for n in (1, 2)
-    )
+async def test_atom_dates_and_prospective_status_survive_disagreeing_csv_ids() -> None:
     client = _FakeClient(
         {
-            "data.csv": (_HEAD + rows).encode(),
-            "page=1": _feed_page([("id1", "2021-01-01")]),
-            "page=2": _feed_page([("id2", "2022-01-01")]),
+            "data.csv": (_HEAD + _ROW).encode(),
+            "page=1": _feed_page(total=2),
+            "page=2": _feed_page(
+                timing='<ukm:InForce Prospective="true"/>', pid="key-later", total=2
+            ),
         }
     )
-    result = await UkEffectsAdapter(client).fetch("ukpga/2018/12")  # type: ignore[arg-type]
-    assert [e.in_force_date for e in result.effects] == [date(2021, 1, 1), date(2022, 1, 1)]
-    assert any("page=2" in u for u in client.asked), "the second page was never asked for"
+    adapter = UkEffectsAdapter(client)  # type: ignore[arg-type]
+    result = await adapter.fetch("asp/2020/1")
+    first, later = result.effects
+    assert [e.publisher_id for e in result.effects] == ["key-new", "key-later"]
+    assert first.in_force_date == date(2024, 1, 1)
+    assert later.in_force_date is None and later.prospective
+    assert result.dated == 1 and result.skipped == {}
+    assert first.affected_work == "/akn/gb/act/asp/2020/1"
+    assert first.affecting_work == "/akn/gb/act/ssi/2023/2"
+    assert adapter.target_eid(first.affecting_provision) == "regulation-1"
+    assert first.narrowed and first.applied is False
+    assert first.akn_action == "substitution"
+    assert len(client.asked) == 2 and all("data.feed" in url for url in client.asked)
 
 
 @pytest.mark.asyncio
-async def test_an_export_at_the_cap_is_refused() -> None:
-    """The publisher returns exactly what was asked for and says nothing about
-    the rest, so a full page is a truncation."""
-    from codify.acquisition.effects.uk import UkEffectsAdapter
-
-    rows = "".join(
-        f'"id{n}","2018 c. 012","s. {n}","inserted","2020 c. 001","s. 1","","Y"\n'
-        for n in range(RESULTS_CAP)
-    )
-    client = _FakeClient({"data.csv": (_HEAD + rows).encode()})
-    with pytest.raises(FeedTruncated, match="truncated"):
-        await UkEffectsAdapter(client).fetch("ukpga/2018/12")  # type: ignore[arg-type]
+@pytest.mark.parametrize(
+    ("label", "sections", "kind", "refs", "eid"),
+    [
+        ("Pt. 9", _SECTION, "single", ("part-9",), "part-9"),
+        (
+            "Pt. 9 Ch. 1",
+            _SECTION + '<ukm:Section Ref="part-9-chapter-1"/>',
+            "single",
+            ("part-9", "part-9-chapter-1"),
+            "part-9-chapter-1",
+        ),
+        (
+            "s. 8(1)(2)",
+            '<ukm:Section Ref="section-8-1"/><ukm:Section Ref="section-8-2"/>',
+            "list",
+            ("section-8-1", "section-8-2"),
+            None,
+        ),
+        (
+            "s. 4-8",
+            '<ukm:SectionRange Start="section-4" End="section-8"/>',
+            "range",
+            (("section-4", "section-8"),),
+            None,
+        ),
+        ("Act", "Act", "whole_work", (), None),
+        (
+            "specified amended provision(s)",
+            "specified amended provision(s)",
+            "unspecified",
+            (),
+            None,
+        ),
+    ],
+)
+async def test_the_published_target_keeps_its_scope(label, sections, kind, refs, eid) -> None:
+    client = _FakeClient({"page=1": _feed_page(reference=sections, label=label)})
+    adapter = UkEffectsAdapter(client)  # type: ignore[arg-type]
+    (effect,) = (await adapter.fetch("asp/2020/1")).effects
+    target = effect.affected_target
+    assert target is not None
+    assert (target.kind, target.references, target.label) == (kind, refs, label)
+    assert target.eid == adapter.target_eid(effect.affected_provision) == eid
 
 
 @pytest.mark.asyncio
-async def test_a_quoted_newline_does_not_look_like_truncation() -> None:
-    """Counting lines rather than records refuses a complete export whose notes
-    field happens to contain a line break."""
-    from codify.acquisition.effects.uk import UkEffectsAdapter
-
-    rows = "".join(
-        f'"id{n}","2018 c. 012","s. {n}","inserted","2020 c. 001","s.\n1","","Y"\n'
-        for n in range(RESULTS_CAP - 1)
-    )
-    client = _FakeClient({"data.csv": (_HEAD + rows).encode()})
-    result = await UkEffectsAdapter(client).fetch("ukpga/2018/12")  # type: ignore[arg-type]
-    assert len(result.effects) == RESULTS_CAP - 1
+@pytest.mark.parametrize("next_page", [b"<feed/>", _feed_page(total=2)])
+async def test_an_incomplete_or_repeated_page_is_refused(next_page: bytes) -> None:
+    client = _FakeClient({"page=1": _feed_page(total=2), "page=2": next_page})
+    with pytest.raises(FeedTruncated):
+        await UkEffectsAdapter(client).fetch("asp/2020/1")  # type: ignore[arg-type]
 
 
 def test_the_work_uris_are_ours_not_the_publishers() -> None:
