@@ -1439,3 +1439,13 @@ def test_a_refusal_that_returned_partial_text_is_still_unreadable():
     )
     assert unreadable_pages([page]) == {3: "content_filter: RECITATION"}
     assert combine_page_texts([page]) == "The first half of the page.\n\n⟦page 3 unreadable⟧"
+
+
+@pytest.mark.asyncio
+async def test_ocr_required_diverts_every_page_a_trusted_layer_would_keep(monkeypatch):
+    monkeypatch.setattr(ocr, "_divert_decision", lambda *_a, **_k: (False, ""))
+    kept = await extract_text_from_pdf(_synth_pdf(2), client=None)
+    forced = await extract_text_from_pdf(_synth_pdf(2), client=None, ocr_required=True)
+    assert [p.divert_reason for p in kept] == ["", ""]
+    assert [p.divert_reason for p in forced] == ["ocr_required", "ocr_required"]
+    assert "ocr_required" in ocr._DISTRUSTED_LAYER_REASONS

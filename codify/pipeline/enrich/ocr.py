@@ -780,7 +780,7 @@ _TEXT_LAYER_MAX_DIVERGENCE = 0.5
 
 # Reasons that fault the layer's content rather than its quantity. A layer
 # diverted for one of these does not anchor the read that replaces it.
-_DISTRUSTED_LAYER_REASONS = frozenset({"text_layer_divergent", "letter_spaced"})
+_DISTRUSTED_LAYER_REASONS = frozenset({"text_layer_divergent", "letter_spaced", "ocr_required"})
 
 
 def _text_layer_untrusted(divergence_score: float | None, threshold: float) -> bool:
@@ -914,6 +914,7 @@ async def extract_text_from_pdf(
     ocr_model: str | None = None,
     ocr_dpi: int = 300,
     text_layer_max_divergence: float = _TEXT_LAYER_MAX_DIVERGENCE,
+    ocr_required: bool = False,
 ) -> list[PageResult]:
     """Extract text from a PDF, OCRing scanned pages in parallel via the vision model.
 
@@ -921,6 +922,8 @@ async def extract_text_from_pdf(
     higher recovering more from faded scans at more pixels and cost.
     ``text_layer_max_divergence`` diverts a born-digital page when its embedded text
     disagrees with the rival read beyond that token-Jaccard threshold.
+    ``ocr_required`` reads every page with the vision model, for a source whose
+    text layer is known to be unreliable.
     A trailing section the jurisdiction declares is not read: its pages keep their
     text layer and say why in ``skipped``.
     """
@@ -937,6 +940,7 @@ async def extract_text_from_pdf(
             ocr_model,
             ocr_dpi,
             text_layer_max_divergence,
+            ocr_required,
         )
     total = len(reader.pages)
     logger.info(
@@ -961,6 +965,7 @@ async def extract_text_from_pdf(
         ocr_model,
         ocr_dpi,
         text_layer_max_divergence,
+        ocr_required,
     )
     furniture = furniture_inline_patterns(country)
     return pages + [
@@ -984,6 +989,7 @@ async def _read_pages(
     ocr_model: str | None,
     ocr_dpi: int,
     text_layer_max_divergence: float,
+    ocr_required: bool = False,
 ) -> list[PageResult]:
     reader = PdfReader(io.BytesIO(pdf_bytes))
     total_pages = len(reader.pages)
@@ -1128,6 +1134,8 @@ async def _read_pages(
         diverted, reason = _divert_decision(text, layer_diverges, split_words, furniture_lines)
         if page_num in overlay_pages:
             diverted, reason = True, "visible_annotation"
+        if ocr_required:
+            diverted, reason = True, "ocr_required"
         if not diverted:
             result = PageResult(
                 furniture=furniture_inline,
