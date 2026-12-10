@@ -1,0 +1,185 @@
+"""PostgreSQL guarantees for opaque consumer pins on retained source evidence."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import uuid
+from collections.abc import AsyncIterator
+from datetime import UTC, date, datetime
+
+import pytest
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+from codify.storage.models import Jurisdiction, Law, PageRead, RepairProposalRow, RunRow, Version
+from codify.storage.page_reads import attach_page_reads_to_version, save_page_reads
+from codify.storage.page_trace_pins import register_page_trace_pin
+from codify.storage.repair_proposals import persist_approved_repair
+from codify.storage.versions import update_repaired_akn
+from codify.testing import postgres_url
+
+pytestmark = pytest.mark.integration
+
+
+@pytest.fixture
+async def corpus() -> AsyncIterator[tuple[async_sessionmaker[AsyncSession], list[uuid.UUID]]]:
+    engine = create_async_engine(postgres_url())
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    async with sessions.begin() as session:
+        tag = uuid.uuid4().hex[:12]
+        jurisdiction = Jurisdiction(code=tag, name="Test")
+        session.add(jurisdiction)
+        await session.flush()
+        law = Law(jurisdiction_id=jurisdiction.id, title="Test", doctype="act", frbr_work_uri=tag)
+        session.add(law)
+        await session.flush()
+        sources = []
+        for year in (2001, 2002, 2003):
+            version = Version(
+                law_id=law.id,
+                language="eng",
+                expression_date=date(year, 1, 1),
+                expression_uri=f"{tag}/eng@{year}-01-01",
+                akn_xml="<act/>",
+            )
+            session.add(version)
+            sources.append(version.id)
+    try:
+        yield sessions, sources
+    finally:
+        async with sessions.begin() as session:
+            await session.execute(text("DELETE FROM laws WHERE id=:id"), {"id": law.id})
+            await session.execute(
+                text("DELETE FROM jurisdictions WHERE id=:id"), {"id": jurisdiction.id}
+            )
+        await engine.dispose()
+
+
+async def _pins(session: AsyncSession, version: uuid.UUID) -> set[uuid.UUID]:
+    return set(
+        await session.scalars(
+            text("SELECT id FROM page_trace_pins WHERE source_version_id=:id"), {"id": version}
+        )
+    )
+
+
+async def test_same_pin_fences_one_source_and_rolls_back_with_its_page_replacement(corpus):
+    sessions, (source, other, _) = corpus
+    async with sessions() as session:
+        old_page = PageRead(version_id=source, page_number=1, text="original")
+        old_id = old_page.id
+        session.add(old_page)
+        await session.flush()
+        pin, second = uuid.uuid4(), uuid.uuid4()
+        for item in (pin, second, pin):
+            await register_page_trace_pin(session, source_version_id=source, pin_id=item)
+        with pytest.raises(ValueError):
+            await register_page_trace_pin(session, source_version_id=other, pin_id=pin)
+        with pytest.raises(ValueError):
+            await register_page_trace_pin(session, source_version_id=uuid.uuid4(), pin_id=pin)
+        await session.commit()
+        run = RunRow(kind="ingest")
+        session.add(run)
+        await session.flush()
+        await save_page_reads(
+            session, run_id=run.id, reads=[PageRead(page_number=1, text="corrected")]
+        )
+        assert await _pins(session, source) == {pin, second}
+        assert await attach_page_reads_to_version(session, run_id=run.id, version_id=source) == 1
+        assert not await _pins(session, source)
+        await session.rollback()
+        assert await _pins(session, source) == {pin, second}
+        assert (await session.get(PageRead, old_id)).text == "original"
+
+
+@pytest.mark.parametrize("change", ["insert", "delete", "update", "move"])
+async def test_substantive_page_changes_revoke_only_affected_sources(corpus, change):
+    sessions, (one, two, untouched) = corpus
+    async with sessions() as session:
+        page = PageRead(version_id=one, page_number=1, text="one")
+        session.add(page)
+        await session.flush()
+        pins = {source: uuid.uuid4() for source in (one, two, untouched)}
+        for source, pin in pins.items():
+            await register_page_trace_pin(session, source_version_id=source, pin_id=pin)
+        if change == "insert":
+            session.add(PageRead(version_id=one, page_number=2, text="two"))
+        elif change == "delete":
+            await session.delete(page)
+        elif change == "update":
+            page.metrics = {"confidence": 0.8}
+        else:
+            page.version_id = two
+        await session.flush()
+        assert not await _pins(session, one)
+        assert await _pins(session, two) == (set() if change == "move" else {pins[two]})
+        assert await _pins(session, untouched) == {pins[untouched]}
+
+
+async def test_run_retention_and_grading_preserve_pins_but_a_human_approval_revokes(corpus):
+    sessions, (source, _, _) = corpus
+    async with sessions() as session:
+        run = RunRow(kind="ingest")
+        session.add(run)
+        await session.flush()
+        page = PageRead(version_id=source, run_id=run.id, page_number=1, text="read")
+        session.add(page)
+        await session.flush()
+        pin = uuid.uuid4()
+        await register_page_trace_pin(session, source_version_id=source, pin_id=pin)
+        await session.delete(run)
+        await session.flush()
+        await session.execute(
+            text("UPDATE versions SET structural_quality_grade='warning' WHERE id=:v"),
+            {"v": source},
+        )
+        assert await _pins(session, source) == {pin}
+        proposal = RepairProposalRow(
+            version_id=source,
+            check_name="text",
+            risk_class="high",
+            status="approved",
+            decided_by="reader",
+            decided_at=datetime.now(UTC),
+            akn_sha256=hashlib.sha256(b"<act/>").hexdigest(),
+        )
+        session.add(proposal)
+        await session.flush()
+        await persist_approved_repair(session, proposal.id, "<act/>", attribution="repair")
+        assert proposal.status == "applied" and not await _pins(session, source)
+        await register_page_trace_pin(session, source_version_id=source, pin_id=pin)
+        await update_repaired_akn(session, source, "<act><body/></act>", attribution="repair")
+        assert not await _pins(session, source)
+
+
+async def test_trace_replacement_waits_for_a_first_registration_to_commit(corpus):
+    sessions, (source, _, _) = corpus
+    async with sessions.begin() as session:
+        page = PageRead(version_id=source, page_number=1, text="earlier")
+        session.add(page)
+    async with sessions() as registering, sessions() as editing:
+        pin = uuid.uuid4()
+        await register_page_trace_pin(registering, source_version_id=source, pin_id=pin)
+        assert not await _pins(editing, source)
+        editor_pid = await editing.scalar(text("SELECT pg_backend_pid()"))
+        edit = asyncio.create_task(
+            editing.execute(
+                text("UPDATE page_reads SET text='later' WHERE id=:id"), {"id": page.id}
+            )
+        )
+        try:
+            async with asyncio.timeout(5):
+                while not await registering.scalar(
+                    text("SELECT pg_backend_pid()=ANY(pg_blocking_pids(:pid))"), {"pid": editor_pid}
+                ):
+                    await asyncio.sleep(0.01)
+            await registering.commit()
+            await asyncio.wait_for(edit, timeout=5)
+            await editing.commit()
+        finally:
+            await registering.rollback()
+            if not edit.done():
+                edit.cancel()
+            await asyncio.gather(edit, return_exceptions=True)
+        assert not await _pins(registering, source)

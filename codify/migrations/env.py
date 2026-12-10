@@ -46,6 +46,7 @@ CORE_TABLES = frozenset(
         "versions",
         "version_source_texts",
         "page_reads",
+        "page_trace_pins",
         "source_spans",
         "source_span_pages",
         "sections",
