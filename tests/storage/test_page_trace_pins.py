@@ -10,6 +10,7 @@ from datetime import UTC, date, datetime
 
 import pytest
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from codify.storage.models import Jurisdiction, Law, PageRead, RepairProposalRow, RunRow, Version
@@ -153,7 +154,8 @@ async def test_run_retention_and_grading_preserve_pins_but_a_human_approval_revo
         assert not await _pins(session, source)
 
 
-async def test_trace_replacement_waits_for_a_first_registration_to_commit(corpus):
+@pytest.mark.parametrize("repeatable_read", [False, True])
+async def test_trace_replacement_waits_for_a_first_registration_to_commit(corpus, repeatable_read):
     sessions, (source, _, _) = corpus
     async with sessions.begin() as session:
         page = PageRead(version_id=source, page_number=1, text="earlier")
@@ -161,6 +163,8 @@ async def test_trace_replacement_waits_for_a_first_registration_to_commit(corpus
     async with sessions() as registering, sessions() as editing:
         pin = uuid.uuid4()
         await register_page_trace_pin(registering, source_version_id=source, pin_id=pin)
+        if repeatable_read:
+            await editing.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"))
         assert not await _pins(editing, source)
         editor_pid = await editing.scalar(text("SELECT pg_backend_pid()"))
         edit = asyncio.create_task(
@@ -175,7 +179,16 @@ async def test_trace_replacement_waits_for_a_first_registration_to_commit(corpus
                 ):
                     await asyncio.sleep(0.01)
             await registering.commit()
-            await asyncio.wait_for(edit, timeout=5)
+            if repeatable_read:
+                with pytest.raises(DBAPIError) as conflict:
+                    await asyncio.wait_for(edit, timeout=5)
+                assert conflict.value.orig.sqlstate == "40001"
+                await editing.rollback()
+                await editing.execute(
+                    text("UPDATE page_reads SET text='later' WHERE id=:id"), {"id": page.id}
+                )
+            else:
+                await asyncio.wait_for(edit, timeout=5)
             await editing.commit()
         finally:
             await registering.rollback()
@@ -183,3 +196,46 @@ async def test_trace_replacement_waits_for_a_first_registration_to_commit(corpus
                 edit.cancel()
             await asyncio.gather(edit, return_exceptions=True)
         assert not await _pins(registering, source)
+
+
+async def test_replacing_or_removing_historical_approval_revokes_its_version_pin(corpus):
+    sessions, (version, _, _) = corpus
+    async with sessions() as session:
+        pin = uuid.uuid4()
+        await register_page_trace_pin(session, source_version_id=version, pin_id=pin)
+        decision = RepairProposalRow(
+            version_id=version,
+            check_name="transcription",
+            risk_class="high",
+            status="applied",
+            decided_by="first reviewer",
+            decided_at=datetime.now(UTC),
+        )
+        session.add(decision)
+        await session.flush()
+        assert not await _pins(session, version)
+        await register_page_trace_pin(session, source_version_id=version, pin_id=pin)
+        decision.decision_note = "Updated notes"
+        await session.flush()
+        assert await _pins(session, version) == {pin}
+        decision.decided_by = "second reviewer"
+        await session.flush()
+        assert not await _pins(session, version)
+        await register_page_trace_pin(session, source_version_id=version, pin_id=pin)
+        await session.delete(decision)
+        await session.flush()
+        assert not await _pins(session, version)
+
+
+async def test_repeatable_read_cannot_register_an_obsolete_trace(corpus):
+    sessions, (source, _, _) = corpus
+    async with sessions() as reading, sessions.begin() as editing:
+        await reading.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"))
+        assert not await reading.scalar(
+            text("SELECT count(*) FROM page_reads WHERE version_id=:v"), {"v": source}
+        )
+        editing.add(PageRead(version_id=source, page_number=1, text="late discovery"))
+        await editing.commit()
+        with pytest.raises(DBAPIError) as conflict:
+            await register_page_trace_pin(reading, source_version_id=source, pin_id=uuid.uuid4())
+        assert conflict.value.orig.sqlstate == "40001"

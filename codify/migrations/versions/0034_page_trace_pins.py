@@ -14,16 +14,45 @@ def upgrade() -> None:
     op.execute("SET LOCAL lock_timeout = '2s'")
     ensure_page_trace_pin_table(op.execute)
     op.execute("""
+        CREATE TABLE page_trace_pin_fences (
+            source_version_id uuid PRIMARY KEY REFERENCES versions(id) ON DELETE CASCADE,
+            revision bigint NOT NULL DEFAULT 1
+        )
+    """)
+    op.execute("""
+        CREATE FUNCTION advance_page_trace_pin_fences(sources uuid[]) RETURNS boolean
+        LANGUAGE plpgsql AS $$
+        BEGIN
+            -- New registrations must join the same lock order even when no pin exists.
+            PERFORM 1 FROM versions WHERE id=ANY(sources) ORDER BY id FOR NO KEY UPDATE;
+            IF NOT FOUND THEN RETURN false; END IF;
+            -- A row lock alone cannot advance a repeatable-read snapshot. The
+            -- conflicting write makes an obsolete reader or writer retry its transaction.
+            INSERT INTO page_trace_pin_fences(source_version_id)
+            SELECT id FROM versions WHERE id=ANY(sources) ORDER BY id
+            ON CONFLICT (source_version_id)
+            DO UPDATE SET revision=page_trace_pin_fences.revision+1;
+            RETURN true;
+        END $$
+    """)
+    op.execute("""
         CREATE FUNCTION register_page_trace_pin(source_id uuid, pin_id uuid) RETURNS boolean
         LANGUAGE plpgsql AS $$
         BEGIN
-            PERFORM 1 FROM versions WHERE id=source_id FOR NO KEY UPDATE;
-            IF NOT FOUND THEN RETURN false; END IF;
+            IF NOT advance_page_trace_pin_fences(ARRAY[source_id]) THEN RETURN false; END IF;
             INSERT INTO page_trace_pins (id, source_version_id) VALUES (pin_id, source_id)
             ON CONFLICT (id) DO NOTHING;
             RETURN EXISTS (
                 SELECT FROM page_trace_pins WHERE id=pin_id AND source_version_id=source_id
             );
+        END $$
+    """)
+    op.execute("""
+        CREATE FUNCTION revoke_page_trace_pins(sources uuid[]) RETURNS void
+        LANGUAGE plpgsql AS $$
+        BEGIN
+            PERFORM advance_page_trace_pin_fences(sources);
+            DELETE FROM page_trace_pins WHERE source_version_id=ANY(sources);
         END $$
     """)
     op.execute("""
@@ -48,10 +77,7 @@ def upgrade() -> None:
                      n.divergence,n.layout,n.metrics);
             END IF;
             IF sources IS NOT NULL THEN
-                -- Wait for an in-flight first registration even if no pin is visible yet.
-                -- The following statement reads a fresh snapshot after the lock is granted.
-                PERFORM 1 FROM versions WHERE id=ANY(sources) ORDER BY id FOR NO KEY UPDATE;
-                DELETE FROM page_trace_pins WHERE source_version_id=ANY(sources);
+                PERFORM revoke_page_trace_pins(sources);
             END IF;
             RETURN NULL;
         END $$
@@ -71,7 +97,7 @@ def upgrade() -> None:
         CREATE FUNCTION revoke_changed_version_pins() RETURNS trigger
         LANGUAGE plpgsql AS $$
         BEGIN
-            DELETE FROM page_trace_pins WHERE source_version_id=NEW.id;
+            PERFORM revoke_page_trace_pins(ARRAY[NEW.id]);
             RETURN NULL;
         END $$
     """)
@@ -101,13 +127,50 @@ def upgrade() -> None:
         EXECUTE FUNCTION revoke_changed_version_pins()
     """)
 
+    # An older applied human decision still identifies a contributor even after
+    # a later approval has replaced the version's most recent reviewer stamp.
+    op.execute("""
+        CREATE FUNCTION revoke_changed_approval_pins() RETURNS trigger
+        LANGUAGE plpgsql AS $$
+        DECLARE old_source uuid; new_source uuid;
+        BEGIN
+            IF TG_OP='UPDATE' AND
+                (OLD.version_id, OLD.status, OLD.decided_by, OLD.decided_at) IS NOT DISTINCT FROM
+                (NEW.version_id, NEW.status, NEW.decided_by, NEW.decided_at) THEN
+                RETURN NULL;
+            END IF;
+            IF TG_OP<>'INSERT' AND OLD.status='applied'
+                AND (OLD.decided_by IS NOT NULL OR OLD.decided_at IS NOT NULL) THEN
+                old_source := OLD.version_id;
+            END IF;
+            IF TG_OP<>'DELETE' AND NEW.status='applied'
+                AND (NEW.decided_by IS NOT NULL OR NEW.decided_at IS NOT NULL) THEN
+                new_source := NEW.version_id;
+            END IF;
+            IF old_source IS NOT NULL OR new_source IS NOT NULL THEN
+                PERFORM revoke_page_trace_pins(ARRAY[old_source, new_source]);
+            END IF;
+            RETURN NULL;
+        END $$
+    """)
+    op.execute("""
+        CREATE TRIGGER revoke_applied_approval_pins
+        AFTER INSERT OR DELETE OR UPDATE OF version_id,status,decided_by,decided_at
+        ON repair_proposals FOR EACH ROW EXECUTE FUNCTION revoke_changed_approval_pins()
+    """)
+
 
 def downgrade() -> None:
     op.execute("SET LOCAL lock_timeout = '2s'")
     for event in ("insert", "delete", "update"):
         op.execute(f"DROP TRIGGER revoke_page_trace_pins_{event} ON page_reads")
+    op.execute("DROP TRIGGER revoke_applied_approval_pins ON repair_proposals")
+    op.execute("DROP FUNCTION revoke_changed_approval_pins()")
     op.execute("DROP TRIGGER revoke_version_evidence_pins ON versions")
     op.execute("DROP FUNCTION revoke_changed_version_pins()")
     op.execute("DROP FUNCTION revoke_changed_page_trace_pins()")
+    op.execute("DROP FUNCTION revoke_page_trace_pins(uuid[])")
     op.execute("DROP FUNCTION register_page_trace_pin(uuid, uuid)")
+    op.execute("DROP FUNCTION advance_page_trace_pin_fences(uuid[])")
+    op.execute("DROP TABLE page_trace_pin_fences")
     op.execute("DROP TABLE page_trace_pins")
