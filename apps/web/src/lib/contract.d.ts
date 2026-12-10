@@ -2152,7 +2152,7 @@ export interface components {
              * @description Which acquirer handles this source.
              * @enum {string}
              */
-            kind: "akn_native" | "eurlex_cellar" | "html_portal" | "pdf_gazette" | "paragraf_propisi" | "sparql" | "bulk_xml_archive" | "gazette_xml" | "json_portal" | "oecd_compendium";
+            kind: "akn_native" | "eurlex_cellar" | "html_portal" | "pdf_gazette" | "paragraf_propisi" | "sparql" | "bulk_xml_archive" | "gazette_xml" | "json_portal" | "oecd_compendium" | "un_akn4un" | "un_treaties";
             /**
              * Licence
              * @description Licence the source publishes under, recorded on fetched documents by the acquirers that carry it.

@@ -52,14 +52,15 @@ def parse_xml(xml: str | bytes, *, huge_tree: bool = False) -> etree._Element:
     return root
 
 
+def document_element(root: etree._Element) -> etree._Element | None:
+    """The first element under `<akomaNtoso>`, past any comment before it."""
+    return next((c for c in root if isinstance(c.tag, str)), None)
+
+
 def main_body(root: etree._Element) -> etree._Element | None:
     """The outer document's own `<body>`, or the `<mainBody>` of a `doc` or `statement`,
     never one inside an attachment."""
-    main = (
-        root
-        if etree.QName(root).localname != "akomaNtoso"
-        else next((c for c in root if isinstance(c.tag, str)), None)
-    )
+    main = root if etree.QName(root).localname != "akomaNtoso" else document_element(root)
     if main is None:
         return None
     body: etree._Element | None = main.find("akn:body", NS)

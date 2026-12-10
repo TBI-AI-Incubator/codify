@@ -359,7 +359,7 @@ tokens resolve from the env var named by auth_env_var, never stored here.
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `kind` | `"akn_native"` or `"eurlex_cellar"` or `"html_portal"` or `"pdf_gazette"` or `"paragraf_propisi"` or `"sparql"` or `"bulk_xml_archive"` or `"gazette_xml"` or `"json_portal"` or `"oecd_compendium"` | required | Which acquirer handles this source. |
+| `kind` | `"akn_native"` or `"eurlex_cellar"` or `"html_portal"` or `"pdf_gazette"` or `"paragraf_propisi"` or `"sparql"` or `"bulk_xml_archive"` or `"gazette_xml"` or `"json_portal"` or `"oecd_compendium"` or `"un_akn4un"` or `"un_treaties"` | required | Which acquirer handles this source. |
 | `name` | string | required | Name of the source, used in log lines and errors. |
 | `base_url` | string or null | `null` | Root URL requests are made against. Unset uses the acquirer's default. |
 | `url_template` | string or null | `null` | Template for one document's URL, for acquirers that build it from the FRBR URI. |

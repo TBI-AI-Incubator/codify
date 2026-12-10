@@ -445,6 +445,14 @@ class TestHierarchyCoherenceRefinements:
         )
         assert not any(i["check"] == "hierarchy_coherence" for i in validate_akn(xml))
 
+    def test_paragraph_under_a_statement_main_body_allowed(self):
+        xml = (
+            f'<akomaNtoso xmlns="{AKN_NS}"><statement name="resolution"><meta/><mainBody>'
+            '<paragraph eId="para_1"><num>1.</num><content><p>Decides.</p></content></paragraph>'
+            "</mainBody></statement></akomaNtoso>"
+        )
+        assert not any(i["check"] == "hierarchy_coherence" for i in validate_akn(xml))
+
     def test_subparagraph_under_article_still_flagged(self):
         # A basic unit at the wrong level is still a real structural error.
         xml = _act(

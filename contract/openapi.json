@@ -3765,7 +3765,9 @@
               "bulk_xml_archive",
               "gazette_xml",
               "json_portal",
-              "oecd_compendium"
+              "oecd_compendium",
+              "un_akn4un",
+              "un_treaties"
             ],
             "title": "Kind",
             "type": "string"
