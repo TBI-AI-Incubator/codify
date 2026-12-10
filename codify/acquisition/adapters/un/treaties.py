@@ -149,7 +149,7 @@ class UnTreatyAcquirer(BaseAcquirer):
 
     def __init__(self, adapter: SourceAdapter, *, client: httpx.AsyncClient | None = None) -> None:
         super().__init__(adapter, client=client)
-        self._client = client or make_polite_client(adapter)
+        self._client = client or make_polite_client(adapter, profile=self.politeness)
 
     async def _get(self, url: str) -> httpx.Response:
         resp = await self._client.get(url, follow_redirects=True)

@@ -102,6 +102,40 @@ def test_comparable_english_blocks_raise() -> None:
     assert err.value.blocks == [range(0, 2), range(3, 4)]
 
 
+_GARBLED = " ".join(["xqzvk wjhtp"] * 30)
+
+
+def test_the_cover_walk_is_bounded_to_two_short_pages() -> None:
+    texts = [_FR, _FR, "Fait a Geneve", "SIGNATURES A", "SIGNATURES B", _EN, _EN, _FR]
+    assert english_pages(texts).start == 3
+    assert english_pages([_FR, "SIGNATURES", _EN, _EN, _FR]).start == 1
+
+
+def test_garbled_pages_end_an_english_run() -> None:
+    texts = [_EN] * 3 + [_GARBLED] * 5 + ["I hereby certify this copy. " + _EN]
+    assert english_pages(texts) == range(0, 3)
+
+
+def test_a_short_closing_page_stays_but_the_next_title_does_not() -> None:
+    assert english_pages([_EN, _EN, "Done at Geneva", _FR]) == range(0, 3)
+    assert english_pages([_EN, _EN, "", "TITRE EN FRANCAIS", "", _FR]) == range(0, 3)
+
+
+def test_the_client_takes_the_acquirers_pace_when_the_config_sets_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: dict[str, object] = {}
+
+    def fake(adapter: object, **kwargs: object) -> httpx.AsyncClient:
+        seen.update(kwargs)
+        return httpx.AsyncClient()
+
+    monkeypatch.setattr("codify.acquisition.adapters.un.treaties.make_polite_client", fake)
+    UnTreatyAcquirer(SourceAdapter(kind="un_treaties", name="x", base_url=BASE))
+    profile = seen["profile"]
+    assert (profile.rate_limit_per_minute, profile.concurrency) == (30, 1)  # type: ignore[attr-defined]
+
+
 def test_roman_numerals() -> None:
     assert [roman_to_int(s) for s in ("IV", "XXVII", "XXIX", "XVIII")] == [4, 27, 29, 18]
 

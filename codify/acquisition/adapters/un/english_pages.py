@@ -25,6 +25,9 @@ _MIN_EVIDENCE = 8
 _COVER_CHARS = 120
 _BLANK_CHARS = 3
 DOMINANCE = 3
+_MAX_GARBLED = 2
+_MAX_COVER = 2
+_MAX_TRAILING = 2
 
 
 class EnglishBlockError(ValueError):
@@ -60,17 +63,29 @@ def _chars(text: str) -> int:
     return len("".join(text.split()))
 
 
+def _is_title(text: str) -> bool:
+    """A language's cover page: a short run of capitals, which a closing line is not."""
+    letters = [c for c in text if c.isalpha()]
+    return bool(letters) and sum(c.isupper() for c in letters) >= 0.7 * len(letters)
+
+
 def english_blocks(page_texts: Sequence[str]) -> list[range]:
-    """Runs of English pages; pages too short to classify may sit between English ones."""
+    """Runs of English pages; short pages may sit between English ones.
+
+    Another language, or `_MAX_GARBLED` unclassifiable pages with text in a row (a garbled
+    scan), ends a run.
+    """
     blocks: list[range] = []
     start: int | None = None
     last = -1
+    garbled = 0
     for i, text in enumerate(page_texts):
         label = _classify(text)
+        garbled = garbled + 1 if label == "unknown" and _chars(text) >= _COVER_CHARS else 0
         if label == "en":
             start = i if start is None else start
             last = i
-        elif label == "other" and start is not None:
+        elif start is not None and (label == "other" or garbled >= _MAX_GARBLED):
             blocks.append(range(start, last + 1))
             start = None
     if start is not None:
@@ -92,20 +107,24 @@ def english_pages(page_texts: Sequence[str]) -> range:
     if any(b is not main and len(main) < DOMINANCE * len(b) for b in blocks):
         raise AmbiguousEnglishBlocks(blocks)
     start, stop = main.start, main.stop
-    # A language's cover (a title and a blank page) precedes its text and is unclassifiable.
+    # The cover is at most the two short unclassifiable pages just before the text.
     while (
-        start > 0
+        main.start - start < _MAX_COVER
+        and start > 0
         and _classify(page_texts[start - 1]) == "unknown"
         and _chars(page_texts[start - 1]) < _COVER_CHARS
     ):
         start -= 1
     while start < main.start and _chars(page_texts[start]) < _BLANK_CHARS:
         start += 1
-    # Blank pages after the text close it; a page with text there opens the next language.
+    # Up to two short pages close the text (a blank, a "Done at" line); the next language's
+    # title page does not.
     while (
-        stop < len(page_texts)
+        stop - main.stop < _MAX_TRAILING
+        and stop < len(page_texts)
         and _classify(page_texts[stop]) == "unknown"
-        and _chars(page_texts[stop]) < _BLANK_CHARS
+        and _chars(page_texts[stop]) < _COVER_CHARS
+        and not _is_title(page_texts[stop])
     ):
         stop += 1
     return range(start, stop)
