@@ -183,6 +183,18 @@ def test_akn_bluebell_roundtrip_preserves_tables():
     assert table1 == table2, "table structure must round-trip byte-identical"
 
 
+def test_arabic_numeric_table_cells_survive_parse_and_reopen():
+    amounts = ["٨", "٤٢", "٣٧٥", "۹۰۲۸", "٢٬٧٥٠", "١٢٫٧٥", "٣٠٪"]
+    cells = "".join(f"      TC\n        {amount}\n" for amount in amounts)
+    bluebell = "ART ١ - الرسوم\n\n  TABLE\n    TR\n" + cells
+
+    for _ in range(2):
+        xml = parse_to_akn(bluebell, country="xz", doctype="act", number="1", language="ara")
+        parsed = etree.fromstring(xml.encode())
+        assert ["".join(cell.itertext()).strip() for cell in parsed.findall(".//{*}td")] == amounts
+        bluebell = akn_xml_to_bluebell(xml)
+
+
 def test_akn_bluebell_roundtrip_survives_an_adjacent_edit():
     """Editing a neighbouring provision (the source-pane workflow) and
     reparsing must leave an unrelated table's structure untouched."""

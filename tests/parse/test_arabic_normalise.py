@@ -394,6 +394,13 @@ class TestFusedNumbering:
         cleaned, _ = normalise_arabic_text(self._AR_HEADER + "42Formulating the plan.")
         assert "42. Formulating" in cleaned
 
+    def test_fused_arabic_words_keep_the_entire_list_number(self):
+        text = "١٢البند الأول\n۳۴مُدة الإيداع\n٣٥. الفصل التالي"
+        assert normalise_arabic_text(text) == (
+            "١٢. البند الأول\n۳۴. مُدة الإيداع\n٣٥. الفصل التالي",
+            2,
+        )
+
     def test_subarticle_marker_not_mangled(self):
         """`5A The Minister` is a legitimate subarticle marker; the
         trailing must be `[A-Z][a-z]` for the rewrite to fire."""
