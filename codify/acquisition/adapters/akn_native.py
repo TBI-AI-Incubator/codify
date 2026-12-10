@@ -27,6 +27,7 @@ import httpx
 import structlog
 from lxml import etree
 
+from codify.acquisition.adapters.legislation_gov_uk import regnal_calendar_years
 from codify.acquisition.base import (
     AcquiredDocument,
     Body,
@@ -156,6 +157,30 @@ def _official(url: str, expression: str | None) -> OfficialRef | None:
     return ref.model_copy(update={"edition_id": edition or date, "edition_date": date})
 
 
+def _matches_dated_expression(url: str, expression: str | None, work_uri: str | None) -> bool:
+    requested = urlparse(url)
+    named = urlparse(expression or "")
+    work_path, _, day = requested.path.rsplit("/", 1)[0].rpartition("/")
+    named_work, _, named_day = named.path.rpartition("/")
+    if named.hostname != requested.hostname or named_day != day:
+        return False
+    if named_work == work_path:
+        return True
+    alias = work_path.strip("/").split("/")
+    canonical = named_work.strip("/").split("/")
+    if len(alias) != 4 or len(canonical) != 3 or work_uri is None:
+        return False
+    token, year, number = canonical
+    return (
+        token == alias[0]
+        and number == alias[3]
+        and year.isascii()
+        and year.isdecimal()
+        and int(year) in regnal_calendar_years("/".join(alias[1:3]))
+        and expand_source_template("/{source_path}", work_uri) == named_work
+    )
+
+
 class AknNativeAcquirer:
     """Implements the Acquirer protocol without a fixed JURISDICTION."""
 
@@ -237,15 +262,11 @@ class AknNativeAcquirer:
         document_work, expression = _frbr_from_document(
             response.content, require_text=isinstance(ref.as_of, date)
         )
-        if isinstance(ref.as_of, date):
-            expected = urlparse(url)
-            named = urlparse(expression or "")
-            if (
-                named.hostname != expected.hostname
-                or named.path != expected.path.rsplit("/", 1)[0]
-                or _language_of(ref) != "eng"
-            ):
-                raise FileNotFoundError(f"{url} -> publisher did not identify the requested text")
+        if isinstance(ref.as_of, date) and (
+            _language_of(ref) != "eng"
+            or not _matches_dated_expression(url, expression, document_work)
+        ):
+            raise FileNotFoundError(f"{url} -> publisher did not identify the requested text")
         pdf = _pdf_only_alternative(response.content)
         if ref.extra.get("pdf_fallback") and (pdf is not None or _language_of(ref) != "eng"):
             # The text a document carries is English, so another language's is its PDF.

@@ -585,3 +585,22 @@ async def test_dated_expression_refuses_metadata_without_text() -> None:
     _, acquirer = _serving(_REGNAL_AKN.replace(b"/enacted", b"/1952-01-01"))
     with pytest.raises(FileNotFoundError, match="1952-01-01"):
         await acquirer.fetch(_ref(year=1951, number="48", as_of="1952-01-01"))
+
+
+@pytest.mark.parametrize("year", ["1951", "1971"])
+async def test_dated_regnal_path_accepts_only_its_calendar_years(year: str) -> None:
+    content = (
+        _REGNAL_AKN.replace(b"/enacted", b"/1952-01-01")
+        .replace(b"/1951/", f"/{year}/".encode())
+        .replace(b"</meta>", _WITH_BODY)
+    )
+    seen, acquirer = _serving(content)
+    ref = _ref(year=1951, number="48", as_of="1952-01-01")
+    ref = ref.model_copy(update={"extra": {"path": "ukpga/Geo6/14-15/48"}})
+    if year == "1951":
+        result = await acquirer.fetch(ref)
+        assert result.frbr_work_uri == "/akn/gb/act/ukpga/1951/48"
+    else:
+        with pytest.raises(FileNotFoundError, match="1952-01-01"):
+            await acquirer.fetch(ref)
+    assert seen == ["https://www.legislation.gov.uk/ukpga/Geo6/14-15/48/1952-01-01/data.akn"]
