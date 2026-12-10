@@ -121,7 +121,8 @@ def test_garbled_pages_end_an_english_run_and_the_cut_names_them() -> None:
 
 def test_an_unclassifiable_annex_is_kept_only_with_more_english_or_a_closing() -> None:
     annex = " ".join(["Item 14 Lot 9 Block"] * 12)
-    assert english_pages([_EN] * 6 + [annex, annex, _EN, _FR]) == range(0, 8)
+    # Annex pages inside the English text keep the English page after them.
+    assert english_pages([_EN] * 6 + [annex, annex, _EN, _FR]) == range(0, 9)
     assert english_pages([_EN] * 3 + [annex, "IN WITNESS WHEREOF", _FR]) == range(0, 5)
     with pytest.raises(UnclassifiedPageAfterEnglish) as err:
         english_pages([_EN] * 3 + [annex, _FR])

@@ -26,7 +26,6 @@ _MIN_EVIDENCE = 8
 _COVER_CHARS = 120
 _BLANK_CHARS = 3
 DOMINANCE = 3
-_MAX_GARBLED = 2
 _MAX_COVER = 2
 _MAX_UNCLASSIFIED = 2
 
@@ -82,8 +81,8 @@ def _is_cover(text: str) -> bool:
 def english_blocks(page_texts: Sequence[str]) -> list[range]:
     """Runs of English pages; short pages may sit between English ones.
 
-    Another language, or `_MAX_GARBLED` unclassifiable pages with text in a row (a garbled
-    scan), ends a run.
+    Another language, or more than `_MAX_UNCLASSIFIED` unclassifiable pages with text in a
+    row (a garbled scan), ends a run; fewer, followed by English, are an annex inside it.
     """
     blocks: list[range] = []
     start: int | None = None
@@ -95,7 +94,7 @@ def english_blocks(page_texts: Sequence[str]) -> list[range]:
         if label == "en":
             start = i if start is None else start
             last = i
-        elif start is not None and (label == "other" or garbled >= _MAX_GARBLED):
+        elif start is not None and (label == "other" or garbled > _MAX_UNCLASSIFIED):
             blocks.append(range(start, last + 1))
             start = None
     if start is not None:
