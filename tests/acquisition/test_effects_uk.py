@@ -20,6 +20,7 @@ from codify.acquisition.effects.uk import (
     narrows,
     parse_effects_csv,
     parse_inforce_feed,
+    version_dates,
 )
 
 _HEAD = (
@@ -388,3 +389,15 @@ async def test_an_adapter_that_does_not_override_the_batch_still_answers() -> No
     adapter = _Minimal()
     out = await adapter.fetch_many(["a/1", "b/2"])
     assert out == {"a/1": "a/1", "b/2": "b/2"}
+
+
+def test_version_dates_combine_period_starts_and_dated_effects() -> None:
+    content = b"""<akomaNtoso xmlns="http://docs.oasis-open.org/legaldocml/ns/akn/3.0">
+      <act><meta><lifecycle><eventRef eId="a" date="2000-03-01"/>
+      <eventRef eId="b" date="2000-04-01"/></lifecycle><temporalData>
+      <temporalGroup eId="period"><timeInterval start="#a"/></temporalGroup>
+      </temporalData></meta></act></akomaNtoso>"""
+    assert version_dates(content, [None, date(2000, 3, 1), date(1999, 1, 1)]) == [
+        date(1999, 1, 1),
+        date(2000, 3, 1),
+    ]

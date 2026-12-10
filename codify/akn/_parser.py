@@ -541,7 +541,7 @@ def _inner_xml_or_text(el: etree._Element) -> str:
     return (el.text or "").strip()
 
 
-def _force_periods(meta: etree._Element) -> dict[str, date]:
+def temporal_group_starts(meta: etree._Element) -> dict[str, date]:
     """Start date of each temporal group, read through the event its interval names."""
     events = {
         e.get("eId"): (e.get("date") or "")[:10]
@@ -568,7 +568,7 @@ def _extract_analysis(meta: etree._Element) -> list[TextualMod]:
     if analysis is None:
         return []
     out: list[TextualMod] = []
-    periods = _force_periods(meta)
+    periods = temporal_group_starts(meta)
     for container_name in ("passiveModifications", "activeModifications"):
         container = _akn_child(analysis, container_name)
         if container is None:

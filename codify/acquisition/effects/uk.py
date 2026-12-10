@@ -11,6 +11,7 @@ from __future__ import annotations
 import csv
 import io
 import re
+from collections.abc import Iterable
 from datetime import date
 from typing import Literal
 
@@ -18,6 +19,8 @@ import httpx
 from lxml import etree
 
 from codify.acquisition.effects.types import FeedEffect, FeedResult, FeedTruncated
+from codify.akn._parser import temporal_group_starts
+from codify.akn._schema import AKN_NS, parse_xml
 from codify.frbr import UK_TYPE_TOKENS, parse_source_ref
 
 BASE_HOST = "https://www.legislation.gov.uk"
@@ -332,3 +335,12 @@ def provision_eid(raw: str) -> str | None:
         unit = _UNITS[m.group("unit").lower()]
         return f"{unit}-{_chain(m.group('num'), m.group('subs'))}"
     return None
+
+
+def version_dates(content: bytes, effect_dates: Iterable[date | None]) -> list[date]:
+    """Candidate versions from one work's AKN temporal groups and dated effects."""
+    meta = parse_xml(content).find(f"./{{{AKN_NS}}}*/{{{AKN_NS}}}meta")
+    dates = {day for day in effect_dates if day is not None}
+    if meta is not None:
+        dates.update(temporal_group_starts(meta).values())
+    return sorted(dates)

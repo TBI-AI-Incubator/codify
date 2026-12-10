@@ -552,3 +552,36 @@ async def test_a_pdf_that_redirects_forever_is_not_taken() -> None:
     acquirer = AknNativeAcquirer("gb", _adapter(), client=_client(httpx.MockTransport(handler)))
     with pytest.raises(FileNotFoundError, match="too many redirects"):
         await acquirer.fetch(_fallback_ref())
+
+
+async def test_dated_expression_uses_its_own_url() -> None:
+    document = _REGNAL_AKN.replace(b"/enacted", b"/1952-01-01")
+    seen, acquirer = _serving(document.replace(b"</meta>", _WITH_BODY))
+    await acquirer.fetch(_ref(year=1951, number="48", as_of="1952-01-01"))
+    assert seen == ["https://www.legislation.gov.uk/ukpga/1951/48/1952-01-01/data.akn"]
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        _REGNAL_AKN.replace(b"/enacted", b"/1952-01-02").replace(b"</meta>", _WITH_BODY),
+        _REGNAL_AKN.replace(b"/enacted", b"/1952-01-01")
+        .replace(b"/48", b"/49")
+        .replace(b"</meta>", _WITH_BODY),
+        b"<unknown/>",
+        _stub_naming(_ENGLISH),
+    ],
+)
+async def test_dated_expression_refuses_unverified_text(content: bytes) -> None:
+    seen, acquirer = _serving(content)
+    ref = _ref(year=1951, number="48", as_of="1952-01-01")
+    ref = ref.model_copy(update={"extra": {"pdf_fallback": "1"}})
+    with pytest.raises(FileNotFoundError, match="1952-01-01"):
+        await acquirer.fetch(ref)
+    assert len(seen) == 1
+
+
+async def test_dated_expression_refuses_metadata_without_text() -> None:
+    _, acquirer = _serving(_REGNAL_AKN.replace(b"/enacted", b"/1952-01-01"))
+    with pytest.raises(FileNotFoundError, match="1952-01-01"):
+        await acquirer.fetch(_ref(year=1951, number="48", as_of="1952-01-01"))
