@@ -59,6 +59,7 @@ async def _save(
     number: str,
     on: str,
     *,
+    uri_version: str | None = None,
     body: str = "Body text.",
     language: str = "eng",
     parent: uuid.UUID | None = None,
@@ -76,7 +77,7 @@ async def _save(
     doc = doc.model_copy(
         update={
             "expression_date": date.fromisoformat(on),
-            "frbr_expression_uri": f"{doc.frbr_work_uri}/{language}@{on}",
+            "frbr_expression_uri": f"{doc.frbr_work_uri}/{language}@{uri_version or on}",
         }
     )
     return await save_document(

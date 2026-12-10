@@ -550,3 +550,9 @@ def expression_uri_date(uri: str | None) -> str | None:
     """
     value = expression_uri_version(uri)
     return value[:10] if value else None
+
+
+def wording_date(expression_uri: str | None, expression_date: date) -> date:
+    """Return the date named by the expression URI, falling back to the stored date."""
+    value = expression_uri_date(expression_uri)
+    return date.fromisoformat(value) if value else expression_date

@@ -6,7 +6,7 @@ import copy
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import UTC, date, datetime
 from types import EllipsisType
 from typing import Any
 
@@ -20,6 +20,7 @@ from sqlalchemy.orm import defer
 
 from codify.akn._schema import AKN_NS, document_element
 from codify.akn.elements import ElementBase
+from codify.frbr import expression_uri_version, wording_date
 from codify.storage.models import Jurisdiction, Law, Version
 from codify.storage.schema_gate import gate_akn
 
@@ -83,6 +84,7 @@ def current_version_sql(
     as_at: str = "CURRENT_DATE",
     language: bool = False,
     provision_filter: str = "",
+    earliest_future: bool = False,
 ) -> str:
     """Select the version in force for a law. Arguments are trusted SQL fragments."""
     languages = f"c.language = {_base_language_sql(law)}"
@@ -95,11 +97,16 @@ def current_version_sql(
         if provision_filter
         else ""
     )
+    future = (
+        f"CASE WHEN c.expression_date > {as_at} THEN c.expression_date END,"
+        if earliest_future
+        else ""
+    )
     cutoff = "" if allow_future else f"AND c.expression_date <= {as_at}"
     return f"""(SELECT c.id FROM versions c
         WHERE c.law_id = {law} AND {languages} {cutoff} {held}
         ORDER BY (c.expression_date <= {as_at}) DESC,
-                 {preference}
+                 {future} {preference}
                  CASE WHEN c.expression_date <= {as_at} THEN c.expression_date END DESC,
                  c.expression_date, c.ingested_at DESC, c.expression_uri DESC, c.id DESC
         LIMIT 1)"""  # noqa: S608
@@ -134,11 +141,45 @@ async def version_as_at(
     law_id: uuid.UUID,
     as_at: date,
     language: str | None = None,
+    *,
+    strict: bool = False,
+    allow_future: bool = False,
 ) -> Version | None:
-    """Latest stored expression on or before `as_at`, preferring `language` and
-    otherwise using the law's base language. A future expression is never used."""
+    """Resolve stored text by column date, or by URI wording date without future text if strict."""
+    if strict:
+        candidates = await session.execute(
+            text(
+                f"""SELECT id, language, expression_uri, expression_date FROM versions
+                    WHERE law_id = :law_id
+                      AND (language = {_base_language_sql(":law_id")} OR language = :language)
+                    ORDER BY ingested_at DESC, expression_uri DESC, id DESC"""  # noqa: S608
+            ),
+            {"law_id": law_id, "language": language},
+        )
+        best: tuple[bool, date, bool, datetime] | None = None
+        winner_id: uuid.UUID | None = None
+        for row in candidates:
+            day = wording_date(row.expression_uri, row.expression_date)
+            if day > as_at:
+                continue
+            value = expression_uri_version(row.expression_uri)
+            timestamp = datetime.fromisoformat(value) if value and "T" in value else None
+            rank = (
+                row.language == language,
+                day,
+                timestamp is not None,
+                timestamp or datetime.min.replace(tzinfo=UTC),
+            )
+            if best is None or rank > best:
+                best, winner_id = rank, row.id
+        return await get_version(session, winner_id) if winner_id is not None else None
+
     winner = current_version_sql(
-        ":law_id", allow_future=False, as_at=":as_at", language=bool(language)
+        ":law_id",
+        allow_future=allow_future,
+        as_at=":as_at",
+        language=bool(language),
+        earliest_future=allow_future,
     )
     stmt = select(Version).where(Version.id == text(winner))
     params: dict[str, Any] = {"law_id": law_id, "as_at": as_at}
@@ -148,9 +189,17 @@ async def version_as_at(
 
 
 async def version_state_as_at(
-    session: AsyncSession, law_id: uuid.UUID, as_at: date, language: str | None = None
+    session: AsyncSession,
+    law_id: uuid.UUID,
+    as_at: date,
+    language: str | None = None,
+    *,
+    exact_language: bool = False,
+    publisher_text_only: bool = True,
 ) -> RowMapping | Version | None:
     """Read the publisher window, or use stored versions when the law has no dated history."""
+    if exact_language and not language:
+        raise ValueError("exact_language requires a language")
     result = await session.execute(
         text(
             f"""
@@ -161,28 +210,38 @@ async def version_state_as_at(
                 SELECT {_base_language_sql(":law_id")} AS language
             ), texts AS NOT MATERIALIZED (
                 SELECT spans.* FROM spans CROSS JOIN base
-                WHERE variant = '' AND derivation = 'publisher_text'
-                AND akn_xml IS NOT NULL
-                AND (base.language IS NULL OR spans.language IN (base.language, :language))
+                WHERE variant = ''
+                AND (NOT :publisher_text_only OR
+                     (derivation = 'publisher_text' AND akn_xml IS NOT NULL))
+                AND (spans.language = :language OR (NOT :exact_language
+                    AND (base.language IS NULL OR spans.language = base.language)))
             )
-            SELECT chosen.*, (SELECT max(valid_to) FROM texts WHERE valid_to <= :on_date)
-                    AS previous_valid_to,
-                (SELECT min(valid_from) FROM texts WHERE valid_from > :on_date) AS next_valid_from
+            SELECT chosen.*, (SELECT max(valid_to) FROM texts
+                    WHERE akn_xml IS NOT NULL AND valid_to <= :on_date) AS previous_valid_to,
+                (SELECT min(valid_from) FROM texts
+                    WHERE akn_xml IS NOT NULL AND valid_from > :on_date) AS next_valid_from
             FROM (SELECT 1 WHERE EXISTS (SELECT FROM spans)) present
             LEFT JOIN LATERAL (
-                SELECT language, valid_from, valid_to, source_ref, official, akn_xml, version_id
+                SELECT texts.*
                 FROM texts WHERE valid_from <= :on_date
                     AND (valid_to IS NULL OR valid_to > :on_date)
                 ORDER BY (language = :language) DESC, language, valid_from DESC, work_id LIMIT 1
             ) chosen ON true
             """  # noqa: S608
         ),
-        {"law_id": law_id, "language": language, "on_date": as_at},
+        {
+            "law_id": law_id,
+            "language": language,
+            "on_date": as_at,
+            "publisher_text_only": publisher_text_only,
+            "exact_language": exact_language,
+        },
     )
     dated = result.mappings().one_or_none()
     if dated is not None:
         return dated
-    return await version_as_at(session, law_id, as_at, language)
+    stored = await version_as_at(session, law_id, as_at, language)
+    return None if exact_language and stored and stored.language != language else stored
 
 
 async def version_lineage(session: AsyncSession, version_id: uuid.UUID) -> list[Version]:
@@ -838,6 +897,7 @@ __all__ = [
     "latest_versions_global",
     "list_versions",
     "version_as_at",
+    "version_state_as_at",
     "mark_version_acquis_chapter",
     "mark_version_embedded",
     "scope_filter",

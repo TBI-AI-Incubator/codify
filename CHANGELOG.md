@@ -5,6 +5,11 @@ the launch tag.
 
 ## Unreleased
 
+- Library callers can resolve exact-language history windows, inspect explicit
+  gaps and select stored versions by URI wording date. MCP point-in-time
+  behaviour is unchanged. It serves dated publisher text with language fallback
+  and uses stored expression dates for laws without dated history.
+
 Breaks:
 
 - The `ratio` in an `ingest-one` bundle's `coverage.json` is `null`, not the lowest of

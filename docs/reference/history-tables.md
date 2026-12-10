@@ -64,3 +64,21 @@ built = build_work(work_id, jurisdiction_id, texts, now=now, previous=previous)
 | --- | --- |
 | The six tables and the builder | **Available** |
 | Loading publisher texts, reading a change feed, a refresh step | **Not in the core** |
+
+## Read the text on a date
+
+`codify.storage.version_state_as_at(session, law_id, as_at, language=None)` first
+looks for a dated window. By default it serves publisher text, with base-language
+fallback. Pass `exact_language=True` with a language to require a match. Pass
+`publisher_text_only=False` to include other derivations and explicit gap rows
+with their `gap_reason`, including `repealed`. The result includes the previous
+text end and next text start for the eligible languages. A law with no dated
+history uses the stored version lookup.
+
+`codify.storage.version_as_at` uses stored expression dates by default. Pass
+`allow_future=True` to permit the earliest future expression if no earlier text exists.
+With `strict=True`, the URI wording date sets the cutoff, future texts are
+excluded and same-day timestamps are compared as instants. Remaining ties prefer
+the latest ingestion, then the greatest expression URI and version ID.
+`codify.frbr.wording_date(expression_uri, expression_date)` returns the date
+named by the URI, falling back to the supplied date.
