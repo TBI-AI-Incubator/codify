@@ -275,7 +275,18 @@ async def publisher_effects_on_date(
     stmt = (
         select(AmendmentEffect)
         .where(
-            AmendmentEffect.work_uri == work_uri,
+            AmendmentEffect.publisher_effect_id.is_not(None),
+            or_(
+                AmendmentEffect.work_uri == work_uri,
+                and_(
+                    AmendmentEffect.work_uri.is_(None),
+                    or_(
+                        AmendmentEffect.target_frbr_uri == work_uri,
+                        AmendmentEffect.target_frbr_uri.startswith(work_uri + "/", autoescape=True),
+                        AmendmentEffect.target_frbr_uri.startswith(work_uri + "#", autoescape=True),
+                    ),
+                ),
+            ),
             or_(
                 AmendmentEffect.in_force_date == on_date,
                 AmendmentEffect.publisher_dates.op("@>")(

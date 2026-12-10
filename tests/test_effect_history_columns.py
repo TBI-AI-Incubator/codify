@@ -28,7 +28,8 @@ def test_publisher_history_columns_are_optional() -> None:
 
 
 @pytest.mark.integration
-async def test_date_lookup_uses_the_affected_work() -> None:
+@pytest.mark.parametrize("legacy_target", [None, "", "#art_1", "/eng@2020-01-01/main#art_1"])
+async def test_date_lookup_uses_the_affected_work(legacy_target: str | None) -> None:
     engine = create_async_engine(postgres_url())
     try:
         async with AsyncSession(engine) as session:
@@ -46,12 +47,15 @@ async def test_date_lookup_uses_the_affected_work() -> None:
             row = AmendmentEffect(
                 version_id=version,
                 source_akn_wid="art_1",
-                target_frbr_uri=work,
-                work_uri=work,
+                target_frbr_uri=work + (legacy_target or ""),
+                work_uri=work if legacy_target is None else None,
                 akn_action="insertion",
                 akn_category="textual",
                 publisher_effect_id="example",
-                publisher_dates={"InForce": [{"Date": "2022-05-01"}]},
+                publisher_dates={"InForce": [{"Date": "2022-05-01"}]}
+                if legacy_target is None
+                else None,
+                in_force_date=date(2022, 5, 1) if legacy_target is not None else None,
             )
             session.add(row)
             await session.flush()
