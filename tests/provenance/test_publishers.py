@@ -139,6 +139,13 @@ def test_every_builder_has_a_flag() -> None:
             "en",
             None,
         ),
+        (
+            "https://treaties.un.org/Pages/ViewDetails.aspx?src=TREATY&mtdsg_no=XXVII-7-d&chapter=27&clang=_en",
+            "un-treaty-collection",
+            "XXVII-7-d",
+            "en",
+            None,
+        ),
         ("https://docs.un.org/fr/A/RES/86/40%20B", "un-documents", "A/RES/86/40 B", "fr", None),
         ("https://undocs.org/en/A/RES/ES-14/3", "un-documents", "A/RES/ES-14/3", "en", None),
         ("https://docs.un.org/en/A/RES/86/40b", "un-documents", "A/RES/86/40 B", "en", None),
@@ -477,3 +484,11 @@ def test_an_ocs_page_can_be_built_from_the_work_level_timeline_alone(
     assert ocs.act_url("abc") == expected
     assert ocs.current_url("abc") == expected
     assert ocs.page_url("abc") == (expected, "act")
+
+
+def test_a_un_treaty_page_is_built_from_its_chapter_numeral() -> None:
+    page = PUBLISHERS["un-treaty-collection"].page_url("XXVII-7-d")
+    assert page is not None and page[0].endswith("mtdsg_no=XXVII-7-d&chapter=27&clang=_en")
+    assert (
+        PUBLISHERS["un-treaty-collection"].page_url("IV-4", None)[0].endswith("chapter=4&clang=_en")
+    )  # type: ignore[index]

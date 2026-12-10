@@ -182,6 +182,16 @@ class UnTreatyAcquirer(BaseAcquirer):
                 return fields
         raise UnTreatyMissing(mtdsg)
 
+    async def ids(self) -> list[str]:
+        """Every treaty id the 29 chapter lists name, in list order, without status reads."""
+        seen: dict[str, None] = {}
+        for chapter in CHAPTERS:
+            page = await self._get(
+                f"{self._base}/Pages/Treaties.aspx?id={chapter}&subid=A&clang=_en"
+            )
+            seen.update(dict.fromkeys(chapter_ids(page.text)))
+        return list(seen)
+
     async def discover(self, query: DiscoveryQuery) -> AsyncIterator[DocumentRef]:
         """Every treaty id in the 29 chapter lists, each with its status record; `limit` caps it.
 
@@ -249,6 +259,8 @@ class UnTreatyAcquirer(BaseAcquirer):
             bodies=[Body(content=english, media_type="application/pdf", language="eng")],
             frbr_work_uri=build_frbr_work_uri(self.JURISDICTION, "treaty", year, number),
             licence="un_attribution",
+            # Certified copies are scans whose text layer is too unreliable to structure from.
+            ocr_required=True,
             upstream_metadata={"mtdsg_no": mtdsg, "place": place, **fields, **stats},
             official=OfficialRef(
                 publisher="un-treaty-collection",

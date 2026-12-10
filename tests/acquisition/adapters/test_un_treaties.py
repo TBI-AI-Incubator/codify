@@ -256,3 +256,17 @@ async def test_fetch_without_a_certified_text_link_raises() -> None:
     ref = DocumentRef(jurisdiction_code="un", doctype="treaty", year=1966, number="iv-4")
     with pytest.raises(UnTreatyMissing):
         await acquirer.fetch(ref)
+
+
+@pytest.mark.asyncio
+async def test_ids_lists_the_chapters_without_reading_status() -> None:
+    assert await _acquirer().ids() == ["IV-4", "XXVII-7-d"]
+
+
+@pytest.mark.asyncio
+async def test_fetch_asks_for_every_page_to_be_read_by_vision() -> None:
+    ref = DocumentRef(jurisdiction_code="un", doctype="treaty", year=0, number="iv-4")
+    doc = await _acquirer().fetch(ref)
+    assert doc.ocr_required is True
+    assert doc.ref.year == 1966
+    assert doc.official is not None and doc.official.work_id == "IV-4"

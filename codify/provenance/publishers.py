@@ -116,6 +116,7 @@ PATTERN_VERIFIED: dict[str, bool] = {
     "eur-lex.fragment": True,
     "oecd-compendium.act": True,
     "oecd-compendium.edition": True,
+    "un-treaty-collection.act": True,
     "un-documents.act": True,
     "un-documents.edition": True,
     "zakon-rada.act": True,
@@ -290,6 +291,29 @@ def _un_docs_parse(u: SplitResult) -> ParsedUrl | None:
     return ParsedUrl("un-documents", work, m[1].lower(), None, (work,))
 
 
+# UN Treaty Collection
+
+_UN_TREATIES = "https://treaties.un.org"
+_ROMAN = {"I": 1, "V": 5, "X": 10, "L": 50}
+
+
+def _un_treaty_url(work_id: str) -> str:
+    numeral = work_id.split("-")[0].upper()
+    values = [_ROMAN[c] for c in numeral]
+    chapter = sum(-v if v < n else v for v, n in zip(values, [*values[1:], 0], strict=True))
+    return (
+        f"{_UN_TREATIES}/Pages/ViewDetails.aspx?src=TREATY&mtdsg_no={work_id}"
+        f"&chapter={chapter}&clang=_en"
+    )
+
+
+def _un_treaty_parse(u: SplitResult) -> ParsedUrl | None:
+    if u.path.lower() != "/pages/viewdetails.aspx":
+        return None
+    ids = parse_qs(u.query).get("mtdsg_no")
+    return ParsedUrl("un-treaty-collection", ids[0], "en", None, (ids[0],)) if ids else None
+
+
 # Verkhovna Rada
 
 _RADA = "https://zakon.rada.gov.ua"
@@ -443,6 +467,13 @@ def _build() -> tuple[Publisher, ...]:
             edition=lambda w, e: _oecd_url(w, e),
         ),
         Publisher(
+            "un-treaty-collection",
+            "UN Treaty Collection",
+            ("treaties.un.org",),
+            _un_treaty_parse,
+            act=lambda w, e: _un_treaty_url(w),
+        ),
+        Publisher(
             "un-documents",
             "UN Official Document System",
             ("docs.un.org", "undocs.org", "documents.un.org"),
@@ -529,7 +560,7 @@ ADAPTER_PUBLISHERS: dict[str, str | None] = {
     "UnGaResolutionsAcquirer": "un-documents",
     "ParagrafAcquirer": None,
     "QbzAcquirer": "qbz",
-    "UnTreatyAcquirer": None,
+    "UnTreatyAcquirer": "un-treaty-collection",
     "ZakonRadaAcquirer": "zakon-rada",
 }
 
