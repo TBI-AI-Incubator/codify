@@ -87,10 +87,11 @@ def _version_candidates_sql(law: str, language: bool, provision_filter: str, nam
             f"AND {provision_filter})"
         )
     if named:
-        eligible = (
-            f"(({eligible}) OR (c.id = :named_id AND EXISTS "
-            "(SELECT FROM sections s WHERE s.version_id = c.id)))"
+        has_content = (
+            "EXISTS (SELECT FROM sections s WHERE s.version_id = c.id) OR "
+            "EXISTS (SELECT FROM provisions p WHERE p.version_id = c.id)"
         )
+        eligible = f"(({eligible}) OR (c.id = :named_id AND ({has_content})))"
     return eligible
 
 
@@ -146,7 +147,7 @@ async def latest_version_for_law(
 _VERSION_LINEAGE_DEPTH = 100
 
 
-async def version_as_at(
+async def version_id_as_at(
     session: AsyncSession,
     law_id: uuid.UUID,
     as_at: date,
@@ -156,8 +157,8 @@ async def version_as_at(
     allow_future: bool = False,
     require_provisions: bool = False,
     named_id: uuid.UUID | None = None,
-) -> Version | None:
-    """Resolve a stored expression by column date or, in strict mode, URI wording date."""
+) -> uuid.UUID | None:
+    """Return the selected expression ID using version metadata alone."""
     provision_filter = "TRUE" if require_provisions else ""
     params: dict[str, Any] = {"law_id": law_id}
     if language:
@@ -197,7 +198,7 @@ async def version_as_at(
                 future = (day, instant)
                 if best_future is None or future < best_future:
                     best_future, winner_id = future, row.id
-        return await get_version(session, winner_id) if winner_id is not None else None
+        return winner_id
 
     winner = current_version_sql(
         ":law_id",
@@ -208,9 +209,34 @@ async def version_as_at(
         provision_filter=provision_filter,
         named=named_id is not None,
     )
-    stmt = select(Version).where(Version.id == text(winner))
+    stmt = select(Version.id).where(Version.id == text(winner))
     params["as_at"] = as_at
     return (await session.execute(stmt, params)).scalar_one_or_none()
+
+
+async def version_as_at(
+    session: AsyncSession,
+    law_id: uuid.UUID,
+    as_at: date,
+    language: str | None = None,
+    *,
+    strict: bool = False,
+    allow_future: bool = False,
+    require_provisions: bool = False,
+    named_id: uuid.UUID | None = None,
+) -> Version | None:
+    """Resolve a stored expression by column date or, in strict mode, URI wording date."""
+    winner_id = await version_id_as_at(
+        session,
+        law_id,
+        as_at,
+        language,
+        strict=strict,
+        allow_future=allow_future,
+        require_provisions=require_provisions,
+        named_id=named_id,
+    )
+    return await get_version(session, winner_id) if winner_id is not None else None
 
 
 async def version_state_as_at(
@@ -922,6 +948,7 @@ __all__ = [
     "latest_versions_global",
     "list_versions",
     "version_as_at",
+    "version_id_as_at",
     "version_state_as_at",
     "mark_version_acquis_chapter",
     "mark_version_embedded",

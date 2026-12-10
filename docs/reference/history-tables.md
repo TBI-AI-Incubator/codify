@@ -87,7 +87,9 @@ the latest ingestion, then the greatest expression URI and version ID.
 
 In either mode, `require_provisions=True` limits ordinary candidates to versions
 holding provisions. Pass `named_id` to also consider that version of the same law
-if it holds sections, regardless of language or provisions.
+if it holds sections or provisions, regardless of language.
+`codify.storage.version_id_as_at` takes the same arguments and returns the
+selected version ID, or `None`, without loading the document body.
 
 `codify.frbr.wording_date(expression_uri, expression_date)` returns the date
 named by the URI, falling back to the supplied date.

@@ -7,6 +7,7 @@ import pytest
 from sqlalchemy import RowMapping, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from codify.storage import version_id_as_at
 from codify.storage.models import Version
 from codify.storage.versions import version_as_at, version_state_as_at
 from tests.storage.test_current_versions import _save
@@ -46,6 +47,7 @@ async def test_strict_wording_date_and_timestamp(session: AsyncSession) -> None:
     earlier = await _save(
         session, "xa", number, "2019-01-01", uri_version="2020-01-01T13:00:00+02:00"
     )
+    await _save(session, "xa", number, "2021-01-01", uri_version="2020-01-01T11:30:00Z")
     original = await session.get(Version, later)
     assert original is not None
     law = original.law_id
@@ -134,6 +136,28 @@ async def test_eligible_provisions_or_named_sections(session: AsyncSession, stri
         named_id=translation,
     )
     assert selected is not None and selected.id == original_id
+
+
+@pytest.mark.parametrize("strict", [True, False])
+async def test_named_translation_with_only_provisions(session: AsyncSession, strict: bool) -> None:
+    number = uuid.uuid4().hex
+    base = await _save(session, "xa", number, "2020-01-01")
+    translation = await _save(session, "xa", number, "2021-01-01", language="fra", parent=base)
+    await session.execute(
+        text("UPDATE provisions SET section_id = NULL WHERE version_id = :id"), {"id": translation}
+    )
+    await session.execute(text("DELETE FROM sections WHERE version_id = :id"), {"id": translation})
+    original = await session.get(Version, base)
+    assert original is not None
+    selected_id = await version_id_as_at(
+        session,
+        original.law_id,
+        date(2021, 1, 1),
+        strict=strict,
+        require_provisions=True,
+        named_id=translation,
+    )
+    assert selected_id == translation
 
 
 async def test_exact_language_without_matching_stored_text(session: AsyncSession) -> None:
