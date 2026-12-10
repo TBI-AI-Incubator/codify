@@ -266,6 +266,24 @@ def _atom_effect(node: etree._Element) -> FeedEffect:
         narrowed=narrows(raw_type),
         prospective=any(_truthy(t.get("Prospective", "")) for t in timings),
         affected_target=target,
+        extent={
+            key: node.attrib[key]
+            for key in (
+                "AffectedExtent",
+                "AffectingEffectsExtent",
+                "AffectingTerritorialApplication",
+            )
+            if key in node.attrib
+        }
+        or None,
+        publisher_dates={
+            **{
+                key: value
+                for key, value in node.attrib.items()
+                if key == "Created" or key.endswith(("Date", "Modified"))
+            },
+            "InForce": [dict(entry.attrib) for entry in timings],
+        },
     )
 
 

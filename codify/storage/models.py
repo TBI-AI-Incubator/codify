@@ -630,6 +630,16 @@ class AmendmentEffect(SQLModel, table=True):
     #: The publisher's own id for this effect, where a feed supplied one. The
     #: key a re-read updates against; null for effects a document declared.
     publisher_effect_id: str | None = Field(default=None, sa_column=Column(Text))
+    work_uri: str | None = Field(default=None, sa_column=Column(Text))
+    extent: dict[str, str] | None = Field(default=None, sa_column=Column(JSONB(none_as_null=True)))
+    prospective: bool | None = Field(default=None, sa_column=Column(Boolean))
+    raw_type: str | None = Field(default=None, sa_column=Column(Text))
+    publisher_dates: dict[str, Any] | None = Field(
+        default=None, sa_column=Column(JSONB(none_as_null=True))
+    )
+    affected_target: dict[str, Any] | None = Field(
+        default=None, sa_column=Column(JSONB(none_as_null=True))
+    )
     created_at: datetime = ts_now()
 
 
