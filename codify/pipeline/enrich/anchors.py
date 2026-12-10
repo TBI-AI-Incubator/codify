@@ -1766,6 +1766,8 @@ def _dotted_marker_prefixes(country: str) -> tuple[str, ...]:
     )
 
 
+_UNNUMBERED_ANNEX_PASS = "unnumbered_annex"  # noqa: S105, pass name, not a credential
+
 # A contents entry ends in a dotted leader and a page number, or is a line of dots alone when the
 # extraction lost the number.
 _LEADER_PAGE_RE = re.compile(r"(?:\.{4,}[ \t]*\d{1,4}|^\.{10,})[ \t]*$")
@@ -1791,18 +1793,21 @@ def _drop_contents_annex_entries(
         return anchors
 
     def leader_below(start: int) -> bool:
-        stop = text.find("\n", start)
+        # Walk newline offsets: only the lines inspected are copied out of the text.
+        pos = text.find("\n", start)
         seen = 0
-        for line in text[len(text) if stop == -1 else stop :].split("\n"):
-            line = line.strip()
+        while pos != -1 and seen < _LEADER_LOOKAHEAD:
+            end = text.find("\n", pos + 1)
+            line = text[pos + 1 : len(text) if end == -1 else end].strip()
+            pos = end
             if not line:
                 continue
             seen += 1
-            if _CONTENTS_WORD_RE.search(line):
-                return False
+            # A leader settles it before the Contents stop: a wrapped title such as
+            # "CONTENT OF THE APPLICATION ........ 128" says Content and is still an entry.
             if _LEADER_PAGE_RE.search(line):
                 return True
-            if seen >= _LEADER_LOOKAHEAD:
+            if _CONTENTS_WORD_RE.search(line):
                 return False
         return False
 
@@ -1815,7 +1820,7 @@ def _drop_contents_annex_entries(
     return [
         a
         for a in anchors
-        if not (a.kind == "schedule" and a.source_pass == "unnumbered_annex" and is_entry(a))
+        if not (a.kind == "schedule" and a.source_pass == _UNNUMBERED_ANNEX_PASS and is_entry(a))
     ]
 
 
@@ -1849,7 +1854,7 @@ def _drop_annex_cross_references(
     ordered = sorted(anchors, key=lambda a: a.char_offset)
     dropped: set[int] = set()
     for i, a in enumerate(ordered):
-        if a.kind != "schedule" or a.source_pass != "unnumbered_annex":
+        if a.kind != "schedule" or a.source_pass != _UNNUMBERED_ANNEX_PASS:
             continue
         if firm and a.matched_text.startswith(firm):
             continue

@@ -138,6 +138,16 @@ QA 1.1 Scope of the agreement.
 QA 1.2 Duration of the agreement.
 """
 
+# A wrapped title that happens to say "content" is still an entry: the leader decides.
+CONTENTS_TITLE_SAYS_CONTENT = """QA 1.1 Scope of the agreement ........ 2
+QA 1.2 Duration of the agreement ........ 3
+ANNEX B – REQUIRED
+CONTENT OF THE APPLICATION ........ 128
+
+QA 1.1 Scope of the agreement.
+QA 1.2 Duration of the agreement.
+"""
+
 # An annex that opens with its own index is an annex.
 ANNEX_WITH_INDEX = """QA 1.1 Scope of the agreement.
 QA 1.2 Duration of the agreement.
@@ -169,8 +179,14 @@ def test_an_annex_after_the_last_clause_is_kept() -> None:
 
 @pytest.mark.parametrize(
     "text",
-    [CONTENTS_OWN_LINE, CONTENTS_WRAPPED, CONTENTS_SPLIT, CONTENTS_DOTS_ONLY],
-    ids=["own", "wrapped", "split", "dots_only"],
+    [
+        CONTENTS_OWN_LINE,
+        CONTENTS_WRAPPED,
+        CONTENTS_SPLIT,
+        CONTENTS_DOTS_ONLY,
+        CONTENTS_TITLE_SAYS_CONTENT,
+    ],
+    ids=["own", "wrapped", "split", "dots_only", "title_says_content"],
 )
 def test_a_contents_entry_is_not_an_annex(text: str) -> None:
     assert _annexes(text) == []
