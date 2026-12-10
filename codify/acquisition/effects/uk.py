@@ -422,11 +422,33 @@ async def version_dates(client: httpx.AsyncClient, work_uri: str) -> list[date]:
         raise ValueError(f"not a UK work URI: {work_uri}")
     work_url = f"{BASE_HOST}/{path}"
     response = await client.get(f"{work_url}/contents/data.xml")
+    if response.status_code == 300:
+        raise ValueError(f"ambiguous UK citation {work_uri}: the publisher requires a session")
     response.raise_for_status()
     root = parse_xml(response.content)
     metadata = root.find("ukm:Metadata", _NS)
+    token, year, number = path.split("/")
+    final_url = str(response.url)
+    alias = re.fullmatch(
+        rf"{re.escape(BASE_HOST)}/{re.escape(token)}/[A-Za-z0-9]+/[0-9-]+/{re.escape(number)}"
+        r"/contents/data\.xml",
+        final_url,
+    )
+    if metadata is None:
+        raise ValueError(f"publisher did not identify contents metadata for {work_uri}")
+    if alias:
+        primary = metadata.find("ukm:PrimaryMetadata", _NS)
+        if (
+            primary is None
+            or (calendar := primary.find("ukm:Year", _NS)) is None
+            or calendar.get("Value") != year
+            or (chapter := primary.find("ukm:Number", _NS)) is None
+            or chapter.get("Value") != number
+        ):
+            raise ValueError(f"publisher did not identify contents metadata for {work_uri}")
+        work_url = final_url.removesuffix("/contents/data.xml")
     work_urls = (work_url, work_url.replace("https://", "http://", 1))
-    if metadata is None or root.get("DocumentURI") not in work_urls:
+    if root.get("DocumentURI") not in work_urls:
         raise ValueError(f"publisher did not identify contents metadata for {work_uri}")
     dates: set[date] = set()
     for link in metadata.findall(
