@@ -15,7 +15,7 @@
     "zho",
     "rus"
   ],
-  "authoritative_language": "eng",
+  "authoritative_language": null,
   "members": [],
   "document_classes": {
     "resolution": {
@@ -28,26 +28,32 @@
           "local_term": "Part",
           "akn_element": "part",
           "level": "higher",
-          "bluebell_keyword": "PART"
+          "bluebell_keyword": "PART",
+          "local_terms": {
+            "ara": "الجزء",
+            "rus": "Часть"
+          }
         },
         {
           "local_term": "Section",
           "akn_element": "section",
           "level": "higher",
-          "bluebell_keyword": "SECTION"
-        },
-        {
-          "local_term": "Division",
-          "akn_element": "division",
-          "level": "higher",
-          "bluebell_keyword": "DIVISION"
+          "bluebell_keyword": "SECTION",
+          "local_terms": {
+            "ara": "الفرع",
+            "rus": "Раздел"
+          }
         },
         {
           "local_term": "Operative paragraph",
           "akn_element": "paragraph",
           "level": "basic",
           "bluebell_keyword": "PARAGRAPH",
-          "numbering": "arabic"
+          "numbering": "arabic",
+          "local_terms": {
+            "ara": "الفقرة",
+            "rus": "Пункт"
+          }
         }
       ],
       "hcontainers": []
@@ -62,33 +68,53 @@
           "local_term": "Part",
           "akn_element": "part",
           "level": "higher",
-          "bluebell_keyword": "PART"
+          "bluebell_keyword": "PART",
+          "local_terms": {
+            "ara": "الجزء",
+            "rus": "Часть"
+          }
         },
         {
           "local_term": "Chapter",
           "akn_element": "chapter",
           "level": "higher",
-          "bluebell_keyword": "CHAPTER"
+          "bluebell_keyword": "CHAPTER",
+          "local_terms": {
+            "ara": "الفصل",
+            "rus": "Глава"
+          }
         },
         {
           "local_term": "Section",
           "akn_element": "section",
           "level": "higher",
-          "bluebell_keyword": "SECTION"
+          "bluebell_keyword": "SECTION",
+          "local_terms": {
+            "ara": "الفرع",
+            "rus": "Раздел"
+          }
         },
         {
           "local_term": "Article",
           "akn_element": "article",
           "level": "basic",
           "bluebell_keyword": "ARTICLE",
-          "numbering": "arabic"
+          "numbering": "arabic",
+          "local_terms": {
+            "ara": "المادة",
+            "rus": "Статья"
+          }
         },
         {
           "local_term": "Paragraph",
           "akn_element": "paragraph",
           "level": "subdivision",
           "bluebell_keyword": "PARAGRAPH",
-          "numbering": "arabic"
+          "numbering": "arabic",
+          "local_terms": {
+            "ara": "الفقرة",
+            "rus": "Пункт"
+          }
         }
       ],
       "hcontainers": []
@@ -104,21 +130,33 @@
           "akn_element": "chapter",
           "level": "higher",
           "bluebell_keyword": "CHAPTER",
-          "numbering": "roman"
+          "numbering": "roman",
+          "local_terms": {
+            "ara": "الفصل",
+            "rus": "Глава"
+          }
         },
         {
           "local_term": "Article",
           "akn_element": "article",
           "level": "basic",
           "bluebell_keyword": "ARTICLE",
-          "numbering": "arabic_continuous"
+          "numbering": "arabic_continuous",
+          "local_terms": {
+            "ara": "المادة",
+            "rus": "Статья"
+          }
         },
         {
           "local_term": "Paragraph",
           "akn_element": "paragraph",
           "level": "subdivision",
           "bluebell_keyword": "PARAGRAPH",
-          "numbering": "arabic"
+          "numbering": "arabic",
+          "local_terms": {
+            "ara": "الفقرة",
+            "rus": "Пункт"
+          }
         }
       ],
       "hcontainers": []
@@ -133,20 +171,32 @@
           "local_term": "Part",
           "akn_element": "part",
           "level": "higher",
-          "bluebell_keyword": "PART"
+          "bluebell_keyword": "PART",
+          "local_terms": {
+            "ara": "الجزء",
+            "rus": "Часть"
+          }
         },
         {
           "local_term": "Chapter",
           "akn_element": "chapter",
           "level": "higher",
-          "bluebell_keyword": "CHAPTER"
+          "bluebell_keyword": "CHAPTER",
+          "local_terms": {
+            "ara": "الفصل",
+            "rus": "Глава"
+          }
         },
         {
           "local_term": "Rule",
           "akn_element": "rule",
           "level": "basic",
           "bluebell_keyword": "RULE",
-          "numbering": "arabic"
+          "numbering": "arabic",
+          "local_terms": {
+            "ara": "المادة",
+            "rus": "Правило"
+          }
         }
       ],
       "hcontainers": []
