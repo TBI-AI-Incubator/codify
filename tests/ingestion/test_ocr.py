@@ -1491,3 +1491,22 @@ async def test_ocr_required_never_anchors_vision_on_the_layer(monkeypatch) -> No
     assert captured["anchor"] == "Art. 1"
     await extract_text_from_pdf(b"%PDF-fake", client=object(), ocr_required=True)
     assert captured["anchor"] == ""
+
+
+@pytest.mark.asyncio
+async def test_ingest_document_forwards_ocr_required_to_the_page_reader(monkeypatch, tmp_path):
+    import codify.pipeline.formats.pdf as pdf_mod
+    from codify.pipeline import ingest_document
+
+    seen: dict[str, bool] = {}
+
+    async def _reader(*_a: object, ocr_required: bool = False, **_k: object) -> list:
+        seen["ocr_required"] = ocr_required
+        raise RuntimeError("stop after the read")
+
+    monkeypatch.setattr(pdf_mod, "extract_text_from_pdf", _reader)
+    source = tmp_path / "treaty.pdf"
+    source.write_bytes(_synth_pdf(1))
+    events = [e async for e in ingest_document(source, "xa", llm=object(), ocr_required=True)]
+    assert seen == {"ocr_required": True}
+    assert type(events[-1]).__name__ == "Failed"
