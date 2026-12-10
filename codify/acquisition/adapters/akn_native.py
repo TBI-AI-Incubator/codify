@@ -162,13 +162,19 @@ def _matches_dated_expression(url: str, expression: str | None, work_uri: str | 
     named = urlparse(expression or "")
     work_path, _, day = requested.path.rsplit("/", 1)[0].rpartition("/")
     named_work, _, named_day = named.path.rpartition("/")
-    if named.hostname != requested.hostname or named_day != day:
+    canonical_path = expand_source_template("/{source_path}", work_uri) if work_uri else None
+    if (
+        not canonical_path
+        or named.hostname != requested.hostname
+        or named_day != day
+        or named_work not in (work_path, canonical_path)
+    ):
         return False
-    if named_work == work_path:
+    if canonical_path == work_path:
         return True
     alias = work_path.strip("/").split("/")
-    canonical = named_work.strip("/").split("/")
-    if len(alias) != 4 or len(canonical) != 3 or work_uri is None:
+    canonical = canonical_path.strip("/").split("/")
+    if len(alias) != 4 or len(canonical) != 3:
         return False
     token, year, number = canonical
     return (
@@ -177,7 +183,6 @@ def _matches_dated_expression(url: str, expression: str | None, work_uri: str | 
         and year.isascii()
         and year.isdecimal()
         and int(year) in regnal_calendar_years("/".join(alias[1:3]))
-        and expand_source_template("/{source_path}", work_uri) == named_work
     )
 
 

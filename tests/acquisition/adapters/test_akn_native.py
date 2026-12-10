@@ -564,6 +564,9 @@ async def test_dated_expression_uses_its_own_url() -> None:
 @pytest.mark.parametrize(
     "content",
     [
+        _REGNAL_AKN.replace(b"/enacted", b"/1952-01-01")
+        .replace(b"/id/ukpga/1951/48", b"/id/ukpga/1951/49")
+        .replace(b"</meta>", _WITH_BODY),
         _REGNAL_AKN.replace(b"/enacted", b"/1952-01-02").replace(b"</meta>", _WITH_BODY),
         _REGNAL_AKN.replace(b"/enacted", b"/1952-01-01")
         .replace(b"/48", b"/49")
