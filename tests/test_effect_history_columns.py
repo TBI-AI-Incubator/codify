@@ -1,6 +1,16 @@
-from sqlalchemy import inspect
+import uuid
+from datetime import date
 
+import pytest
+from sqlalchemy import inspect
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+
+from codify.akn.io import parse_akn
+from codify.pipeline.enrich.bluebell import parse_to_akn
+from codify.storage.graph import publisher_effects_on_date
 from codify.storage.models import AmendmentEffect
+from codify.storage.repository import save_document
+from codify.testing import postgres_url
 
 
 def test_publisher_history_columns_are_optional() -> None:
@@ -15,3 +25,36 @@ def test_publisher_history_columns_are_optional() -> None:
     ):
         assert columns[name].nullable
         assert columns[name].server_default is None
+
+
+@pytest.mark.integration
+async def test_date_lookup_uses_the_affected_work() -> None:
+    engine = create_async_engine(postgres_url())
+    try:
+        async with AsyncSession(engine) as session:
+            work = f"/akn/xu/act/2020/{uuid.uuid4().hex}"
+            xml = parse_to_akn(
+                "BODY\n  ARTICLE 1\n    Text.",
+                country="xu",
+                doctype="act",
+                number=uuid.uuid4().hex,
+                date="2020-01-01",
+            )
+            version = await save_document(
+                session, parse_akn(xml), jurisdiction_code="xu", law_title="Source", akn_xml=xml
+            )
+            row = AmendmentEffect(
+                version_id=version,
+                source_akn_wid="art_1",
+                target_frbr_uri=work,
+                work_uri=work,
+                akn_action="insertion",
+                akn_category="textual",
+                publisher_effect_id="example",
+                publisher_dates={"InForce": [{"Date": "2022-05-01"}]},
+            )
+            session.add(row)
+            await session.flush()
+            assert await publisher_effects_on_date(session, work, date(2022, 5, 1)) == [row]
+    finally:
+        await engine.dispose()

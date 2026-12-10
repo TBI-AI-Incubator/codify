@@ -274,10 +274,7 @@ async def publisher_effects_on_date(
     """Return effects on a work for any published in-force date."""
     stmt = (
         select(AmendmentEffect)
-        .join(Version, Version.id == AmendmentEffect.version_id)
-        .join(Law, Law.id == Version.law_id)
         .where(
-            Law.frbr_work_uri == work_uri,
             AmendmentEffect.work_uri == work_uri,
             or_(
                 AmendmentEffect.in_force_date == on_date,
@@ -616,5 +613,6 @@ __all__ = [
     "law_amendment_history",
     "law_inbound_citations",
     "law_outbound_citations",
+    "publisher_effects_on_date",
     "section_amendment_history",
 ]

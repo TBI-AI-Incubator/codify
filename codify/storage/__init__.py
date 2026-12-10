@@ -76,6 +76,7 @@ from codify.storage.graph import (
     law_amendment_history,
     law_inbound_citations,
     law_outbound_citations,
+    publisher_effects_on_date,
     section_amendment_history,
 )
 from codify.storage.jurisdictions import (
@@ -230,6 +231,7 @@ __all__ = [
     "LawCitationCounterparty",
     "amendment_history",
     "effects_for_version",
+    "publisher_effects_on_date",
     "law_amendment_history",
     "law_inbound_citations",
     "law_outbound_citations",
