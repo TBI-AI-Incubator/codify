@@ -268,6 +268,37 @@ class LocatedEffect:
     applied: bool | None
 
 
+async def publisher_effects_on_date(
+    session: AsyncSession, work_uri: str, on_date: date
+) -> list[AmendmentEffect]:
+    """Return effects on a work for any published in-force date."""
+    stmt = (
+        select(AmendmentEffect)
+        .where(
+            AmendmentEffect.publisher_effect_id.is_not(None),
+            or_(
+                AmendmentEffect.work_uri == work_uri,
+                and_(
+                    AmendmentEffect.work_uri.is_(None),
+                    or_(
+                        AmendmentEffect.target_frbr_uri == work_uri,
+                        AmendmentEffect.target_frbr_uri.startswith(work_uri + "/", autoescape=True),
+                        AmendmentEffect.target_frbr_uri.startswith(work_uri + "#", autoescape=True),
+                    ),
+                ),
+            ),
+            or_(
+                AmendmentEffect.in_force_date == on_date,
+                AmendmentEffect.publisher_dates.op("@>")(
+                    {"InForce": [{"Date": on_date.isoformat()}]}
+                ),
+            ),
+        )
+        .order_by(AmendmentEffect.publisher_effect_id)
+    )
+    return list((await session.execute(stmt)).scalars())
+
+
 async def effects_for_version(session: AsyncSession, version_id: uuid.UUID) -> list[LocatedEffect]:
     """Inbound effects located on the held expression, with exact mirrors folded.
 
@@ -593,5 +624,6 @@ __all__ = [
     "law_amendment_history",
     "law_inbound_citations",
     "law_outbound_citations",
+    "publisher_effects_on_date",
     "section_amendment_history",
 ]

@@ -60,6 +60,8 @@ class FeedEffect:
     narrowed: bool = False
     prospective: bool = False
     affected_target: ProvisionTarget | None = None
+    extent: dict[str, str] | None = None
+    publisher_dates: dict[str, str | list[dict[str, str]]] | None = None
 
 
 @dataclass

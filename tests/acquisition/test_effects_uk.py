@@ -479,3 +479,18 @@ async def test_version_dates_fetch_only_dated_links_for_the_work() -> None:
             date(1999, 3, 1),
             date(2000, 2, 1),
         ]
+
+
+@pytest.mark.asyncio
+async def test_atom_preserves_the_published_timing_entries_and_extent() -> None:
+    page = _feed_page().replace(
+        b'Applied="false"',
+        b'Applied="false" AffectingEffectsExtent="E.W." AppliedModified="2024-03-01T09:15:00Z"',
+    )
+    adapter = UkEffectsAdapter(_FakeClient({"page=1": page}))  # type: ignore[arg-type]
+    (effect,) = (await adapter.fetch("asp/2020/1")).effects
+    assert effect.extent == {"AffectingEffectsExtent": "E.W."}
+    assert effect.publisher_dates == {
+        "AppliedModified": "2024-03-01T09:15:00Z",
+        "InForce": [{"Date": "2024-02-01"}, {"Date": "2024-01-01"}],
+    }
