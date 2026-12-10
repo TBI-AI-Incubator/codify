@@ -9,7 +9,24 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import date
-from typing import Protocol, runtime_checkable
+from typing import Literal, Protocol, runtime_checkable
+
+
+@dataclass(frozen=True)
+class ProvisionTarget:
+    """The published label and ordered references, with ranges kept as endpoint pairs."""
+
+    kind: Literal["single", "range", "list", "whole_work", "unspecified"]
+    label: str
+    references: tuple[str | tuple[str, str], ...]
+
+    @property
+    def eid(self) -> str | None:
+        if self.kind == "single":
+            ref = self.references[-1]
+            if isinstance(ref, str):
+                return ref
+        return None
 
 
 @dataclass(frozen=True)
@@ -41,6 +58,8 @@ class FeedEffect:
     #: Last, with a default, so an adapter that builds the record today is
     #: unchanged; one that can read a quantifier sets it.
     narrowed: bool = False
+    prospective: bool = False
+    affected_target: ProvisionTarget | None = None
 
 
 @dataclass
