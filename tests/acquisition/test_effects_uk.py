@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import date
 
+import httpx
 import pytest
 
 from codify.acquisition.effects import FeedTruncated
@@ -11,11 +12,13 @@ from codify.acquisition.effects.types import EffectsAdapter
 from codify.acquisition.effects.uk import (
     RESULTS_CAP,
     UkEffectsAdapter,
+    compare_version_dates,
     crosswalk,
     effects_csv_url,
     narrows,
     parse_effects_csv,
     parse_inforce_feed,
+    version_dates,
 )
 
 _HEAD = (
@@ -426,3 +429,53 @@ async def test_an_adapter_that_does_not_override_the_batch_still_answers() -> No
     adapter = _Minimal()
     out = await adapter.fetch_many(["a/1", "b/2"])
     assert out == {"a/1": "a/1", "b/2": "b/2"}
+
+
+def test_version_date_disagreements_keep_unpublished_dates_separate() -> None:
+    content = b"""<akomaNtoso xmlns="http://docs.oasis-open.org/legaldocml/ns/akn/3.0">
+      <act><meta><lifecycle><eventRef eId="a" date="2000-03-01"/>
+      <eventRef eId="b" date="2000-04-01"/></lifecycle><temporalData>
+      <temporalGroup eId="period"><timeInterval start="#a"/></temporalGroup>
+      </temporalData></meta></act></akomaNtoso>"""
+    comparison = compare_version_dates(
+        [date(2000, 3, 1), date(2001, 1, 1)], content, [None, date(1999, 1, 1)]
+    )
+    assert comparison.publisher_only == [date(2001, 1, 1)]
+    assert comparison.derived_only == [date(1999, 1, 1)]
+
+
+async def test_version_dates_fetch_only_dated_links_for_the_work() -> None:
+    path = "ukpga/1999/17"
+    links = [
+        (path, "2000-02-01"),
+        (path, "enacted"),
+        ("ukpga/1999/18", "2001-01-01"),
+        (path, "1999-03-01"),
+        (path, "2000-02-01"),
+        (path, "prospective"),
+        (path, "1999-02-31"),
+    ]
+    elements = "".join(
+        f'<atom:link rel="http://purl.org/dc/terms/hasVersion" '
+        f'href="http://www.legislation.gov.uk/{work}/contents/{edition}"/>'
+        for work, edition in links
+    )
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == f"https://www.legislation.gov.uk/{path}/contents/data.xml"
+        return httpx.Response(
+            200,
+            text=(
+                '<Legislation xmlns="http://www.legislation.gov.uk/namespaces/legislation" '
+                'xmlns:ukm="http://www.legislation.gov.uk/namespaces/metadata" '
+                'xmlns:atom="http://www.w3.org/2005/Atom" '
+                f'DocumentURI="http://www.legislation.gov.uk/{path}">'
+                f"<ukm:Metadata>{elements}</ukm:Metadata></Legislation>"
+            ),
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+        assert await version_dates(client, f"/akn/gb/act/{path}") == [
+            date(1999, 3, 1),
+            date(2000, 2, 1),
+        ]

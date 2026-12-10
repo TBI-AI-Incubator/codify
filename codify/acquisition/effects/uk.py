@@ -5,13 +5,18 @@ from __future__ import annotations
 import csv
 import io
 import re
+from collections.abc import Iterable
+from dataclasses import dataclass
 from datetime import date
 from typing import Literal
+from urllib.parse import urljoin
 
 import httpx
 from lxml import etree
 
 from codify.acquisition.effects.types import FeedEffect, FeedResult, FeedTruncated, ProvisionTarget
+from codify.akn._parser import temporal_group_starts
+from codify.akn._schema import AKN_NS, parse_xml
 from codify.frbr import UK_TYPE_TOKENS, parse_source_ref
 
 BASE_HOST = "https://www.legislation.gov.uk"
@@ -390,3 +395,51 @@ def provision_eid(raw: str) -> str | None:
         unit = _UNITS[m.group("unit").lower()]
         return f"{unit}-{_chain(m.group('num'), m.group('subs'))}"
     return None
+
+
+async def version_dates(client: httpx.AsyncClient, work_uri: str) -> list[date]:
+    """Dated versions linked from the UK publisher's contents metadata for one work."""
+    path = UkEffectsAdapter.publisher_path_for(work_uri)
+    if path is None or work_uri != f"/akn/gb/act/{path}":
+        raise ValueError(f"not a UK work URI: {work_uri}")
+    work_url = f"{BASE_HOST}/{path}"
+    response = await client.get(f"{work_url}/contents/data.xml")
+    response.raise_for_status()
+    root = parse_xml(response.content)
+    metadata = root.find("ukm:Metadata", _NS)
+    work_urls = (work_url, work_url.replace("https://", "http://", 1))
+    if metadata is None or root.get("DocumentURI") not in work_urls:
+        raise ValueError(f"publisher did not identify contents metadata for {work_uri}")
+    dates: set[date] = set()
+    for link in metadata.findall(
+        "{http://www.w3.org/2005/Atom}link[@rel='http://purl.org/dc/terms/hasVersion']"
+    ):
+        href = urljoin(str(response.url), link.get("href") or "")
+        linked_work, separator, edition = href.rpartition("/contents/")
+        if (
+            separator
+            and linked_work in work_urls
+            and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", edition)
+        ):
+            day = _parse_date(edition)
+            if day is not None:
+                dates.add(day)
+    return sorted(dates)
+
+
+@dataclass(frozen=True)
+class VersionDateDifferences:
+    publisher_only: list[date]
+    derived_only: list[date]
+
+
+def compare_version_dates(
+    published: Iterable[date], content: bytes, effect_dates: Iterable[date | None]
+) -> VersionDateDifferences:
+    """Compare published dates with the dates implied by one work's text and effects."""
+    meta = parse_xml(content).find(f"./{{{AKN_NS}}}*/{{{AKN_NS}}}meta")
+    dates = {day for day in effect_dates if day is not None}
+    if meta is not None:
+        dates.update(temporal_group_starts(meta).values())
+    listed = set(published)
+    return VersionDateDifferences(sorted(listed - dates), sorted(dates - listed))

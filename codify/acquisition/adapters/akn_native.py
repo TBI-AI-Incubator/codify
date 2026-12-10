@@ -20,12 +20,14 @@ from __future__ import annotations
 
 import re
 from collections.abc import AsyncIterator
+from datetime import date
 from urllib.parse import urlparse
 
 import httpx
 import structlog
 from lxml import etree
 
+from codify.acquisition.adapters.legislation_gov_uk import regnal_calendar_years
 from codify.acquisition.base import (
     AcquiredDocument,
     Body,
@@ -49,12 +51,21 @@ from codify.provenance import OfficialRef, official_ref_from_url, parse_official
 logger = structlog.get_logger()
 
 
-def _frbr_from_document(content: bytes) -> tuple[str | None, str | None]:
+def _frbr_from_document(
+    content: bytes, *, require_text: bool = False
+) -> tuple[str | None, str | None]:
     """(work URI in our scheme, publisher expression URI) from the top-level
     identification; (None, None) when the document does not parse."""
     try:
         root = parse_xml(content)
     except (etree.XMLSyntaxError, ValueError):
+        return None, None
+    if require_text and not any(
+        text.strip()
+        for tag in _TEXT_CONTAINERS
+        for part in root.iterfind(f"./{{*}}*/{{*}}{tag}")
+        for text in part.itertext()
+    ):
         return None, None
     ident = root.find("./{*}*/{*}meta/{*}identification")
     if ident is None:
@@ -146,6 +157,35 @@ def _official(url: str, expression: str | None) -> OfficialRef | None:
     return ref.model_copy(update={"edition_id": edition or date, "edition_date": date})
 
 
+def _matches_dated_expression(url: str, expression: str | None, work_uri: str | None) -> bool:
+    requested = urlparse(url)
+    named = urlparse(expression or "")
+    work_path, _, day = requested.path.rsplit("/", 1)[0].rpartition("/")
+    named_work, _, named_day = named.path.rpartition("/")
+    canonical_path = expand_source_template("/{source_path}", work_uri) if work_uri else None
+    if (
+        not canonical_path
+        or named.hostname != requested.hostname
+        or named_day != day
+        or named_work not in (work_path, canonical_path)
+    ):
+        return False
+    if canonical_path == work_path:
+        return True
+    alias = work_path.strip("/").split("/")
+    canonical = canonical_path.strip("/").split("/")
+    if len(alias) != 4 or len(canonical) != 3:
+        return False
+    token, year, number = canonical
+    return (
+        token == alias[0]
+        and number == alias[3]
+        and year.isascii()
+        and year.isdecimal()
+        and int(year) in regnal_calendar_years("/".join(alias[1:3]))
+    )
+
+
 class AknNativeAcquirer:
     """Implements the Acquirer protocol without a fixed JURISDICTION."""
 
@@ -191,6 +231,10 @@ class AknNativeAcquirer:
         )
         if url is None:
             raise ValueError(f"url_template {self._template!r} cannot be expanded for {work_uri!r}")
+        if isinstance(ref.as_of, date):
+            if self.jurisdiction_code != "gb" or urlparse(url).hostname != "www.legislation.gov.uk":
+                raise ValueError(f"no dated-expression path is known for {url!r}")
+            segment = ref.as_of.isoformat()
         if segment is not None:
             stem, _, suffix = url.rpartition("/")
             url = f"{stem}/{segment}/{suffix}"
@@ -220,6 +264,14 @@ class AknNativeAcquirer:
                 f"{url} -> 300 (regnal-year ambiguity; the path names more than one document)"
             )
         response.raise_for_status()
+        document_work, expression = _frbr_from_document(
+            response.content, require_text=isinstance(ref.as_of, date)
+        )
+        if isinstance(ref.as_of, date) and (
+            _language_of(ref) != "eng"
+            or not _matches_dated_expression(url, expression, document_work)
+        ):
+            raise FileNotFoundError(f"{url} -> publisher did not identify the requested text")
         pdf = _pdf_only_alternative(response.content)
         if ref.extra.get("pdf_fallback") and (pdf is not None or _language_of(ref) != "eng"):
             # The text a document carries is English, so another language's is its PDF.
@@ -229,9 +281,6 @@ class AknNativeAcquirer:
             raise FileNotFoundError(
                 f"{url} -> meta-only document, text is PDF-only upstream ({pdf})"
             )
-        # The document names its own work; a regnal ref only learns its
-        # calendar year here.
-        document_work, expression = _frbr_from_document(response.content)
         logger.info("akn_native_fetched", url=url, bytes=len(response.content))
         return AcquiredDocument(
             ref=ref,
