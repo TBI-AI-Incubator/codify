@@ -1134,7 +1134,7 @@ async def _read_pages(
         diverted, reason = _divert_decision(text, layer_diverges, split_words, furniture_lines)
         if page_num in overlay_pages:
             diverted, reason = True, "visible_annotation"
-        if ocr_required:
+        if ocr_required and not diverted:
             diverted, reason = True, "ocr_required"
         if not diverted:
             result = PageResult(

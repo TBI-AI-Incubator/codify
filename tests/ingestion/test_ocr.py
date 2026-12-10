@@ -1449,3 +1449,9 @@ async def test_ocr_required_diverts_every_page_a_trusted_layer_would_keep(monkey
     assert [p.divert_reason for p in kept] == ["", ""]
     assert [p.divert_reason for p in forced] == ["ocr_required", "ocr_required"]
     assert "ocr_required" in ocr._DISTRUSTED_LAYER_REASONS
+
+
+@pytest.mark.asyncio
+async def test_ocr_required_keeps_the_reason_a_blank_page_already_had():
+    pages = await extract_text_from_pdf(_synth_pdf(2), client=None, ocr_required=True)
+    assert [p.divert_reason for p in pages] == ["too_short", "too_short"]
