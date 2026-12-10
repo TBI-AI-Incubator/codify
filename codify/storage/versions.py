@@ -77,6 +77,23 @@ def _base_language_sql(law: str) -> str:
         ORDER BY (b.parent_version_id IS NOT NULL), b.ingested_at, b.id LIMIT 1)"""  # noqa: S608
 
 
+def _version_candidates_sql(law: str, language: bool, provision_filter: str, named: bool) -> str:
+    eligible = f"c.language = {_base_language_sql(law)}"
+    if language:
+        eligible = f"({eligible} OR c.language = :language)"
+    if provision_filter:
+        eligible += (
+            " AND EXISTS (SELECT FROM provisions p WHERE p.version_id = c.id "
+            f"AND {provision_filter})"
+        )
+    if named:
+        eligible = (
+            f"(({eligible}) OR (c.id = :named_id AND EXISTS "
+            "(SELECT FROM sections s WHERE s.version_id = c.id)))"
+        )
+    return eligible
+
+
 def current_version_sql(
     law: str,
     *,
@@ -85,18 +102,11 @@ def current_version_sql(
     language: bool = False,
     provision_filter: str = "",
     earliest_future: bool = False,
+    named: bool = False,
 ) -> str:
     """Select the version in force for a law. Arguments are trusted SQL fragments."""
-    languages = f"c.language = {_base_language_sql(law)}"
-    preference = ""
-    if language:
-        languages = f"({languages} OR c.language = :language)"
-        preference = "(c.language = :language) DESC,"
-    held = (
-        f"AND EXISTS (SELECT FROM provisions p WHERE p.version_id = c.id AND {provision_filter})"
-        if provision_filter
-        else ""
-    )
+    eligible = _version_candidates_sql(law, language, provision_filter, named)
+    preference = "(c.language = :language) DESC," if language else ""
     future = (
         f"CASE WHEN c.expression_date > {as_at} THEN c.expression_date END,"
         if earliest_future
@@ -104,7 +114,7 @@ def current_version_sql(
     )
     cutoff = "" if allow_future else f"AND c.expression_date <= {as_at}"
     return f"""(SELECT c.id FROM versions c
-        WHERE c.law_id = {law} AND {languages} {cutoff} {held}
+        WHERE c.law_id = {law} AND {eligible} {cutoff}
         ORDER BY (c.expression_date <= {as_at}) DESC,
                  {future} {preference}
                  CASE WHEN c.expression_date <= {as_at} THEN c.expression_date END DESC,
@@ -144,34 +154,49 @@ async def version_as_at(
     *,
     strict: bool = False,
     allow_future: bool = False,
+    require_provisions: bool = False,
+    named_id: uuid.UUID | None = None,
 ) -> Version | None:
-    """Resolve stored text by column date, or by URI wording date without future text if strict."""
+    """Resolve a stored expression by column date or, in strict mode, URI wording date."""
+    provision_filter = "TRUE" if require_provisions else ""
+    params: dict[str, Any] = {"law_id": law_id}
+    if language:
+        params["language"] = language
+    if named_id is not None:
+        params["named_id"] = named_id
     if strict:
+        eligible = _version_candidates_sql(
+            ":law_id", bool(language), provision_filter, named_id is not None
+        )
         candidates = await session.execute(
             text(
-                f"""SELECT id, language, expression_uri, expression_date FROM versions
-                    WHERE law_id = :law_id
-                      AND (language = {_base_language_sql(":law_id")} OR language = :language)
-                    ORDER BY ingested_at DESC, expression_uri DESC, id DESC"""  # noqa: S608
+                f"""SELECT c.id, c.language, c.expression_uri, c.expression_date FROM versions c
+                    WHERE c.law_id = :law_id AND {eligible}
+                    ORDER BY c.ingested_at DESC, c.expression_uri DESC, c.id DESC"""  # noqa: S608
             ),
-            {"law_id": law_id, "language": language},
+            params,
         )
-        best: tuple[bool, date, bool, datetime] | None = None
+        best_past: tuple[bool, date, datetime] | None = None
+        best_future: tuple[date, datetime] | None = None
         winner_id: uuid.UUID | None = None
         for row in candidates:
             day = wording_date(row.expression_uri, row.expression_date)
-            if day > as_at:
+            if day > as_at and (not allow_future or best_past is not None):
                 continue
             value = expression_uri_version(row.expression_uri)
-            timestamp = datetime.fromisoformat(value) if value and "T" in value else None
-            rank = (
-                row.language == language,
-                day,
-                timestamp is not None,
-                timestamp or datetime.min.replace(tzinfo=UTC),
+            instant = (
+                datetime.fromisoformat(value)
+                if value and "T" in value
+                else datetime.combine(day, datetime.min.time(), tzinfo=UTC)
             )
-            if best is None or rank > best:
-                best, winner_id = rank, row.id
+            if day <= as_at:
+                past = (row.language == language, day, instant)
+                if best_past is None or past > best_past:
+                    best_past, winner_id = past, row.id
+            else:
+                future = (day, instant)
+                if best_future is None or future < best_future:
+                    best_future, winner_id = future, row.id
         return await get_version(session, winner_id) if winner_id is not None else None
 
     winner = current_version_sql(
@@ -180,11 +205,11 @@ async def version_as_at(
         as_at=":as_at",
         language=bool(language),
         earliest_future=allow_future,
+        provision_filter=provision_filter,
+        named=named_id is not None,
     )
     stmt = select(Version).where(Version.id == text(winner))
-    params: dict[str, Any] = {"law_id": law_id, "as_at": as_at}
-    if language:
-        params["language"] = language
+    params["as_at"] = as_at
     return (await session.execute(stmt, params)).scalar_one_or_none()
 
 

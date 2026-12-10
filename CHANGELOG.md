@@ -5,11 +5,6 @@ the launch tag.
 
 ## Unreleased
 
-- Library callers can resolve exact-language history windows, inspect explicit
-  gaps and select stored versions by URI wording date. MCP point-in-time
-  behaviour is unchanged. It serves dated publisher text with language fallback
-  and uses stored expression dates for laws without dated history.
-
 Breaks:
 
 - The `ratio` in an `ingest-one` bundle's `coverage.json` is `null`, not the lowest of
@@ -54,6 +49,13 @@ Breaks:
   still returns the path as given; `archive_relative_to` gives the form written.
 
 New, additive:
+
+- `codify.storage.version_as_at` accepts `strict`, `allow_future`,
+  `require_provisions` and `named_id` for selecting eligible stored text.
+  The `codify.storage.version_state_as_at` export supports `exact_language`
+  and `publisher_text_only` for dated windows, including explicit gaps.
+  `codify.frbr.wording_date` exposes the URI date with stored-date fallback.
+  MCP point-in-time reads are unchanged.
 
 - `codify ingest-one` writes an `identity` block (document class, number, year and
   work URI as ingest would mint them) into `manifest.json`, because the work URI inside the

@@ -74,10 +74,12 @@ async def _save(
         language=language,
     )
     doc = parse_akn(xml)
+    version = on if uri_version is None else uri_version
+    suffix = f"@{version}" if version else ""
     doc = doc.model_copy(
         update={
             "expression_date": date.fromisoformat(on),
-            "frbr_expression_uri": f"{doc.frbr_work_uri}/{language}@{uri_version or on}",
+            "frbr_expression_uri": f"{doc.frbr_work_uri}/{language}{suffix}",
         }
     )
     return await save_document(

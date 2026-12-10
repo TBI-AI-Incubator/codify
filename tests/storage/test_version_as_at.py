@@ -16,7 +16,10 @@ from tests.storage.test_current_versions import session as session
 pytestmark = pytest.mark.integration
 
 
-async def test_version_as_at_selects_language_within_date(session: AsyncSession) -> None:
+@pytest.mark.parametrize("strict", [True, False])
+async def test_version_as_at_selects_language_within_date(
+    session: AsyncSession, strict: bool
+) -> None:
     number = uuid.uuid4().hex
     first = await _save(session, "xa", number, "2020-01-01")
     translation = await _save(session, "xa", number, "2021-01-01", language="fra", parent=first)
@@ -26,10 +29,14 @@ async def test_version_as_at_selects_language_within_date(session: AsyncSession)
     assert original is not None
     law = original.law_id
     assert await version_as_at(session, law, date(2019, 1, 1)) is None
-    future = await version_as_at(session, law, date(2019, 1, 1), language="fra", allow_future=True)
+    future = await version_as_at(
+        session, law, date(2019, 1, 1), language="fra", allow_future=True, strict=strict
+    )
     assert future is not None and future.id == first
     for language, expected in [(None, base), ("deu", base), ("fra", translation)]:
-        selected = await version_as_at(session, law, date(2023, 1, 1), language=language)
+        selected = await version_as_at(
+            session, law, date(2023, 1, 1), language=language, strict=strict, allow_future=True
+        )
         assert selected is not None and selected.id == expected
 
 
@@ -49,9 +56,96 @@ async def test_strict_wording_date_and_timestamp(session: AsyncSession) -> None:
     assert selected is not None and selected.id == earlier
     before = date(2018, 1, 1)
     assert await version_as_at(session, law, before) is None
-    assert await version_as_at(session, law, before, strict=True, allow_future=True) is None
+    assert await version_as_at(session, law, before, strict=True) is None
+    selected = await version_as_at(session, law, before, strict=True, allow_future=True)
+    assert selected is not None and selected.id == earlier
     selected = await version_as_at(session, law, before, allow_future=True)
     assert selected is not None and selected.id == earlier
+
+
+async def test_strict_date_only_counts_as_midnight_utc(session: AsyncSession) -> None:
+    number = uuid.uuid4().hex
+    midnight = await _save(session, "xa", number, "2020-01-01")
+    await _save(session, "xa", number, "2020-01-01", uri_version="2020-01-01T00:30:00+02:00")
+    original = await session.get(Version, midnight)
+    assert original is not None
+    selected = await version_as_at(session, original.law_id, date(2020, 1, 1), strict=True)
+    assert selected is not None and selected.id == midnight
+
+
+async def test_strict_ties_use_ingestion_then_uri(session: AsyncSession) -> None:
+    number = uuid.uuid4().hex
+    first = await _save(session, "xa", number, "2020-01-01", uri_version="2020-01-01.xml")
+    latest = await _save(session, "xa", number, "2020-01-01", uri_version="2020-01-01.akn")
+    original = await session.get(Version, first)
+    assert original is not None
+    law = original.law_id
+    selected = await version_as_at(session, law, date(2020, 1, 1), strict=True)
+    assert selected is not None and selected.id == latest
+
+    await session.execute(text("ALTER TABLE versions DISABLE TRIGGER versions_enforce_immutable"))
+    await session.execute(
+        text("UPDATE versions SET ingested_at = '2020-01-01' WHERE law_id = :law"),
+        {"law": law},
+    )
+    selected = await version_as_at(session, law, date(2020, 1, 1), strict=True)
+    assert selected is not None and selected.id == first
+
+
+async def test_strict_undated_uri_uses_stored_date(session: AsyncSession) -> None:
+    number = uuid.uuid4().hex
+    await _save(session, "xa", number, "2019-01-01")
+    undated = await _save(session, "xa", number, "2020-01-01", uri_version="")
+    original = await session.get(Version, undated)
+    assert original is not None
+    selected = await version_as_at(session, original.law_id, date(2020, 1, 1), strict=True)
+    assert selected is not None and selected.id == undated
+
+
+@pytest.mark.parametrize("strict", [True, False])
+async def test_eligible_provisions_or_named_sections(session: AsyncSession, strict: bool) -> None:
+    number = uuid.uuid4().hex
+    original_id = await _save(session, "xa", number, "2020-01-01")
+    empty = await _save(session, "xa", number, "2021-01-01")
+    translation = await _save(session, "xa", number, "2022-01-01", language="fra", parent=empty)
+    await session.execute(
+        text("DELETE FROM provisions WHERE version_id IN (:empty, :translation)"),
+        {"empty": empty, "translation": translation},
+    )
+    original = await session.get(Version, original_id)
+    assert original is not None
+    for named, expected in [(None, original_id), (translation, translation)]:
+        selected = await version_as_at(
+            session,
+            original.law_id,
+            date(2023, 1, 1),
+            strict=strict,
+            require_provisions=True,
+            named_id=named,
+        )
+        assert selected is not None and selected.id == expected
+    await session.execute(text("DELETE FROM sections WHERE version_id = :id"), {"id": translation})
+    selected = await version_as_at(
+        session,
+        original.law_id,
+        date(2023, 1, 1),
+        strict=strict,
+        require_provisions=True,
+        named_id=translation,
+    )
+    assert selected is not None and selected.id == original_id
+
+
+async def test_exact_language_without_matching_stored_text(session: AsyncSession) -> None:
+    vid = await _save(session, "xa", uuid.uuid4().hex, "2020-01-01")
+    original = await session.get(Version, vid)
+    assert original is not None
+    on = date(2020, 1, 1)
+    with pytest.raises(ValueError, match="exact_language requires a language"):
+        await version_state_as_at(session, original.law_id, on, exact_language=True)
+    assert (
+        await version_state_as_at(session, original.law_id, on, "fra", exact_language=True) is None
+    )
 
 
 async def _add_windows(session: AsyncSession, law_id: uuid.UUID) -> None:
@@ -119,6 +213,7 @@ async def test_exact_history_windows_include_repeals_and_derived_text(
         ("2023-01-01", None, None, "2023-01-01", None),
         ("2019-01-01", None, None, None, "2020-01-01"),
         ("2020-02-01", "fra", "fra", None, None),
+        ("2022-02-01", "fra", "next", None, None),
         ("2020-02-01", "history_only", "eng", None, None),
         ("2020-02-01", "stored", "stored_version", None, None),
     ],
@@ -164,6 +259,8 @@ async def test_dated_state(session, on, language, expected, previous, following)
         assert out["basis"] == "dated_publisher_text"
         assert out["previous_valid_to"] == previous and out["next_valid_from"] == following
         assert out["akn_xml"] is None and out["language"] is None
+    elif expected == "next":
+        assert out["akn_xml"] == "next" and out["language"] == "eng"
     else:
         assert out["basis"] == "dated_publisher_text"
         assert out["akn_xml"] == out["language"] == expected

@@ -77,8 +77,17 @@ history uses the stored version lookup.
 
 `codify.storage.version_as_at` uses stored expression dates by default. Pass
 `allow_future=True` to permit the earliest future expression if no earlier text exists.
-With `strict=True`, the URI wording date sets the cutoff, future texts are
-excluded and same-day timestamps are compared as instants. Remaining ties prefer
+With `strict=True`, the URI wording date sets the cutoff. Among eligible texts
+on or before the cutoff the requested language takes precedence, then the latest
+wording date and latest instant. If all eligible texts are future and
+`allow_future=True`, the earliest wording date then earliest instant wins.
+A date-only URI counts as midnight UTC on its wording date. A URI without a
+valid date uses midnight UTC on the stored expression date. Remaining ties prefer
 the latest ingestion, then the greatest expression URI and version ID.
+
+In either mode, `require_provisions=True` limits ordinary candidates to versions
+holding provisions. Pass `named_id` to also consider that version of the same law
+if it holds sections, regardless of language or provisions.
+
 `codify.frbr.wording_date(expression_uri, expression_date)` returns the date
 named by the URI, falling back to the supplied date.
