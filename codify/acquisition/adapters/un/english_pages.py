@@ -18,6 +18,7 @@ _OTHER = frozenset(
         "o os as do da dos das em uma "
     ).split()
 )
+_CLOSING = re.compile(r"in witness whereof|in faith whereof|done at|done in|hereby certify", re.I)
 _WORD = re.compile(r"[^\W\d_]+", re.UNICODE)
 _LATIN = re.compile(r"[A-Za-zÀ-ɏ]")
 # Pages with fewer stopwords than this (signature lists, tables) say nothing about language.
@@ -27,7 +28,7 @@ _BLANK_CHARS = 3
 DOMINANCE = 3
 _MAX_GARBLED = 2
 _MAX_COVER = 2
-_MAX_TRAILING = 2
+_MAX_UNCLASSIFIED = 2
 
 
 class EnglishBlockError(ValueError):
@@ -36,6 +37,14 @@ class EnglishBlockError(ValueError):
 
 class EnglishBlockNotFound(EnglishBlockError):
     """No page reads as English."""
+
+
+class UnclassifiedPageAfterEnglish(EnglishBlockError):
+    """A page with substantial text after the English block cannot be told apart from its end."""
+
+    def __init__(self, page: int) -> None:
+        super().__init__(f"page {page + 1} follows the English text and cannot be classified")
+        self.page = page
 
 
 class AmbiguousEnglishBlocks(EnglishBlockError):
@@ -63,10 +72,11 @@ def _chars(text: str) -> int:
     return len("".join(text.split()))
 
 
-def _is_title(text: str) -> bool:
-    """A language's cover page: a short run of capitals, which a closing line is not."""
+def _is_cover(text: str) -> bool:
+    """A language's title page: a short run of capitals that is not a closing formula."""
     letters = [c for c in text if c.isalpha()]
-    return bool(letters) and sum(c.isupper() for c in letters) >= 0.7 * len(letters)
+    caps = bool(letters) and sum(c.isupper() for c in letters) >= 0.7 * len(letters)
+    return caps and not _CLOSING.search(text)
 
 
 def english_blocks(page_texts: Sequence[str]) -> list[range]:
@@ -106,7 +116,7 @@ def english_pages(page_texts: Sequence[str]) -> range:
     main = max(blocks, key=len)
     if any(b is not main and len(main) < DOMINANCE * len(b) for b in blocks):
         raise AmbiguousEnglishBlocks(blocks)
-    start, stop = main.start, main.stop
+    start = main.start
     # The cover is at most the two short unclassifiable pages just before the text.
     while (
         main.start - start < _MAX_COVER
@@ -117,14 +127,30 @@ def english_pages(page_texts: Sequence[str]) -> range:
         start -= 1
     while start < main.start and _chars(page_texts[start]) < _BLANK_CHARS:
         start += 1
-    # Up to two short pages close the text (a blank, a "Done at" line); the next language's
-    # title page does not.
-    while (
-        stop - main.stop < _MAX_TRAILING
-        and stop < len(page_texts)
-        and _classify(page_texts[stop]) == "unknown"
-        and _chars(page_texts[stop]) < _COVER_CHARS
-        and not _is_title(page_texts[stop])
-    ):
-        stop += 1
-    return range(start, stop)
+    return range(start, _closing_stop(page_texts, main.stop))
+
+
+def _closing_stop(page_texts: Sequence[str], stop: int) -> int:
+    """End of the pages that close the English text, before the next language begins.
+
+    Short pages stay unless they are the next language's cover. A page with text that cannot
+    be classified stays only when more English or a closing formula follows it, and only a
+    couple of them do: more is another language's scan.
+    """
+    end = stop
+    while end < len(page_texts) and _classify(page_texts[end]) == "unknown":
+        end += 1
+    follows_english = end < len(page_texts) and _classify(page_texts[end]) == "en"
+    for i in range(stop, end):
+        if _chars(page_texts[i]) < _COVER_CHARS and _is_cover(page_texts[i]):
+            end, follows_english = i, False
+            break
+    text_pages = [i for i in range(stop, end) if _chars(page_texts[i]) >= _COVER_CHARS]
+    if len(text_pages) > _MAX_UNCLASSIFIED:
+        raise UnclassifiedPageAfterEnglish(text_pages[0])
+    closing = False
+    for i in range(end - 1, stop - 1, -1):
+        closing = closing or bool(_CLOSING.search(page_texts[i]))
+        if _chars(page_texts[i]) >= _COVER_CHARS and not (follows_english or closing):
+            raise UnclassifiedPageAfterEnglish(i)
+    return end

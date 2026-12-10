@@ -17,6 +17,7 @@ from codify.acquisition.adapters.un import (
     UnTreatyMissing,
     english_pages,
 )
+from codify.acquisition.adapters.un.english_pages import UnclassifiedPageAfterEnglish
 from codify.acquisition.adapters.un.treaties import (
     chapter_ids,
     conclusion_parts,
@@ -111,14 +112,26 @@ def test_the_cover_walk_is_bounded_to_two_short_pages() -> None:
     assert english_pages([_FR, "SIGNATURES", _EN, _EN, _FR]).start == 1
 
 
-def test_garbled_pages_end_an_english_run() -> None:
+def test_garbled_pages_end_an_english_run_and_the_cut_names_them() -> None:
     texts = [_EN] * 3 + [_GARBLED] * 5 + ["I hereby certify this copy. " + _EN]
-    assert english_pages(texts) == range(0, 3)
+    with pytest.raises(UnclassifiedPageAfterEnglish) as err:
+        english_pages(texts)
+    assert err.value.page == 3
+
+
+def test_an_unclassifiable_annex_is_kept_only_with_more_english_or_a_closing() -> None:
+    annex = " ".join(["Item 14 Lot 9 Block"] * 12)
+    assert english_pages([_EN] * 6 + [annex, annex, _EN, _FR]) == range(0, 8)
+    assert english_pages([_EN] * 3 + [annex, "IN WITNESS WHEREOF", _FR]) == range(0, 5)
+    with pytest.raises(UnclassifiedPageAfterEnglish) as err:
+        english_pages([_EN] * 3 + [annex, _FR])
+    assert err.value.page == 3
 
 
 def test_a_short_closing_page_stays_but_the_next_title_does_not() -> None:
     assert english_pages([_EN, _EN, "Done at Geneva", _FR]) == range(0, 3)
     assert english_pages([_EN, _EN, "", "TITRE EN FRANCAIS", "", _FR]) == range(0, 3)
+    assert english_pages([_EN, _EN, "IN WITNESS WHEREOF", _FR]) == range(0, 3)
 
 
 def test_the_client_takes_the_acquirers_pace_when_the_config_sets_none(
@@ -304,3 +317,34 @@ async def test_fetch_asks_for_every_page_to_be_read_by_vision() -> None:
     assert doc.ocr_required is True
     assert doc.ref.year == 1966
     assert doc.official is not None and doc.official.work_id == "IV-4"
+
+
+@pytest.mark.asyncio
+async def test_discover_yields_nothing_for_another_class() -> None:
+    assert [r async for r in _acquirer().discover(DiscoveryQuery(doctype="resolution"))] == []
+
+
+@pytest.mark.parametrize(
+    "location",
+    ["https://elsewhere.test/Ch_IV_04.pdf", "http://treaties.un.org/doc/Treaties/x/Ch_IV_04.pdf"],
+)
+@pytest.mark.asyncio
+async def test_a_certified_text_off_the_https_host_is_refused(location: str) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/Pages/ViewDetails.aspx":
+            return httpx.Response(200, text=f'<a id="a_hypCTC" href="{location}">t</a>')
+        return _handler(request)
+
+    def redirecting(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/doc/Treaties/x/Ch_IV_04.pdf":
+            return httpx.Response(302, headers={"location": location})
+        return _handler(request)
+
+    ref = DocumentRef(jurisdiction_code="un", doctype="treaty", year=1966, number="iv-4")
+    adapter = SourceAdapter(kind="un_treaties", name="x", base_url=BASE, rate_limit_per_minute=30)
+    for h in (handler, redirecting):
+        acquirer = UnTreatyAcquirer(
+            adapter, client=httpx.AsyncClient(transport=httpx.MockTransport(h))
+        )
+        with pytest.raises(UnTreatyMissing):
+            await acquirer.fetch(ref)
