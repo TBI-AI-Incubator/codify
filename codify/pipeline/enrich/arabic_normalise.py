@@ -51,11 +51,10 @@ _ARABIC_INDEX_LETTERS = ("أ", "ب", "ج", "د", "ه", "و", "ز", "ح", "ط", "
 # character identity, which is what the OCR destroyed.
 _LATIN_BULLET_LINE_RE = re.compile(r"(?m)^([A-Za-z])\s*(?:[\-–—)]|\.)\s+")
 
-# Fused numbering: a line-start digit run welded to a word, observed as
-# `1Formulating`. The trailing group needs a capital plus a lowercase, or two
-# Arabic-block characters, so a sub-article marker (`5A The`) or a shorthand cite
-# (`18USC`) is not mangled.
-_FUSED_NUMBERING_RE = re.compile(r"(?m)^(\d+)([A-Z][a-z]|[؀-ۿ]{2})")
+# OCR can join a list number to its first word ("1Formulating"). Require a
+# letter after the number: the Arabic block includes digits and separators.
+# Keep the two-character word check to preserve references such as "18USC".
+_FUSED_NUMBERING_RE = re.compile(r"(?m)^(\d+)(?=[^\W\d_])([A-Z][a-z]|[؀-ۿ]{2})")
 
 # Consecutive duplicate marker: `\n2 2` at line-start (or start-of-string)
 # collapses to `\n2`. Observed as `2 2`.
