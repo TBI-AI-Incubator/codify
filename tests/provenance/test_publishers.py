@@ -492,3 +492,10 @@ def test_a_un_treaty_page_is_built_from_its_chapter_numeral() -> None:
     assert (
         PUBLISHERS["un-treaty-collection"].page_url("IV-4", None)[0].endswith("chapter=4&clang=_en")
     )  # type: ignore[index]
+
+
+def test_a_un_treaty_link_names_the_id_as_the_acquirer_records_it() -> None:
+    parsed = parse_official_url(
+        "https://treaties.un.org/Pages/ViewDetails.aspx?src=TREATY&mtdsg_no=IV-11-A&chapter=4"
+    )
+    assert parsed is not None and (parsed.work_id, parsed.lookup) == ("IV-11-a", ("IV-11-a",))

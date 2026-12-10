@@ -311,7 +311,12 @@ def _un_treaty_parse(u: SplitResult) -> ParsedUrl | None:
     if u.path.lower() != "/pages/viewdetails.aspx":
         return None
     ids = parse_qs(u.query).get("mtdsg_no")
-    return ParsedUrl("un-treaty-collection", ids[0], "en", None, (ids[0],)) if ids else None
+    if not ids:
+        return None
+    # The acquirer records `IV-11-a`: chapter numeral upper, suffixes lower.
+    head, *rest = ids[0].split("-")
+    work = "-".join([head.upper(), *(p.lower() for p in rest)])
+    return ParsedUrl("un-treaty-collection", work, "en", None, (work,))
 
 
 # Verkhovna Rada

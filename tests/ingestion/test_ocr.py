@@ -1455,3 +1455,39 @@ async def test_ocr_required_diverts_every_page_a_trusted_layer_would_keep(monkey
 async def test_ocr_required_keeps_the_reason_a_blank_page_already_had():
     pages = await extract_text_from_pdf(_synth_pdf(2), client=None, ocr_required=True)
     assert [p.divert_reason for p in pages] == ["too_short", "too_short"]
+
+
+@pytest.mark.asyncio
+async def test_ocr_required_never_anchors_vision_on_the_layer(monkeypatch) -> None:
+    import codify.pipeline.enrich.ocr as ocr_mod
+
+    class _Page:
+        def extract_text(self) -> str:
+            return "Art. 1"
+
+    class _Reader:
+        def __init__(self, *_a: object, **_k: object) -> None:
+            self.pages = [_Page()]
+
+    captured: dict[str, str] = {}
+
+    async def _fake_layout(*_a: object, **_k: object) -> tuple[dict, dict]:
+        return {}, {}
+
+    async def _fake_ocr(*_a: object, page_text_layer: str = "", **_k: object) -> str:
+        captured["anchor"] = page_text_layer
+        return "Article 1 Everyone has the right to life."
+
+    async def _fake_window(_pdf: bytes, first: int, last: int, _dpi: int) -> dict[int, bytes]:
+        return {n: b"\x89PNG" for n in range(first, last + 1)}
+
+    monkeypatch.setattr(ocr_mod, "PdfReader", _Reader)
+    monkeypatch.setattr(ocr_mod, "_layout_pass", _fake_layout)
+    monkeypatch.setattr(ocr_mod, "_ocr_page_with_context", _fake_ocr)
+    monkeypatch.setattr(ocr_mod, "_render_window", _fake_window)
+    monkeypatch.setattr(ocr_mod, "ink_ratio", lambda _b: 0.1)
+
+    await extract_text_from_pdf(b"%PDF-fake", client=object())
+    assert captured["anchor"] == "Art. 1"
+    await extract_text_from_pdf(b"%PDF-fake", client=object(), ocr_required=True)
+    assert captured["anchor"] == ""

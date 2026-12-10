@@ -15,7 +15,7 @@ import io
 import re
 from collections.abc import AsyncIterator
 from typing import ClassVar
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 import httpx
 import structlog
@@ -52,6 +52,9 @@ _FIELDS = {
     "registration": ("registration",),
     "treaty_text": ("treatytext",),
 }
+
+
+_MAX_REDIRECTS = 5
 
 
 class UnTreatyMissing(KeyError):
@@ -152,9 +155,19 @@ class UnTreatyAcquirer(BaseAcquirer):
         self._client = client or make_polite_client(adapter, profile=self.politeness)
 
     async def _get(self, url: str) -> httpx.Response:
-        resp = await self._client.get(url, follow_redirects=True)
-        resp.raise_for_status()
-        return resp
+        """GET `url`, refusing it or any redirect that leaves the collection's https host:
+        a link read from a page is not the page's say on where the official text lives."""
+        host = urlsplit(self._base).hostname
+        for _ in range(_MAX_REDIRECTS + 1):
+            target = urlsplit(url)
+            if target.scheme != "https" or target.hostname != host:
+                raise UnTreatyMissing(f"{url} is off the UN Treaty Collection's https host")
+            resp = await self._client.get(url, follow_redirects=False)
+            if not resp.is_redirect:
+                resp.raise_for_status()
+                return resp
+            url = str(resp.url.join(resp.headers.get("location", "")))
+        raise UnTreatyMissing(f"{url}: too many redirects")
 
     def _status_urls(self, mtdsg: str) -> list[str]:
         numeral = mtdsg.split("-")[0].upper()
@@ -198,6 +211,8 @@ class UnTreatyAcquirer(BaseAcquirer):
         A treaty without a status record is yielded with year 0 and no title, so the
         gap shows in the listing rather than vanishing from it.
         """
+        if query.doctype not in (None, "treaty"):
+            return
         emitted = 0
         seen: set[str] = set()
         for chapter in CHAPTERS:

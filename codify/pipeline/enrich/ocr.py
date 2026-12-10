@@ -1173,8 +1173,13 @@ async def _read_pages(
                 ink: float | None = None
                 if image_bytes is not None:
                     image_bytes, ink = await on_the_cpu_pool(_vision_page, image_bytes)
-                anchor = _vision_anchor(
-                    divert_reasons.get(page_num, ""), ocr_fallback_text.get(page_num, "")
+                # A layer the source distrusts never anchors its replacement.
+                anchor = (
+                    ""
+                    if ocr_required
+                    else _vision_anchor(
+                        divert_reasons.get(page_num, ""), ocr_fallback_text.get(page_num, "")
+                    )
                 )
                 logger.info(
                     "page_vision_ocr_start",
