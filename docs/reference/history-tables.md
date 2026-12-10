@@ -64,3 +64,32 @@ built = build_work(work_id, jurisdiction_id, texts, now=now, previous=previous)
 | --- | --- |
 | The six tables and the builder | **Available** |
 | Loading publisher texts, reading a change feed, a refresh step | **Not in the core** |
+
+## Read the text on a date
+
+`codify.storage.version_state_as_at(session, law_id, as_at, language=None)` first
+looks for a dated window. By default it serves publisher text, with base-language
+fallback. Pass `exact_language=True` with a language to require a match. Pass
+`publisher_text_only=False` to include other derivations and explicit gap rows
+with their `gap_reason`, including `repealed`. The result includes the previous
+text end and next text start for the eligible languages. A law with no dated
+history uses the stored version lookup.
+
+`codify.storage.version_as_at` uses stored expression dates by default. Pass
+`allow_future=True` to permit the earliest future expression if no earlier text exists.
+With `strict=True`, the URI wording date sets the cutoff. Among eligible texts
+on or before the cutoff the requested language takes precedence, then the latest
+wording date and latest instant. If all eligible texts are future and
+`allow_future=True`, the earliest wording date then earliest instant wins.
+A date-only URI counts as midnight UTC on its wording date. A URI without a
+valid date uses midnight UTC on the stored expression date. Remaining ties prefer
+the latest ingestion, then the greatest expression URI and version ID.
+
+In either mode, `require_provisions=True` limits ordinary candidates to versions
+holding provisions. Pass `named_id` to also consider that version of the same law
+if it holds sections or provisions, regardless of language.
+`codify.storage.version_id_as_at` takes the same arguments and returns the
+selected version ID, or `None`, without loading the document body.
+
+`codify.frbr.wording_date(expression_uri, expression_date)` returns the date
+named by the URI, falling back to the supplied date.

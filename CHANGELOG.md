@@ -50,6 +50,14 @@ Breaks:
 
 New, additive:
 
+- `codify.storage.version_as_at` accepts `strict`, `allow_future`,
+  `require_provisions` and `named_id` for selecting eligible stored text.
+  `codify.storage.version_id_as_at` returns the winning ID with the same options.
+  The `codify.storage.version_state_as_at` export supports `exact_language`
+  and `publisher_text_only` for dated windows, including explicit gaps.
+  `codify.frbr.wording_date` exposes the URI date with stored-date fallback.
+  MCP point-in-time reads are unchanged.
+
 - `codify ingest-one` writes an `identity` block (document class, number, year and
   work URI as ingest would mint them) into `manifest.json`, because the work URI inside the
   bundle's AKN can differ. It also warns on stderr when the content filter refused pages and no

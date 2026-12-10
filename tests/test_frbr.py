@@ -409,3 +409,14 @@ def route_configs(tmp_path, monkeypatch):
     }
     with isolated_configs(monkeypatch, tmp_path / "data" / "jurisdictions", configs):
         yield
+
+
+def test_wording_date_uses_valid_uri_date_before_stored_date():
+    from datetime import date
+
+    from codify.frbr import wording_date
+
+    stored = date(2020, 1, 1)
+    assert wording_date("/eng@2022-04-05T12:00:00Z.xml", stored) == date(2022, 4, 5)
+    for uri in (None, "/eng", "/eng@2022-02-30"):
+        assert wording_date(uri, stored) == stored

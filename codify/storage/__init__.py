@@ -206,7 +206,9 @@ from codify.storage.versions import (
     stale_translation_ids,
     update_repaired_akn,
     version_as_at,
+    version_id_as_at,
     version_lineage,
+    version_state_as_at,
 )
 
 __all__ = [
@@ -298,6 +300,8 @@ __all__ = [
     "count_stale_search_tokens",
     "latest_versions_global",
     "version_as_at",
+    "version_id_as_at",
+    "version_state_as_at",
     "law_exists",
     "count_open_findings_for_jurisdictions",
     "count_events_for_actor_since",
