@@ -1,10 +1,4 @@
-"""The UK publisher's effects feed: what changed, where, by whom and when.
-
-Two requests per act. The export says what changed; its own in-force column is
-blank on every row the publisher serves, so the dates come from a second pass
-over the same feed in Atom form. An adapter that skips the second returns
-effects nobody can place on a timeline.
-"""
+"""The UK publisher’s Changes to Legislation Atom feed."""
 
 from __future__ import annotations
 
@@ -17,13 +11,11 @@ from typing import Literal
 import httpx
 from lxml import etree
 
-from codify.acquisition.effects.types import FeedEffect, FeedResult, FeedTruncated
+from codify.acquisition.effects.types import FeedEffect, FeedResult, FeedTruncated, ProvisionTarget
 from codify.frbr import UK_TYPE_TOKENS, parse_source_ref
 
 BASE_HOST = "https://www.legislation.gov.uk"
 _CHANGES = f"{BASE_HOST}/changes"
-# The export caps at whatever is asked for and says nothing when it truncates,
-# so a count equal to the cap is a truncation rather than a total.
 RESULTS_CAP = 5000
 _FEED_PAGE = 200
 _NS = {"ukm": "http://www.legislation.gov.uk/namespaces/metadata"}
@@ -220,8 +212,60 @@ def parse_inforce_feed(xml: bytes) -> tuple[dict[str, str], bool]:
     return out, bool(found)
 
 
+def _target(effect: etree._Element, side: str) -> ProvisionTarget:
+    label = str(effect.get(side, "")).strip()
+    node = effect.find(f"ukm:{side}", _NS)
+    refs: list[str | tuple[str, str]] = []
+    if node is not None:
+        for child in node:
+            if child.tag == f"{{{_NS['ukm']}}}SectionRange":
+                refs.append((child.attrib["Start"], child.attrib["End"]))
+            elif child.tag == f"{{{_NS['ukm']}}}Section":
+                refs.append(child.attrib["Ref"])
+
+    if not refs:
+        whole = label.casefold() in {"act", "order", "regulations", "rules", "measure"}
+        return ProvisionTarget("whole_work" if whole else "unspecified", label, ())
+    for parent, child_ref in zip(refs, refs[1:], strict=False):
+        start = child_ref if isinstance(child_ref, str) else child_ref[0]
+        if not isinstance(parent, str) or not start.startswith(parent + "-"):
+            return ProvisionTarget("list", label, tuple(refs))
+    return ProvisionTarget("single" if isinstance(refs[-1], str) else "range", label, tuple(refs))
+
+
+def _locator(target: ProvisionTarget) -> str:
+    if target.eid:
+        return f"#{target.eid}"
+    return f"{target.kind}: {target.label}" if target.label else ""
+
+
+def _atom_effect(node: etree._Element) -> FeedEffect:
+    raw_type = str(node.attrib["Type"])
+    action, category = crosswalk(raw_type)
+    target = _target(node, "AffectedProvisions")
+    timings = node.findall("ukm:InForceDates/ukm:InForce", _NS)
+    dates = [_parse_date(t.get("Date", "")) for t in timings]
+    applied = node.get("Applied")
+    return FeedEffect(
+        publisher_id=node.attrib["EffectId"],
+        affected_work=_frbr_work(node.get("AffectedURI")),
+        affected_provision=_locator(target),
+        affecting_work=_frbr_work(node.get("AffectingURI")),
+        affecting_provision=_locator(_target(node, "AffectingProvisions")),
+        raw_type=raw_type,
+        akn_action=action,
+        akn_category=category,
+        in_force_date=min((d for d in dates if d is not None), default=None),
+        applied=_truthy(applied) if applied is not None else None,
+        is_meta=bool(_META_MARK.search(raw_type)),
+        narrowed=narrows(raw_type),
+        prospective=any(_truthy(t.get("Prospective", "")) for t in timings),
+        affected_target=target,
+    )
+
+
 class UkEffectsAdapter:
-    """legislation.gov.uk's Changes to Legislation, in two passes."""
+    """legislation.gov.uk's Changes to Legislation, published as Atom."""
 
     jurisdiction_code = "gb"
 
@@ -248,6 +292,8 @@ class UkEffectsAdapter:
 
     @staticmethod
     def target_eid(affected_provision: str) -> str | None:
+        if re.fullmatch(r"#[\w.-]+", affected_provision):
+            return affected_provision[1:]
         return provision_eid(affected_provision)
 
     async def fetch_many(self, publisher_paths: list[str]) -> dict[str, FeedResult]:
@@ -264,26 +310,38 @@ class UkEffectsAdapter:
         return response.content
 
     async def fetch(self, publisher_path: str) -> FeedResult:
-        csv_text = (await self._get(effects_csv_url(publisher_path))).decode("utf-8")
-        # Records, not newlines: a quoted field may hold one, and counting lines
-        # would call a complete export truncated.
-        rows = sum(1 for _ in csv.reader(io.StringIO(csv_text))) - 1
-        if rows >= RESULTS_CAP:
-            raise FeedTruncated(
-                f"{publisher_path}: the export returned {rows} rows at the {RESULTS_CAP} cap, "
-                "so it is truncated and this act cannot be loaded from it"
-            )
-        dates: dict[str, str] = {}
+        result = FeedResult()
+        seen: set[str] = set()
         page = 1
+        total: int | None = None
         while True:
-            found, more = parse_inforce_feed(
-                await self._get(inforce_feed_url(publisher_path, page))
-            )
-            if not more:
-                break
-            dates.update(found)
+            xml = await self._get(inforce_feed_url(publisher_path, page))
+            root = etree.fromstring(xml, parser=_PARSER)
+            count = root.findtext("{http://a9.com/-/spec/opensearch/1.1/}totalResults")
+            if count is not None:
+                if total is not None and total != int(count):
+                    raise FeedTruncated(f"{publisher_path}: total changed during pagination")
+                total = int(count)
+            nodes = root.findall(".//ukm:Effect", _NS)
+            for node in nodes:
+                effect = _atom_effect(node)
+                if effect.publisher_id in seen:
+                    raise FeedTruncated(f"{publisher_path}: repeated effect during pagination")
+                seen.add(effect.publisher_id)
+                result.effects.append(effect)
+                if effect.akn_action is None:
+                    result.skipped["unmapped_type"] = result.skipped.get("unmapped_type", 0) + 1
+                if effect.in_force_date is None and not effect.prospective:
+                    result.skipped["undated"] = result.skipped.get("undated", 0) + 1
+            if len(seen) == total:
+                return result
+            if not nodes or (total is not None and len(seen) > total):
+                if total is not None:
+                    raise FeedTruncated(
+                        f"{publisher_path}: expected {total} effects, got {len(seen)}"
+                    )
+                return result
             page += 1
-        return parse_effects_csv(csv_text, dates)
 
 
 # Provision refs as the feed writes them, to eIds ("s. 5(2)(a)" -> "section-5-2-a").
