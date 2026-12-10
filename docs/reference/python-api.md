@@ -315,6 +315,7 @@ async def extract_text_from_pdf(
     ocr_model: str | None = None,
     ocr_dpi: int = 300,
     text_layer_max_divergence: float = 0.5,
+    ocr_required: bool = False,
 ) -> list[PageResult]
 ```
 
@@ -324,6 +325,8 @@ Extract text from a PDF, OCRing scanned pages in parallel via the vision model.
 higher recovering more from faded scans at more pixels and cost.
 ``text_layer_max_divergence`` diverts a born-digital page when its embedded text
 disagrees with the rival read beyond that token-Jaccard threshold.
+``ocr_required`` reads every page with the vision model, for a source whose
+text layer is known to be unreliable.
 A trailing section the jurisdiction declares is not read: its pages keep their
 text layer and say why in ``skipped``.
 
