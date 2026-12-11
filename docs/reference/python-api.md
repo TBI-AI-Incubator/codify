@@ -315,6 +315,7 @@ async def extract_text_from_pdf(
     ocr_model: str | None = None,
     ocr_dpi: int = 300,
     text_layer_max_divergence: float = 0.5,
+    ocr_required: bool = False,
 ) -> list[PageResult]
 ```
 
@@ -324,6 +325,8 @@ Extract text from a PDF, OCRing scanned pages in parallel via the vision model.
 higher recovering more from faded scans at more pixels and cost.
 ``text_layer_max_divergence`` diverts a born-digital page when its embedded text
 disagrees with the rival read beyond that token-Jaccard threshold.
+``ocr_required`` reads every page with the vision model, for a source whose
+text layer is known to be unreliable.
 A trailing section the jurisdiction declares is not read: its pages keep their
 text layer and say why in ``skipped``.
 
@@ -408,6 +411,7 @@ def ingest_document(
     model: str | None = None,
     frbr_work_uri: str | None = None,
     language: str = 'eng',
+    ocr_required: bool = False,
 ) -> AsyncIterator[IngestionEvent]
 ```
 
@@ -419,7 +423,7 @@ Yield progress events for `source` until Complete or Failed.
 
 `model` overrides the LLMClient's default for the body-fill call;
 None routes to the client's configured model. EU directive ingest is
-fully deterministic and ignores it.
+fully deterministic and ignores it. `ocr_required` reads every PDF page by vision.
 
 ### `ingest`
 
@@ -437,6 +441,7 @@ def ingest(
     on_scan: Callable[[ScanTrace], None] | None = None,
     doctype: str | None = None,
     locality: str | None = None,
+    ocr_required: bool = False,
 ) -> AsyncIterator[IngestionEvent]
 ```
 
@@ -444,7 +449,7 @@ PDF → AKN. Caller supplies an LLMClient; defensive on every stage.
 
 ``model`` overrides the LLMClient's default for the body-fill call;
 ``ocr_model`` overrides it for the vision OCR call. None routes to the
-client's configured default.
+client's configured default. ``ocr_required`` reads every page by vision.
 
 ``on_pages`` and ``on_scan`` hand a caller the extracted pages and the scan
 result. The event stream carries counts; diagnosing an ingest needs the

@@ -44,7 +44,7 @@ async def test_overlay_diverts_an_otherwise_trusted_layer(
 
     pages = [Page({"/Annots": [{"/Subtype": "/FreeText", "/Contents": "9001"}]}), Page()]
     monkeypatch.setattr(ocr, "PdfReader", lambda *_: SimpleNamespace(pages=pages))
-    monkeypatch.setattr(ocr, "build_document_context", lambda *_: "")
+    monkeypatch.setattr(ocr, "build_document_context", lambda *_a, **_k: "")
     monkeypatch.setattr(ocr, "_layout_pass", AsyncMock(return_value=({}, {1: layer, 2: layer})))
     monkeypatch.setattr(ocr, "_render_window", AsyncMock(return_value={1: b"image"}))
     monkeypatch.setattr(ocr, "ink_ratio", lambda _: 0.2)
