@@ -108,6 +108,7 @@ async def _source(session: AsyncSession, work_uri: str) -> str:
     sha = uuid.uuid4().hex * 2
     await upsert_source_document(
         session,
+        object_key=f"replay/{work_uri}/{sha}.pdf",
         corpus_id=configured_corpus(),
         sha256=sha,
         original_filename=f"{work_uri}.pdf",

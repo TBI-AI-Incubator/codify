@@ -183,27 +183,3 @@ def pytest_make_collect_report(collector: pytest.Collector) -> Iterator[None]:
         report.outcome = "skipped"
         report.longrepr = (str(collector.path), 0, "config not shipped")
     return report
-
-
-@pytest.fixture(scope="session")
-def _storage_corpus() -> None:
-    from sqlalchemy import create_engine, text
-    from sqlalchemy.engine import make_url
-
-    from codify.testing import postgres_url
-
-    engine = create_engine(make_url(postgres_url()).set(drivername="postgresql+psycopg"))
-    try:
-        with engine.begin() as connection:
-            connection.execute(
-                text("INSERT INTO corpora (id) VALUES (:id) ON CONFLICT DO NOTHING"),
-                {"id": os.environ["CODIFY_CORPUS_ID"]},
-            )
-    finally:
-        engine.dispose()
-
-
-@pytest.fixture(autouse=True)
-def _seed_storage_corpus(request: pytest.FixtureRequest) -> None:
-    if request.node.get_closest_marker("integration"):
-        request.getfixturevalue("_storage_corpus")

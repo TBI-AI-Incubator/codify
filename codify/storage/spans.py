@@ -12,6 +12,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
+from codify.storage.corpora import DEFAULT_CORPUS_ID
 from codify.storage.models import PageRead, SourceSpan, SourceSpanPage
 
 if TYPE_CHECKING:
@@ -25,7 +26,7 @@ _LINEAGE_DEPTH_CAP = 100
 async def write_span_generation(
     session: AsyncSession,
     *,
-    corpus_id: uuid.UUID,
+    corpus_id: uuid.UUID = DEFAULT_CORPUS_ID,
     source_sha256: str,
     cuts: Sequence[SpanCut],
     page_reads: Mapping[int, uuid.UUID] | None = None,
@@ -92,7 +93,7 @@ async def write_span_generation(
 
 
 async def live_spans(
-    session: AsyncSession, source_sha256: str, *, corpus_id: uuid.UUID
+    session: AsyncSession, source_sha256: str, *, corpus_id: uuid.UUID = DEFAULT_CORPUS_ID
 ) -> list[SourceSpan]:
     """The source's current split, in reading order; empty when it was never split."""
     rows = await session.execute(

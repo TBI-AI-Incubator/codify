@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import Select
 
 from codify.storage.citations import parse_citation
+from codify.storage.corpora import DEFAULT_CORPUS_ID
 from codify.storage.models import Jurisdiction, Law, Version
 from codify.storage.title_tokens import title_query_tokens
 
@@ -429,7 +430,7 @@ async def list_laws_facets(
 
 
 async def get_law_with_jurisdiction(
-    session: AsyncSession, law_id: uuid.UUID, *, corpus_id: uuid.UUID
+    session: AsyncSession, law_id: uuid.UUID, *, corpus_id: uuid.UUID = DEFAULT_CORPUS_ID
 ) -> tuple[Law, str] | None:
     """Return (law, jurisdiction_code) or None if no such law."""
     row = (
@@ -446,7 +447,7 @@ async def get_law_with_jurisdiction(
 
 
 async def get_law_by_frbr(
-    session: AsyncSession, frbr_work_uri: str, *, corpus_id: uuid.UUID
+    session: AsyncSession, frbr_work_uri: str, *, corpus_id: uuid.UUID = DEFAULT_CORPUS_ID
 ) -> tuple[Law, str] | None:
     """FRBR-keyed lookup, same shape as `get_law_with_jurisdiction`. Work URIs are
     unique in the corpus, so an agent addressing legislation by its canonical

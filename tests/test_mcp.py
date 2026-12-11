@@ -404,7 +404,12 @@ async def test_get_version_state_selects_stored_text_and_lists_later_effects(
         return (law, "eu") if law_id == law.id else None
 
     async def fake_version_as_at(
-        session: Any, law_id: uuid.UUID, as_at: date, language: str | None = None
+        session: Any,
+        law_id: uuid.UUID,
+        as_at: date,
+        language: str | None = None,
+        *,
+        corpus_id: uuid.UUID,
     ) -> Version | None:
         selected.append((law_id, as_at, language))
         return version
@@ -462,7 +467,12 @@ async def test_get_version_state_requires_a_stored_expression_and_valid_date(
         return law, "eu"
 
     async def no_version(
-        session: Any, law_id: uuid.UUID, as_at: date, language: str | None = None
+        session: Any,
+        law_id: uuid.UUID,
+        as_at: date,
+        language: str | None = None,
+        *,
+        corpus_id: uuid.UUID,
     ) -> None:
         return None
 

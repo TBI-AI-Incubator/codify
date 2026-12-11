@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
 
 from codify.repair.dossier import DossierInputs, EvidenceSource, PageReadInput, SpanTrim
+from codify.storage.corpora import DEFAULT_CORPUS_ID
 from codify.storage.models import Law, SourceDocument, SourceSpan, Version
 from codify.storage.page_reads import get_page_reads
 from codify.storage.runs import get_latest_artifact_by_kind
@@ -21,7 +22,7 @@ logger = structlog.get_logger()
 
 
 async def dossier_inputs_for_version(
-    session: AsyncSession, version_id: uuid.UUID
+    session: AsyncSession, version_id: uuid.UUID, *, corpus_id: uuid.UUID = DEFAULT_CORPUS_ID
 ) -> DossierInputs | None:
     """Evidence for a repair dossier, or None if the version is unknown.
 
@@ -31,7 +32,9 @@ async def dossier_inputs_for_version(
     text/html ingest that never had pages.
     """
     version = (
-        await session.execute(select(Version).where(Version.id == version_id))
+        await session.execute(
+            select(Version).where(Version.corpus_id == corpus_id, Version.id == version_id)
+        )
     ).scalar_one_or_none()
     if version is None:
         return None
@@ -58,7 +61,13 @@ async def dossier_inputs_for_version(
     # The same dispatch ingest itself uses: only these suffixes skip page
     # extraction, so anything else with a source sha is a scan.
     object_key = src.object_key if src else ""
-    is_textual = bool(src and src.original_filename.lower().endswith((".txt", ".html", ".htm")))
+    is_textual = bool(
+        src
+        and any(
+            name.lower().endswith((".txt", ".html", ".htm"))
+            for name in (src.object_key, src.original_filename)
+        )
+    )
 
     fallback_text: str = ""
     fallback_spans: list[dict[str, Any]] = []

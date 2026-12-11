@@ -334,7 +334,9 @@ def create_server(
             if found is None:
                 raise ToolError(f"no law {law_id}")
             law, jurisdiction = found
-            version = await version_state_as_at(session, key, as_at_date, language=language)
+            version = await version_state_as_at(
+                session, key, as_at_date, language=language, corpus_id=configured_corpus()
+            )
             if version is None:
                 raise ToolError(f"no stored version of law {law_id} on or before {as_at}")
             if isinstance(version, Version):

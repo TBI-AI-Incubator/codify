@@ -24,6 +24,7 @@ from codify.pipeline.formats.akn_native import mint_missing_eids
 from codify.pipeline.formats.eu_directive import on_the_cpu_pool
 from codify.quality.sentinels import LAW_REASONS
 from codify.search import TOKENISER_VERSION, tokenise_to_text
+from codify.storage.corpora import DEFAULT_CORPUS_ID
 from codify.storage.jurisdictions import get_or_create_jurisdiction
 from codify.storage.lexicon import record_terms_from_rows
 from codify.storage.mappers import document_to_rows, rows_to_document
@@ -233,7 +234,7 @@ async def save_document_reporting(
     session: AsyncSession,
     doc: Document,
     *,
-    corpus_id: uuid.UUID,
+    corpus_id: uuid.UUID = DEFAULT_CORPUS_ID,
     jurisdiction_code: str,
     law_title: str,
     doctype: str = "act",
@@ -253,6 +254,17 @@ async def save_document_reporting(
     """Persist a Document atomically, reporting whether it stored the parse.
 
     `save_document` is the same call for a caller that wants only the id."""
+    source_id: uuid.UUID | None = None
+    if source_sha256 is not None:
+        source_id = (
+            await session.execute(
+                select(SourceDocument.id).where(
+                    SourceDocument.corpus_id == corpus_id, SourceDocument.sha256 == source_sha256
+                )
+            )
+        ).scalar_one_or_none()
+        if source_id is None:
+            raise LookupError(f"No source with SHA-256 {source_sha256} in corpus {corpus_id}")
     jurisdiction = await get_or_create_jurisdiction(session, jurisdiction_code)
 
     # Prefer the AKN preface's <longTitle> over the caller's placeholder.
@@ -335,14 +347,7 @@ async def save_document_reporting(
     ) = document_to_rows(doc, law_id=law.id, known_ids=_ids_in(akn_xml))
     version.akn_xml = akn_xml
     version.corpus_id = corpus_id
-    if source_sha256 is not None:
-        version.source_id = (
-            await session.execute(
-                select(SourceDocument.id).where(
-                    SourceDocument.corpus_id == corpus_id, SourceDocument.sha256 == source_sha256
-                )
-            )
-        ).scalar_one()
+    version.source_id = source_id
     version.source_sha256 = source_sha256
     version.ingest_run_id = ingest_run_id
     version.ocr_source = ocr_source
@@ -408,7 +413,7 @@ async def save_document(
     session: AsyncSession,
     doc: Document,
     *,
-    corpus_id: uuid.UUID,
+    corpus_id: uuid.UUID = DEFAULT_CORPUS_ID,
     jurisdiction_code: str,
     law_title: str,
     doctype: str = "act",
@@ -690,7 +695,7 @@ async def lock_and_count_dependents(
     session: AsyncSession,
     work_uri: str | None = None,
     *,
-    corpus_id: uuid.UUID,
+    corpus_id: uuid.UUID = DEFAULT_CORPUS_ID,
     law_id: uuid.UUID | None = None,
 ) -> tuple[int, int]:
     """Lock the law (by work URI or id) and its versions, then count translations
@@ -720,7 +725,7 @@ async def supersede_document(
     session: AsyncSession,
     doc: Document,
     *,
-    corpus_id: uuid.UUID,
+    corpus_id: uuid.UUID = DEFAULT_CORPUS_ID,
     jurisdiction_code: str,
     law_title: str,
     doctype: str = "act",
@@ -887,7 +892,7 @@ async def get_document(
     law_id: uuid.UUID,
     version_id: uuid.UUID | None = None,
     *,
-    corpus_id: uuid.UUID,
+    corpus_id: uuid.UUID = DEFAULT_CORPUS_ID,
 ) -> Document | None:
     """Reconstruct a document for this law, selecting its latest version when omitted."""
     query = (

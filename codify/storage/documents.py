@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from codify.akn._schema import document_element, safe_parser
 from codify.akn.vocabulary import RECITAL, TAG_TO_KIND, is_lifted_note, table_row_eid
 from codify.pipeline.formats.eu_directive import on_the_cpu_pool
+from codify.storage.corpora import DEFAULT_CORPUS_ID
 from codify.storage.models import Jurisdiction, Law, Provision, Section, Version
 
 AKN_NS = "http://docs.oasis-open.org/legaldocml/ns/akn/3.0"
@@ -1008,7 +1009,7 @@ async def get_version_document(
     session: AsyncSession,
     version_id: uuid.UUID,
     *,
-    corpus_id: uuid.UUID,
+    corpus_id: uuid.UUID = DEFAULT_CORPUS_ID,
     include_tables: bool = False,
 ) -> VersionDocument | None:
     """Return the full body of `version_id` as a typed tree, or None if the

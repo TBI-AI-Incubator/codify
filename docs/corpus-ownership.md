@@ -1,27 +1,54 @@
 # Core corpus ownership
 
-Allocate a corpus with `await create_corpus(session)` from `codify.storage.corpora`
-and commit the transaction. Keep its UUID with the installation's configuration.
-A standalone operator can also allocate one with
+Migration 0034 creates the default corpus `00000000-0000-4000-8000-000000000001`.
+Standalone serve, MCP and CLI select this UUID when `CODIFY_CORPUS_ID` is unset
+and log that choice. Existing storage callers that omit `corpus_id` address only
+the default corpus. Passing a UUID explicitly confines the operation to that corpus.
 
-```sql
-INSERT INTO corpora DEFAULT VALUES RETURNING id;
-```
+Corpus creation is internal pending corpus-aware cross-reference resolution.
+Keep deployments on a single corpus until the outstanding derived readers and
+writers are scoped.
 
-Standalone loads and document lookups read `CODIFY_CORPUS_ID`. Embedders pass
-`corpus_id` to the storage functions after resolving the caller's workspace.
+## Platform adoption surface
 
-`upload_source` takes bytes and an asynchronous object writer. It derives the
-key from the corpus UUID and SHA-256, so repeating a write uses the same object.
-A database rollback may leave bytes at that key. A retry can reuse them.
+Pass the workspace's validated corpus UUID as the keyword argument `corpus_id`
+when migrating these existing callers away from the compatibility default.
+
+| Operation | Functions |
+| --- | --- |
+| Store, replace and amend | `save_document`, `save_document_reporting`, `supersede_document`, `lock_and_count_dependents`, `amend_provision` |
+| Read works and expressions | `get_document`, `get_law_with_jurisdiction`, `get_law_by_frbr`, `get_version`, `get_version_document`, `get_version_akn_length`, `version_as_at`, `version_id_as_at`, `version_state_as_at` |
+| Upload provenance | `upsert_source_document`, `existing_ingest_for_source`, `source_document_for_version`, `versions_with_available_source` |
+| Evidence and embeddings | `write_span_generation`, `live_spans`, `dossier_inputs_for_version`, `warm_comparator_cache` |
+
+Direct SQL and ORM callers must supply corpus IDs on inserts, use the source UUID
+for primary-key reads, and update conflict targets to include the corpus.
+
+`upsert_source_document` records the caller's object key. Existing rows retain their
+original keys and suffixes. A caller managing its own object store is responsible for
+keeping its objects separate across corpora. Core's `upload_source` derives its own key from the corpus
+UUID, SHA-256 and filename extension. A database rollback may leave bytes at that key.
 `read_source_bytes` resolves the retained key through a scoped provenance row.
-Migrated rows retain their original object keys so existing objects remain readable.
 
-Revision 0034 allocates a single corpus for pre-existing rows. Operators must
-establish attribution separately before assigning that corpus to a workspace.
-The migration replaces global keys in one transaction and takes table locks.
-Drain old writers and rehearse the migration against representative volumes.
-Downgrade requires all owned data to fit in one corpus.
+Drain writers for the schema transition. Revision 0034 assigns existing rows to the
+default corpus using a constant column default, then removes that default. Source
+UUIDs and version provenance are backfilled in committed keyset batches. Unique indexes
+are built concurrently and foreign keys are validated separately. A short final
+transaction switches primary keys and removes global uniqueness. Rerun an interrupted
+upgrade to resume. Operators must establish attribution before assigning migrated
+content to a workspace. Downgrade takes exclusive locks and requires all owned
+data to fit in one corpus.
+
+## Migration timing
+
+On disposable PostgreSQL 18 with tmpfs storage, revision 0034 took 132.9 seconds
+for 200,000 synthetic laws, 200,000 sources and 600,000 linked versions. All
+600,000 versions retained their sources. The longest measured upper bound on
+a reader-blocking lock was 54.4 ms, from the first table alteration through
+commit acknowledgement. Autocommit alterations were timed through statement
+completion. The longest individual statement was a 2.04-second concurrent
+expression-URI index build. Readers can continue during that build. These
+measurements cover an uncontended migration on local synthetic data.
 
 ## Derived-table inventory
 

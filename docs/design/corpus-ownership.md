@@ -173,7 +173,7 @@ or disabled before enabling duplicate legal URIs across corpora.
 
 ## API contract
 
-Core provides `create_corpus(session, *, corpus_id: UUID)` and
+The proposed multi-corpus API provides `create_corpus(session, *, corpus_id: UUID)` and
 `get_corpus(session, *, corpus_id: UUID)`. The calling application generates a fresh
 UUID once, durably retains it for retries, and supplies it explicitly. Creation inserts
 only the identifier; concurrent/repeated calls with that same UUID return the existing
@@ -186,7 +186,8 @@ as an ownership-claim API. Deletion, transfer and corpus discovery remain out of
 Use a required keyword-only `corpus_id: UUID` on corpus storage entry points.
 A UUID is sufficient for this boundary; a new session wrapper or permissions framework
 is not required. Application access contexts may carry the UUID after authorisation.
-There is no default corpus and no `None` meaning all corpora.
+The first slice retains a named default corpus for existing callers. The final
+multi-corpus API requires explicit selection. See [adoption surface](../corpus-ownership.md).
 
 - Save and source upsert require the corpus before any lookup or write. Source upsert
   returns the owned source UUID. Duplicate detection is local to the corpus.

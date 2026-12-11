@@ -50,9 +50,9 @@ same validation; they cannot serve as evidence of ownership.
 | `codify/storage/translations.py`        | `get_translation`, `finalise_translation`, `fail_translation`, `list_translations_for_version`, `get_translation_for_target_version`                                                                                                                                                                                                                                                                                                               | Required corpus on entry; constrain reads, writes, counts and referenced parents within that corpus.                                                                                                      |
 | `codify/storage/versions.py`            | `get_version`, `get_version_akn_length`, `count_versions_for_law`, `latest_version_for_law`, `version_lineage`, `list_versions`, `versions_of_doctype`, `latest_versions_for_jurisdiction`, `count_embedded_versions`, `latest_versions_global`, `amend_provision`, `mark_version_embedded`, `mark_version_acquis_chapter`, `save_version_source_text`, `retain_source`, `get_version_source_text`, `update_repaired_akn`, `stale_translation_ids` | Required corpus on entry; constrain reads, writes, counts and referenced parents within that corpus.                                                                                                      |
 
-The [implemented slice](../corpus-ownership.md) also exports `create_corpus`,
+The [implemented slice](../corpus-ownership.md) also exports
 `get_source`, `upload_source`, `read_source_bytes` and `get_version_by_expression`.
-Allocation creates a new owner. Each content operation requires a corpus UUID.
+Each operation selects one corpus. Second-corpus creation remains internal.
 
 ## Release gate
 

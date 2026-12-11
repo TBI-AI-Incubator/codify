@@ -109,8 +109,7 @@ uv run codify migrate
 database is at 0034_corpus_ownership
 ```
 
-Create a corpus and set `CODIFY_CORPUS_ID` before loading documents.
-[Core corpus ownership](../corpus-ownership.md) gives the SQL and Python interfaces.
+The installation uses the [default corpus](../corpus-ownership.md) for document storage.
 
 The service listens on `127.0.0.1:5432`; database, user and password are all `codify`.
 The migrations record their state in `alembic_version_core`, so the schema can share a

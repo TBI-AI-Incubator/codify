@@ -163,7 +163,7 @@ async def test_textual_upload_with_sha_is_none_not_missing(session: AsyncSession
         SourceDocument(
             corpus_id=configured_corpus(),
             sha256=sha,
-            original_filename=f"{suffix}.txt",
+            original_filename="upload",
             byte_size=1,
             object_key=f"uploads/xz/{suffix}.txt",
             jurisdiction_code="xz",

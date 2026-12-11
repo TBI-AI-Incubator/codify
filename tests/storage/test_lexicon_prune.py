@@ -27,7 +27,7 @@ from sqlalchemy.ext.asyncio import (
 )
 
 from codify.storage import lexicon
-from codify.storage.corpora import create_corpus
+from codify.storage.corpora import _create_corpus
 from codify.storage.jurisdictions import get_or_create_jurisdiction
 from codify.storage.models import Law, Provision, Version
 from codify.testing import postgres_url
@@ -90,7 +90,7 @@ async def _seed(session: AsyncSession, tokens: str) -> tuple[uuid.UUID, uuid.UUI
     """One law with one provision carrying `tokens`; returns (law id, provision id)."""
     code = "x" + uuid.uuid4().hex[:6]
     jurisdiction = await get_or_create_jurisdiction(session, code, languages=["en"])
-    corpus_id = await create_corpus(session)
+    corpus_id = await _create_corpus(session)
     law = Law(
         corpus_id=corpus_id,
         jurisdiction_id=jurisdiction.id,

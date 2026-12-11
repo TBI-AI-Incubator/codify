@@ -7,12 +7,14 @@ import re
 import uuid
 from collections.abc import Awaitable, Callable, Sequence
 from datetime import datetime
+from pathlib import PurePath
 from typing import Any
 
 from sqlalchemy import func, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from codify.storage.corpora import DEFAULT_CORPUS_ID
 from codify.storage.models import Law, SourceDocument, Version
 
 # Matches `version_lineage`'s policy. `amend_provision` creates a child version
@@ -22,10 +24,12 @@ from codify.storage.models import Law, SourceDocument, Version
 _LINEAGE_DEPTH_CAP = 100
 
 
-def source_object_key(corpus_id: uuid.UUID, sha256: str) -> str:
+def source_object_key(corpus_id: uuid.UUID, sha256: str, filename: str = "") -> str:
     if not re.fullmatch(r"[0-9a-f]{64}", sha256):
         raise ValueError("Expected a lowercase SHA-256 digest")
-    return f"corpora/{corpus_id}/sources/{sha256}"
+    suffix = PurePath(filename).suffix.lower()
+    extension = suffix if re.fullmatch(r"\.[a-z0-9]+", suffix) else ""
+    return f"corpora/{corpus_id}/sources/{sha256}{extension}"
 
 
 async def get_source(
@@ -43,10 +47,11 @@ async def get_source(
 async def upsert_source_document(
     session: AsyncSession,
     *,
-    corpus_id: uuid.UUID,
+    corpus_id: uuid.UUID = DEFAULT_CORPUS_ID,
     sha256: str,
     original_filename: str,
     byte_size: int,
+    object_key: str,
     jurisdiction_code: str | None = None,
     page_count: int | None = None,
     pdf_title: str | None = None,
@@ -61,7 +66,7 @@ async def upsert_source_document(
         sha256=sha256,
         original_filename=original_filename,
         byte_size=byte_size,
-        object_key=source_object_key(corpus_id, sha256),
+        object_key=object_key,
         jurisdiction_code=jurisdiction_code,
         page_count=page_count,
         pdf_title=pdf_title,
@@ -96,10 +101,12 @@ async def upload_source(
 ) -> uuid.UUID:
     """Store bytes under a repeatable key and record their provenance in this transaction."""
     digest = hashlib.sha256(payload).hexdigest()
-    await put(source_object_key(corpus_id, digest), payload)
+    key = source_object_key(corpus_id, digest, original_filename)
+    await put(key, payload)
     return await upsert_source_document(
         session,
         corpus_id=corpus_id,
+        object_key=key,
         sha256=digest,
         original_filename=original_filename,
         byte_size=len(payload),
@@ -119,7 +126,7 @@ async def read_source_bytes(
 
 
 async def existing_ingest_for_source(
-    session: AsyncSession, sha256: str, *, corpus_id: uuid.UUID
+    session: AsyncSession, sha256: str, *, corpus_id: uuid.UUID = DEFAULT_CORPUS_ID
 ) -> dict[str, Any] | None:
     """The earliest version produced from this source file (with its law), or
     None if the file has not been ingested before. Drives upload-time
@@ -168,7 +175,7 @@ ORDER BY origin, depth ASC
 
 
 async def source_document_for_version(
-    session: AsyncSession, version_id: uuid.UUID, *, corpus_id: uuid.UUID
+    session: AsyncSession, version_id: uuid.UUID, *, corpus_id: uuid.UUID = DEFAULT_CORPUS_ID
 ) -> SourceDocument | None:
     """The retained upload this version came from, walking up to an ancestor's.
 
@@ -185,7 +192,10 @@ async def source_document_for_version(
 
 
 async def versions_with_available_source(
-    session: AsyncSession, version_ids: Sequence[uuid.UUID], *, corpus_id: uuid.UUID
+    session: AsyncSession,
+    version_ids: Sequence[uuid.UUID],
+    *,
+    corpus_id: uuid.UUID = DEFAULT_CORPUS_ID,
 ) -> set[uuid.UUID]:
     """Which of these versions can serve an original, own or inherited.
 

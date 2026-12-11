@@ -158,12 +158,20 @@ async def test_re_ingesting_the_same_file_backfills_the_source_text(
     xml = _akn(suffix)
     await upsert_source_document(
         session,
-        corpus_id=configured_corpus(),
+        object_key=f"uploads/{suffix}.pdf",
         sha256=suffix.rjust(64, "0"),
         original_filename=f"{suffix}.pdf",
         byte_size=1,
         jurisdiction_code="xz",
     )
+    assert (
+        await session.scalar(
+            text(
+                "SELECT object_key FROM source_documents WHERE sha256 = :sha AND corpus_id = :owner"
+            ),
+            {"sha": suffix.rjust(64, "0"), "owner": configured_corpus()},
+        )
+    ) == f"uploads/{suffix}.pdf"
     first = await save_document(
         session,
         parse_akn(xml),

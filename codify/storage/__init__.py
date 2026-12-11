@@ -6,7 +6,6 @@ from codify.storage.acquisitions import (
     find_acquisition_by_url,
     record_acquisition,
 )
-from codify.storage.corpora import create_corpus
 from codify.storage.documents import (
     DocumentProvision,
     DocumentSection,
@@ -348,7 +347,6 @@ __all__ = [
     "set_lens_run_warnings",
     "save_feedback",
     "supersede_document",
-    "create_corpus",
     "get_source",
     "read_source_bytes",
     "source_object_key",

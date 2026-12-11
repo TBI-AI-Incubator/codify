@@ -17,6 +17,7 @@ Every environment variable the `codify` package reads, found by reading its sour
 | `AZURE_FOUNDRY_OCR_RPM` | `40` | `codify.cli` | Requests per minute allowed to the direct Azure OCR endpoint in `ingest-one`. |
 | `AZURE_OPENAI_API_KEY` |  | `codify.cli` | Key for the direct Azure OCR endpoint; with `AZURE_OPENAI_ENDPOINT` set, `ingest-one` can route transcription there. |
 | `AZURE_OPENAI_ENDPOINT` | empty string | `codify.cli` | Azure endpoint whose host `ingest-one` uses to build the direct OCR address; needs `AZURE_OPENAI_API_KEY` as well. |
+| `CODIFY_CORPUS_ID` | `00000000-0000-4000-8000-000000000001` | `codify.storage.corpora` | Standalone corpus for document storage and reads. |
 | `CODIFY_DATA_ROOT` |  | `codify.data_paths` | Absolute path to a directory holding the `data/` folders (such as `jurisdictions`) in place of the ones found beside the package. |
 | `CODIFY_RELEASE` | `dev` | `codify.core.tracing` | Release name attached to traces. |
 | `EE_DATADUMP_ZIP` |  | `codify.acquisition.adapters.ee.datadump` | Path to the bulk XML archive the `ee` datadump acquirer reads when none is passed in code. |

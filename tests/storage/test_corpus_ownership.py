@@ -1,6 +1,7 @@
 """Two corpora ingest the same native document over one pooled connection."""
 
 import hashlib
+from datetime import date
 from uuid import uuid4
 
 import pytest
@@ -9,10 +10,11 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from codify.akn.io import parse_akn
-from codify.storage.corpora import create_corpus
+from codify.storage.corpora import _create_corpus
 from codify.storage.documents import get_version_document
 from codify.storage.laws import get_law_by_frbr, get_law_with_jurisdiction
 from codify.storage.models import SourceSpan
+from codify.storage.repair import dossier_inputs_for_version
 from codify.storage.repository import get_document, save_document
 from codify.storage.sources import (
     existing_ingest_for_source,
@@ -22,7 +24,12 @@ from codify.storage.sources import (
     upload_source,
     versions_with_available_source,
 )
-from codify.storage.versions import get_version, get_version_akn_length, get_version_by_expression
+from codify.storage.versions import (
+    get_version,
+    get_version_akn_length,
+    get_version_by_expression,
+    version_as_at,
+)
 from codify.testing import postgres_url
 
 pytestmark = pytest.mark.integration
@@ -67,7 +74,7 @@ async def test_independent_uploads_and_relationships():
     engine = create_async_engine(postgres_url(), pool_size=1, max_overflow=0)
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     async with sessions.begin() as session:
-        a, b = await create_corpus(session), await create_corpus(session)
+        a, b = await _create_corpus(session), await _create_corpus(session)
     try:
         async with sessions() as session:
             discarded, _ = await ingest(session, a, "discarded.xml")
@@ -96,6 +103,27 @@ async def test_independent_uploads_and_relationships():
             assert await existing_ingest_for_source(session, digest, corpus_id=b) is None
             assert await source_document_for_version(session, va, corpus_id=b) is None
             assert await versions_with_available_source(session, [va], corpus_id=b) == set()
+            for strict in (True, False):
+                assert (
+                    await version_as_at(session, law, date.max, corpus_id=b, strict=strict) is None
+                )
+                assert (
+                    await version_as_at(session, law, date.max, corpus_id=a, strict=strict)
+                ).id == va
+            assert await dossier_inputs_for_version(session, va, corpus_id=b) is None
+            assert (await dossier_inputs_for_version(session, va, corpus_id=a)).version_id == str(
+                va
+            )
+            with pytest.raises(LookupError, match="No source with SHA-256"):
+                async with session.begin_nested():
+                    await save_document(
+                        session,
+                        doc,
+                        corpus_id=b,
+                        jurisdiction_code="xa",
+                        law_title="Bell",
+                        source_sha256=digest,
+                    )
             span = SourceSpan(
                 corpus_id=a,
                 source_sha256=digest,
@@ -183,7 +211,7 @@ async def test_independent_uploads_and_relationships():
                 assert await versions_with_available_source(
                     session, [va, vb], corpus_id=corpus
                 ) == {version}
-            assert set(objects) == {f"corpora/{c}/sources/{digest}" for c in (a, b)}
+            assert set(objects) == {f"corpora/{c}/sources/{digest}.xml" for c in (a, b)}
             for table, columns in [
                 ("laws", "jurisdiction_id, title, doctype, frbr_work_uri"),
                 ("versions", "law_id, language, expression_date, expression_uri, akn_xml"),
