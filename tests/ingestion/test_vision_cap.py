@@ -126,7 +126,7 @@ async def test_the_model_and_the_ink_see_the_capped_page_off_the_loop(
         return {}, {}
 
     monkeypatch.setattr(ocr, "PdfReader", lambda *_: SimpleNamespace(pages=[_Page()]))
-    monkeypatch.setattr(ocr, "build_document_context", lambda *_: "")
+    monkeypatch.setattr(ocr, "build_document_context", lambda *_a, **_k: "")
     monkeypatch.setattr(ocr, "_layout_pass", _no_layout)
     monkeypatch.setattr(ocr, "_render_window", _window)
     monkeypatch.setattr(ocr, "ink_ratio", _recording_ink)
