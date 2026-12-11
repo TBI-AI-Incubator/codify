@@ -5,7 +5,7 @@ from uuid import uuid4
 
 import pytest
 from alembic import command
-from sqlalchemy import create_engine, text
+from sqlalchemy import Engine, create_engine, event, text
 from sqlalchemy.exc import DBAPIError
 
 from tests.storage.test_embeddings_by_jurisdiction import _migrate, _sync
@@ -48,6 +48,21 @@ def test_backfill_and_guarded_downgrade(temp_db):
             """),
                 {"id": version, "law": law, "hash": digest},
             )
+            before = conn.execute(text("SELECT id, updated_at FROM laws ORDER BY id")).all()
+
+        def interrupt_validation(conn, cursor, statement, parameters, context, many):
+            if statement == "ALTER TABLE versions VALIDATE CONSTRAINT versions_source_complete":
+                raise RuntimeError("interrupted validation")
+
+        event.listen(Engine, "before_cursor_execute", interrupt_validation)
+        try:
+            with pytest.raises(RuntimeError, match="interrupted validation"):
+                _migrate(temp_db, command.upgrade, "0034_corpus_ownership")
+        finally:
+            event.remove(Engine, "before_cursor_execute", interrupt_validation)
+        with engine.begin() as conn:
+            retained_source = conn.scalar(text("SELECT source_id FROM versions"))
+            assert retained_source is not None
         _migrate(temp_db, command.upgrade, "0034_corpus_ownership")
         with engine.begin() as conn:
             row = conn.execute(
@@ -58,6 +73,15 @@ def test_backfill_and_guarded_downgrade(temp_db):
             """)
             ).one()
             assert tuple(row) == (version, law, digest, "archive/reed.txt")
+            assert conn.scalar(text("SELECT source_id FROM versions")) == retained_source
+            assert conn.execute(text("SELECT id, updated_at FROM laws ORDER BY id")).all() == before
+            assert (
+                str(conn.scalar(text("SELECT corpus_id FROM laws WHERE id = :id"), {"id": law}))
+                == "00000000-0000-4000-8000-000000000001"
+            )
+            assert conn.scalar(
+                text("SELECT pg_get_indexdef('versions_source_id_idx'::regclass)")
+            ).endswith("USING btree (source_id) WHERE (source_id IS NOT NULL)")
             other = conn.scalar(text("INSERT INTO corpora DEFAULT VALUES RETURNING id"))
             conn.execute(
                 text("""
