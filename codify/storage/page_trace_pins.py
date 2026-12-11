@@ -7,15 +7,54 @@ retained source text, AKN, source identity, halt or human approval changes.
 For a derived edition, take FOR NO KEY UPDATE locks and pin the full lineage
 from original to child. For several lineages, order by depth then version UUID.
 Direct and inherited source spans are ineligible because they draw on shared pages.
+Writers take the same version locks before modifying the evidence rows.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from uuid import UUID
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
+
+# The migration and supported source writers use the same physical lock order.
+# Parameters substituted here are SQL fragments supplied only by these two callers.
+_ORDERED_LOCKS = """
+    WITH RECURSIVE ancestors AS (
+        SELECT id AS owner, id, parent_version_id FROM versions WHERE id=ANY({sources})
+        UNION
+        SELECT a.owner, p.id, p.parent_version_id
+        FROM versions p JOIN ancestors a ON p.id=a.parent_version_id
+    ), depths AS (
+        SELECT owner, count(*) AS depth FROM ancestors GROUP BY owner
+    )
+    SELECT v.id FROM versions v JOIN depths d ON v.id=d.owner
+    ORDER BY d.depth, v.id FOR {mode} OF v
+"""
+
+
+async def lock_source_versions(
+    session: AsyncSession, sources: Collection[UUID], *, exclude_dependents: bool = False
+) -> None:
+    """Lock version owners before changing their evidence or deleting a document."""
+    if not sources:
+        return
+    mode = "UPDATE" if exclude_dependents else "NO KEY UPDATE"
+    if len(sources) == 1:
+        await session.execute(
+            text(
+                "SELECT id FROM versions WHERE id=:id FOR UPDATE"
+                if exclude_dependents
+                else "SELECT id FROM versions WHERE id=:id FOR NO KEY UPDATE"
+            ),
+            {"id": next(iter(sources))},
+        )
+    else:
+        await session.execute(
+            text(_ORDERED_LOCKS.format(sources="CAST(:ids AS uuid[])", mode=mode)),
+            {"ids": list(sources)},
+        )
 
 
 def ensure_page_trace_pin_table(execute: Callable[[str], object]) -> None:

@@ -10,7 +10,29 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from codify.storage.models import PageRead, SourceSpanPage
+from codify.storage.page_trace_pins import lock_source_versions
 from codify.storage.spans import span_for_version, span_page_reads
+
+
+async def _lock_run_owners(
+    session: AsyncSession, run_id: uuid.UUID, destinations: set[uuid.UUID]
+) -> None:
+    # A different worker may already hold a version before attaching this run.
+    # Never wait for its run while holding that version. A competing attempt
+    # retries before changing any reads, then discovers the committed owners.
+    if not await session.scalar(
+        text("SELECT pg_try_advisory_xact_lock(hashtextextended(:key, 0))"),
+        {"key": f"codify:page-reads:{run_id}"},
+    ):
+        raise RuntimeError(f"Page reads for run {run_id} are changing; retry the transaction")
+    existing = await session.scalars(
+        text(
+            "SELECT DISTINCT version_id FROM page_reads WHERE run_id=:rid "
+            "AND version_id IS NOT NULL"
+        ),
+        {"rid": run_id},
+    )
+    await lock_source_versions(session, destinations.union(existing))
 
 
 async def save_page_reads(
@@ -20,10 +42,14 @@ async def save_page_reads(
 
     The last attempt wins as a set. The step that writes these retries, and the
     retry's text is what the workflow goes on to structure, so keeping the first
-    attempt's rows would leave the trace explaining text nobody used.
+    attempt's rows would leave the trace explaining text nobody used. Overlapping
+    writes to this same run must retry their transaction to use the new owner.
     """
     if not reads:
         return 0
+    await _lock_run_owners(
+        session, run_id, {r.version_id for r in reads if r.version_id is not None}
+    )
     await session.execute(text("DELETE FROM page_reads WHERE run_id = :rid"), {"rid": run_id})
     for read in reads:
         read.run_id = run_id
@@ -43,7 +69,9 @@ async def attach_page_reads_to_version(
     re-OCR replaces the AKN in place the read behind the old text no longer
     explains the row, but a run that wrote nothing must not erase what it cannot
     replace. Zero is the normal answer on the lanes that never read pages.
+    A simultaneous write to the same run must retry its transaction.
     """
+    await _lock_run_owners(session, run_id, {version_id})
     result = await session.execute(
         text("UPDATE page_reads SET version_id = :vid WHERE run_id = :rid"),
         {"vid": version_id, "rid": run_id},

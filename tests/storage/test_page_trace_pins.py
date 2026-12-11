@@ -10,7 +10,7 @@ from datetime import UTC, date, datetime
 
 import pytest
 from sqlalchemy import text
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from codify.storage.models import (
@@ -26,6 +26,7 @@ from codify.storage.models import (
 from codify.storage.page_reads import attach_page_reads_to_version, save_page_reads
 from codify.storage.page_trace_pins import register_page_trace_pin
 from codify.storage.repair_proposals import persist_approved_repair
+from codify.storage.repository import lock_and_count_dependents
 from codify.storage.versions import save_version_source_text, update_repaired_akn
 from codify.testing import postgres_url
 
@@ -315,7 +316,10 @@ async def test_retained_source_text_change_revokes_its_pin_but_an_identical_save
         assert not await _pins(session, version)
 
 
-async def test_page_transfer_and_lineage_registration_lock_the_original_first(corpus):
+@pytest.mark.parametrize("change", ["transfer", "remove_source_text", "replace_approvers"])
+async def test_bulk_evidence_change_and_lineage_registration_lock_the_original_first(
+    corpus, change
+):
     sessions, (parent_id, _, _) = corpus
     # Put the child first in UUID order: a transfer must still wait on its parent first.
     child_id = uuid.UUID(int=parent_id.int - 1)
@@ -332,16 +336,43 @@ async def test_page_transfer_and_lineage_registration_lock_the_original_first(co
         )
         page = PageRead(version_id=parent_id, page_number=1, text="read")
         session.add_all([child, page])
+        await session.flush()
+        # Put the child first in the two evidence tables as well.
+        for owner in (child.id, parent_id):
+            await save_version_source_text(session, owner, "text")
+            session.add(
+                RepairProposalRow(
+                    version_id=owner,
+                    check_name="text",
+                    risk_class="high",
+                    status="applied",
+                    decided_by="earlier",
+                    decided_at=datetime.now(UTC),
+                )
+            )
+            await session.flush()
     async with sessions() as reviewing, sessions() as moving:
         # The reviewer has reached the original, but has yet to inspect the child.
         await register_page_trace_pin(reviewing, source_version_id=parent_id, pin_id=uuid.uuid4())
         mover_pid = await moving.scalar(text("SELECT pg_backend_pid()"))
-        transfer = asyncio.create_task(
-            moving.execute(
+        if change == "transfer":
+            mutation = moving.execute(
                 text("UPDATE page_reads SET version_id=:child WHERE id=:page"),
                 {"child": child_id, "page": page.id},
             )
-        )
+        else:
+            # Scan the fixture in physical insertion order, child first, to
+            # distinguish statement-wide ordering from per-row triggers.
+            await moving.execute(text("SET LOCAL enable_indexscan=off"))
+            await moving.execute(text("SET LOCAL enable_bitmapscan=off"))
+            sql = (
+                "DELETE FROM version_source_texts WHERE version_id IN (:parent,:child)"
+                if change == "remove_source_text"
+                else "UPDATE repair_proposals SET decided_by='updated' "
+                "WHERE version_id IN (:parent,:child)"
+            )
+            mutation = moving.execute(text(sql), {"parent": parent_id, "child": child.id})
+        transfer = asyncio.create_task(mutation)
         try:
             async with asyncio.timeout(5):
                 while not await reviewing.scalar(
@@ -362,3 +393,97 @@ async def test_page_transfer_and_lineage_registration_lock_the_original_first(co
             await asyncio.gather(transfer, return_exceptions=True)
         assert not await _pins(reviewing, parent_id)
         assert not await _pins(reviewing, child_id)
+
+
+@pytest.mark.parametrize("evidence", ["run_pages", "source_text", "human_repair"])
+async def test_document_deletion_can_cascade_while_a_source_writer_waits(corpus, evidence):
+    sessions, (source, _, _) = corpus
+    async with sessions.begin() as session:
+        version = await session.get(Version, source)
+        run = RunRow(kind="ingest")
+        session.add(run)
+        await session.flush()
+        session.add(PageRead(version_id=source, run_id=run.id, page_number=1, text="retained"))
+        proposal = RepairProposalRow(
+            version_id=source,
+            check_name="text",
+            risk_class="high",
+            status="approved",
+            decided_by="reader",
+            decided_at=datetime.now(UTC),
+        )
+        session.add(proposal)
+        await save_version_source_text(session, source, "retained")
+    async with sessions() as deleting, sessions() as writing:
+        await lock_and_count_dependents(deleting, law_id=version.law_id)
+        writer_pid = await writing.scalar(text("SELECT pg_backend_pid()"))
+        if evidence == "run_pages":
+            mutation = save_page_reads(
+                writing, run_id=run.id, reads=[PageRead(page_number=1, text="corrected")]
+            )
+        elif evidence == "source_text":
+            mutation = save_version_source_text(writing, source, "corrected")
+        else:
+            mutation = persist_approved_repair(writing, proposal.id, "<act/>", attribution="repair")
+        applying = asyncio.create_task(mutation)
+        try:
+            async with asyncio.timeout(5):
+                while not await deleting.scalar(
+                    text("SELECT pg_backend_pid()=ANY(pg_blocking_pids(:pid))"), {"pid": writer_pid}
+                ):
+                    await asyncio.sleep(0.01)
+            # This is the FK cascade used by supersede_document. The writer
+            # must have waited before taking any row the cascade will delete.
+            await deleting.execute(text("SET LOCAL lock_timeout='2s'"))
+            await deleting.execute(text("DELETE FROM laws WHERE id=:id"), {"id": version.law_id})
+            await deleting.commit()
+            if evidence == "run_pages":
+                assert await asyncio.wait_for(applying, timeout=5) == 1
+            elif evidence == "source_text":
+                with pytest.raises(IntegrityError) as gone:
+                    await asyncio.wait_for(applying, timeout=5)
+                assert gone.value.orig.sqlstate == "23503"
+            else:
+                with pytest.raises(LookupError):
+                    await asyncio.wait_for(applying, timeout=5)
+        finally:
+            await deleting.rollback()
+            if not applying.done():
+                applying.cancel()
+            await asyncio.gather(applying, return_exceptions=True)
+            await writing.rollback()
+    async with sessions.begin() as session:
+        await session.execute(text("DELETE FROM runs WHERE id=:id"), {"id": run.id})
+
+
+async def test_overlapping_run_save_retries_against_the_newly_attached_owner(corpus):
+    sessions, (source, destination, _) = corpus
+    async with sessions.begin() as session:
+        run = RunRow(kind="ingest")
+        session.add(run)
+        await session.flush()
+        session.add(PageRead(version_id=source, run_id=run.id, page_number=1, text="earlier"))
+    async with sessions() as attaching, sessions() as saving:
+        assert (
+            await attach_page_reads_to_version(attaching, run_id=run.id, version_id=destination)
+            == 1
+        )
+
+        async def replace():
+            return await save_page_reads(
+                saving, run_id=run.id, reads=[PageRead(page_number=1, text="later")]
+            )
+
+        with pytest.raises(RuntimeError, match="retry the transaction"):
+            await replace()
+        await saving.rollback()
+        await attaching.commit()
+        pin = uuid.uuid4()
+        await register_page_trace_pin(attaching, source_version_id=destination, pin_id=pin)
+        await attaching.commit()
+        assert await replace() == 1
+        await saving.commit()
+        assert not await _pins(attaching, destination)
+    async with sessions.begin() as session:
+        await session.execute(text("DELETE FROM page_reads WHERE run_id=:id"), {"id": run.id})
+        await session.execute(text("DELETE FROM runs WHERE id=:id"), {"id": run.id})
