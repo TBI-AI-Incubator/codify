@@ -313,3 +313,52 @@ async def test_retained_source_text_change_revokes_its_pin_but_an_identical_save
             text("DELETE FROM version_source_texts WHERE version_id=:id"), {"id": version}
         )
         assert not await _pins(session, version)
+
+
+async def test_page_transfer_and_lineage_registration_lock_the_original_first(corpus):
+    sessions, (parent_id, _, _) = corpus
+    # Put the child first in UUID order: a transfer must still wait on its parent first.
+    child_id = uuid.UUID(int=parent_id.int - 1)
+    async with sessions.begin() as session:
+        parent = await session.get(Version, parent_id)
+        child = Version(
+            id=child_id,
+            law_id=parent.law_id,
+            parent_version_id=parent_id,
+            language="eng",
+            expression_date=date(2010, 1, 1),
+            expression_uri=uuid.uuid4().hex,
+            akn_xml="<act/>",
+        )
+        page = PageRead(version_id=parent_id, page_number=1, text="read")
+        session.add_all([child, page])
+    async with sessions() as reviewing, sessions() as moving:
+        # The reviewer has reached the original, but has yet to inspect the child.
+        await register_page_trace_pin(reviewing, source_version_id=parent_id, pin_id=uuid.uuid4())
+        mover_pid = await moving.scalar(text("SELECT pg_backend_pid()"))
+        transfer = asyncio.create_task(
+            moving.execute(
+                text("UPDATE page_reads SET version_id=:child WHERE id=:page"),
+                {"child": child_id, "page": page.id},
+            )
+        )
+        try:
+            async with asyncio.timeout(5):
+                while not await reviewing.scalar(
+                    text("SELECT pg_backend_pid()=ANY(pg_blocking_pids(:pid))"), {"pid": mover_pid}
+                ):
+                    await asyncio.sleep(0.01)
+            await reviewing.execute(text("SET LOCAL lock_timeout='2s'"))
+            await register_page_trace_pin(
+                reviewing, source_version_id=child_id, pin_id=uuid.uuid4()
+            )
+            await reviewing.commit()
+            await asyncio.wait_for(transfer, timeout=5)
+            await moving.commit()
+        finally:
+            await reviewing.rollback()
+            if not transfer.done():
+                transfer.cancel()
+            await asyncio.gather(transfer, return_exceptions=True)
+        assert not await _pins(reviewing, parent_id)
+        assert not await _pins(reviewing, child_id)

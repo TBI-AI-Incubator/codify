@@ -4,7 +4,8 @@ Lock the source version before reading the trace, then register the pin in the
 same transaction as the result it protects. A consumer can reference the pin's
 id with ON DELETE CASCADE to withdraw that result when its own OCR reads,
 retained source text, AKN, source identity, halt or human approval changes.
-For a derived edition, lock and pin the full lineage from original to child.
+For a derived edition, take FOR NO KEY UPDATE locks and pin the full lineage
+from original to child. For several lineages, order by depth then version UUID.
 Direct and inherited source spans are ineligible because they draw on shared pages.
 """
 

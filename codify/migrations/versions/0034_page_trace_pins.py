@@ -23,8 +23,25 @@ def upgrade() -> None:
         CREATE FUNCTION advance_page_trace_pin_fences(sources uuid[]) RETURNS boolean
         LANGUAGE plpgsql AS $$
         BEGIN
-            -- New registrations must join the same lock order even when no pin exists.
-            PERFORM 1 FROM versions WHERE id=ANY(sources) ORDER BY id FOR NO KEY UPDATE;
+            -- Most writes change one trace. For a transfer, lock originals before
+            -- descendants, as a lineage reader does, then order peers by UUID.
+            IF cardinality(sources)=1 THEN
+                PERFORM 1 FROM versions WHERE id=sources[1] FOR NO KEY UPDATE;
+            ELSE
+                PERFORM 1 FROM (
+                    WITH RECURSIVE ancestors AS (
+                        SELECT id AS owner, id, parent_version_id
+                        FROM versions WHERE id=ANY(sources)
+                        UNION
+                        SELECT a.owner, p.id, p.parent_version_id
+                        FROM versions p JOIN ancestors a ON p.id=a.parent_version_id
+                    ), depths AS (
+                        SELECT owner, count(*) AS depth FROM ancestors GROUP BY owner
+                    )
+                    SELECT v.id FROM versions v JOIN depths d ON v.id=d.owner
+                    ORDER BY d.depth, v.id FOR NO KEY UPDATE OF v
+                ) locked_versions;
+            END IF;
             IF NOT FOUND THEN RETURN false; END IF;
             -- A row lock alone cannot advance a repeatable-read snapshot. The
             -- conflicting write makes an obsolete reader or writer retry its transaction.
