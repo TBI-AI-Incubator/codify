@@ -405,11 +405,13 @@ def build_document_context(
     pdf_bytes: bytes,
     title: str = "",
     country: str = "",
+    with_text: bool = True,
 ) -> str:
-    """Fast profile from pypdf partial text + upload metadata."""
+    """Fast profile from pypdf partial text + upload metadata; metadata alone when the
+    text layer is not to be trusted."""
     reader = PdfReader(io.BytesIO(pdf_bytes))
     snippets = []
-    for page in reader.pages[:3]:
+    for page in reader.pages[:3] if with_text else []:
         text = (page.extract_text() or "").strip()[:200]
         if text:
             snippets.append(text)
@@ -996,7 +998,7 @@ async def _read_pages(
     overlay_pages = {
         i + 1 for i, page in enumerate(reader.pages) if _has_visible_text_overlay(page)
     }
-    doc_context = build_document_context(pdf_bytes, title, country)
+    doc_context = build_document_context(pdf_bytes, title, country, with_text=not ocr_required)
     # Source furniture is declared per jurisdiction, not compiled in: a portal's
     # masthead is data about that source, and it leaves with the config.
     furniture_lines = furniture_line_patterns(country)

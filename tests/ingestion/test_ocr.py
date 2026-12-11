@@ -1474,8 +1474,9 @@ async def test_ocr_required_never_anchors_vision_on_the_layer(monkeypatch) -> No
     async def _fake_layout(*_a: object, **_k: object) -> tuple[dict, dict]:
         return {}, {}
 
-    async def _fake_ocr(*_a: object, page_text_layer: str = "", **_k: object) -> str:
+    async def _fake_ocr(*a: object, page_text_layer: str = "", **_k: object) -> str:
         captured["anchor"] = page_text_layer
+        captured["context"] = str(a[4])
         return "Article 1 Everyone has the right to life."
 
     async def _fake_window(_pdf: bytes, first: int, last: int, _dpi: int) -> dict[int, bytes]:
@@ -1489,8 +1490,10 @@ async def test_ocr_required_never_anchors_vision_on_the_layer(monkeypatch) -> No
 
     await extract_text_from_pdf(b"%PDF-fake", client=object())
     assert captured["anchor"] == "Art. 1"
+    assert "Art. 1" in captured["context"]
     await extract_text_from_pdf(b"%PDF-fake", client=object(), ocr_required=True)
     assert captured["anchor"] == ""
+    assert "Art. 1" not in captured["context"]
 
 
 @pytest.mark.asyncio
