@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from codify.akn.io import parse_akn
 from codify.pipeline.enrich.bluebell import parse_to_akn
+from codify.storage.corpora import DEFAULT_CORPUS_ID
 from codify.storage.graph import citation_chain
 from codify.storage.models import CrossReference, Law, Provision, Version
 from codify.storage.provisions import find_provision_id_by_eid
@@ -48,6 +49,7 @@ async def _cited_act(session: AsyncSession) -> uuid.UUID:
     vid = await save_document(
         session,
         parse_akn(akn),
+        corpus_id=DEFAULT_CORPUS_ID,
         jurisdiction_code="xa",
         law_title="Freedom of Information Act, 2001",
         akn_xml=akn,
@@ -63,6 +65,7 @@ async def _stored(session: AsyncSession, doctype: str, locality: str | None) -> 
     vid = await save_document(
         session,
         done.document,
+        corpus_id=DEFAULT_CORPUS_ID,
         jurisdiction_code="xa",
         law_title=title,
         doctype=doctype,
@@ -132,7 +135,12 @@ async def test_a_schedules_citation_survives_a_refresh(session: AsyncSession) ->
     )
     akn = parse_to_akn(bluebell, "xa", doctype="guidance", date="2024-07-01", number="7")
     vid = await save_document(
-        session, parse_akn(akn), jurisdiction_code="xa", law_title="Model replies", akn_xml=akn
+        session,
+        parse_akn(akn),
+        corpus_id=DEFAULT_CORPUS_ID,
+        jurisdiction_code="xa",
+        law_title="Model replies",
+        akn_xml=akn,
     )
     await resolve_references_for_version(session, vid)
     expected = [("att_1__sec_1__content", True, act)]

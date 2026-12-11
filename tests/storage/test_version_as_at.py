@@ -85,6 +85,7 @@ async def test_strict_ties_use_ingestion_then_uri(session: AsyncSession) -> None
     selected = await version_as_at(session, law, date(2020, 1, 1), strict=True)
     assert selected is not None and selected.id == latest
 
+    await session.execute(text("SET CONSTRAINTS ALL IMMEDIATE"))
     await session.execute(text("ALTER TABLE versions DISABLE TRIGGER versions_enforce_immutable"))
     await session.execute(
         text("UPDATE versions SET ingested_at = '2020-01-01' WHERE law_id = :law"),
@@ -255,8 +256,8 @@ async def test_dated_state(session, on, language, expected, previous, following)
     if language == "history_only":
         law_id = await session.scalar(
             text("""
-                INSERT INTO laws (jurisdiction_id, title, doctype, frbr_work_uri)
-                SELECT jurisdiction_id, title, doctype, frbr_work_uri || '-history'
+                INSERT INTO laws (corpus_id, jurisdiction_id, title, doctype, frbr_work_uri)
+                SELECT corpus_id, jurisdiction_id, title, doctype, frbr_work_uri || '-history'
                 FROM laws WHERE id = :law RETURNING id
             """),
             {"law": law_id},

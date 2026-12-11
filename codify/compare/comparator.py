@@ -50,6 +50,7 @@ from codify.core.tracing import (
 )
 from codify.embed.client import EmbeddingClient
 from codify.observability import ProgressEvent, with_progress
+from codify.storage.corpora import DEFAULT_CORPUS_ID
 
 logger = structlog.get_logger()
 
@@ -90,14 +91,18 @@ async def _embed_group(
 
 
 async def warm_comparator_cache(
-    session: AsyncSession, version_id: uuid.UUID, *, client: EmbeddingClient
+    session: AsyncSession,
+    version_id: uuid.UUID,
+    *,
+    client: EmbeddingClient,
+    corpus_id: uuid.UUID = DEFAULT_CORPUS_ID,
 ) -> int:
     """Prime version_unit_embeddings so the first compare is a DB read, not an inline embed."""
     from codify.akn import parse_akn
     from codify.storage.embeddings import embed_provisions_cached
     from codify.storage.versions import get_version
 
-    ver = await get_version(session, version_id)
+    ver = await get_version(session, version_id, corpus_id=corpus_id)
     if ver is None:
         return 0
     doc = parse_akn(ver.akn_xml.encode("utf-8"))

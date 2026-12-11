@@ -1,7 +1,8 @@
 # Corpus ownership
 
-Status: proposed storage contract. The current storage API does not enforce these
-boundaries. This document adds no schema changes or access controls.
+The [first storage slice](../corpus-ownership.md) implements ownership for works,
+expressions and upload provenance. This proposal also describes the outstanding
+constraints and query changes needed for private workspaces.
 
 ## Boundary
 
@@ -18,7 +19,7 @@ This first design has no shared-content exception, corpus inheritance or implici
 cross-corpus access. An explicit copy creates independent records and provenance.
 Public jurisdiction configuration and parsing rules may remain shared.
 
-## Existing storage contracts
+## Storage contracts before revision 0035
 
 Paths below are relative to the repository root. These are source observations,
 not claims about any running installation.
@@ -172,7 +173,7 @@ or disabled before enabling duplicate legal URIs across corpora.
 
 ## API contract
 
-Core provides `create_corpus(session, *, corpus_id: UUID)` and
+The proposed multi-corpus API provides `create_corpus(session, *, corpus_id: UUID)` and
 `get_corpus(session, *, corpus_id: UUID)`. The calling application generates a fresh
 UUID once, durably retains it for retries, and supplies it explicitly. Creation inserts
 only the identifier; concurrent/repeated calls with that same UUID return the existing
@@ -185,7 +186,8 @@ as an ownership-claim API. Deletion, transfer and corpus discovery remain out of
 Use a required keyword-only `corpus_id: UUID` on corpus storage entry points.
 A UUID is sufficient for this boundary; a new session wrapper or permissions framework
 is not required. Application access contexts may carry the UUID after authorisation.
-There is no default corpus and no `None` meaning all corpora.
+The first slice retains a named default corpus for existing callers. The final
+multi-corpus API requires explicit selection. See [adoption surface](../corpus-ownership.md).
 
 - Save and source upsert require the corpus before any lookup or write. Source upsert
   returns the owned source UUID. Duplicate detection is local to the corpus.

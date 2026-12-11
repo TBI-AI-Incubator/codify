@@ -21,6 +21,7 @@ from sqlalchemy.orm import defer
 from codify.akn._schema import AKN_NS, document_element
 from codify.akn.elements import ElementBase
 from codify.frbr import expression_uri_version, wording_date
+from codify.storage.corpora import DEFAULT_CORPUS_ID
 from codify.storage.models import Jurisdiction, Law, Version
 from codify.storage.page_trace_pins import lock_source_versions
 from codify.storage.schema_gate import gate_akn
@@ -48,18 +49,39 @@ _LEAF_KINDS = frozenset({"article", "paragraph", "subparagraph", "point"})
 
 
 async def get_version(
-    session: AsyncSession, version_id: uuid.UUID, *, with_akn: bool = True
+    session: AsyncSession,
+    version_id: uuid.UUID,
+    *,
+    corpus_id: uuid.UUID = DEFAULT_CORPUS_ID,
+    with_akn: bool = True,
 ) -> Version | None:
     """`with_akn=False` leaves the document body unloaded for a metadata read."""
     stmt = select(Version).options(*([] if with_akn else [defer(Version.akn_xml)]))
-    result = await session.execute(stmt.where(Version.id == version_id))
+    result = await session.execute(
+        stmt.where(Version.corpus_id == corpus_id, Version.id == version_id)
+    )
     return result.scalar_one_or_none()
 
 
-async def get_version_akn_length(session: AsyncSession, version_id: uuid.UUID) -> int | None:
+async def get_version_by_expression(
+    session: AsyncSession, expression_uri: str, *, corpus_id: uuid.UUID = DEFAULT_CORPUS_ID
+) -> Version | None:
+    rows = await session.execute(
+        select(Version).where(
+            Version.corpus_id == corpus_id, Version.expression_uri == expression_uri
+        )
+    )
+    return rows.scalar_one_or_none()
+
+
+async def get_version_akn_length(
+    session: AsyncSession, version_id: uuid.UUID, *, corpus_id: uuid.UUID = DEFAULT_CORPUS_ID
+) -> int | None:
     """The body's length in characters, measured in the database; None for no such version."""
     result = await session.execute(
-        select(func.length(Version.akn_xml)).where(Version.id == version_id)
+        select(func.length(Version.akn_xml)).where(
+            Version.corpus_id == corpus_id, Version.id == version_id
+        )
     )
     length = result.scalar_one_or_none()
     return None if length is None else int(length)
@@ -154,6 +176,7 @@ async def version_id_as_at(
     as_at: date,
     language: str | None = None,
     *,
+    corpus_id: uuid.UUID = DEFAULT_CORPUS_ID,
     strict: bool = False,
     allow_future: bool = False,
     require_provisions: bool = False,
@@ -161,7 +184,7 @@ async def version_id_as_at(
 ) -> uuid.UUID | None:
     """Return the selected expression ID using version metadata alone."""
     provision_filter = "TRUE" if require_provisions else ""
-    params: dict[str, Any] = {"law_id": law_id}
+    params: dict[str, Any] = {"law_id": law_id, "corpus_id": corpus_id}
     if language:
         params["language"] = language
     if named_id is not None:
@@ -173,7 +196,7 @@ async def version_id_as_at(
         candidates = await session.execute(
             text(
                 f"""SELECT c.id, c.language, c.expression_uri, c.expression_date FROM versions c
-                    WHERE c.law_id = :law_id AND {eligible}
+                    WHERE c.corpus_id = :corpus_id AND c.law_id = :law_id AND {eligible}
                     ORDER BY c.ingested_at DESC, c.expression_uri DESC, c.id DESC"""  # noqa: S608
             ),
             params,
@@ -202,7 +225,7 @@ async def version_id_as_at(
         return winner_id
 
     winner = current_version_sql(
-        ":law_id",
+        "(SELECT id FROM laws WHERE id = :law_id AND corpus_id = :corpus_id)",
         allow_future=allow_future,
         as_at=":as_at",
         language=bool(language),
@@ -221,6 +244,7 @@ async def version_as_at(
     as_at: date,
     language: str | None = None,
     *,
+    corpus_id: uuid.UUID = DEFAULT_CORPUS_ID,
     strict: bool = False,
     allow_future: bool = False,
     require_provisions: bool = False,
@@ -233,11 +257,16 @@ async def version_as_at(
         as_at,
         language,
         strict=strict,
+        corpus_id=corpus_id,
         allow_future=allow_future,
         require_provisions=require_provisions,
         named_id=named_id,
     )
-    return await get_version(session, winner_id) if winner_id is not None else None
+    return (
+        await get_version(session, winner_id, corpus_id=corpus_id)
+        if winner_id is not None
+        else None
+    )
 
 
 async def version_state_as_at(
@@ -246,6 +275,7 @@ async def version_state_as_at(
     as_at: date,
     language: str | None = None,
     *,
+    corpus_id: uuid.UUID = DEFAULT_CORPUS_ID,
     exact_language: bool = False,
     publisher_text_only: bool = True,
 ) -> RowMapping | Version | None:
@@ -257,7 +287,8 @@ async def version_state_as_at(
             f"""
             WITH spans AS NOT MATERIALIZED (
                 SELECT d.* FROM dated_expressions d
-                JOIN history_works w ON w.id = d.work_id WHERE w.law_id = :law_id
+                JOIN history_works w ON w.id = d.work_id JOIN laws l ON l.id = w.law_id
+                WHERE l.id = :law_id AND l.corpus_id = :corpus_id
             ), base AS (
                 SELECT {_base_language_sql(":law_id")} AS language
             ), texts AS NOT MATERIALIZED (
@@ -283,6 +314,7 @@ async def version_state_as_at(
         ),
         {
             "law_id": law_id,
+            "corpus_id": corpus_id,
             "language": language,
             "on_date": as_at,
             "publisher_text_only": publisher_text_only,
@@ -292,7 +324,7 @@ async def version_state_as_at(
     dated = result.mappings().one_or_none()
     if dated is not None:
         return dated
-    stored = await version_as_at(session, law_id, as_at, language)
+    stored = await version_as_at(session, law_id, as_at, language, corpus_id=corpus_id)
     return None if exact_language and stored and stored.language != language else stored
 
 
@@ -766,6 +798,7 @@ def _walk_patch(node: Any, target_eid: str, new_text: str) -> bool:
 async def amend_provision(
     session: AsyncSession,
     *,
+    corpus_id: uuid.UUID = DEFAULT_CORPUS_ID,
     parent_version_id: uuid.UUID,
     finding_id: uuid.UUID,
     provision_eid: str,
@@ -788,9 +821,7 @@ async def amend_provision(
     from codify.storage.events import Event, save_event
     from codify.storage.repository import save_document
 
-    parent = (
-        await session.execute(select(Version).where(Version.id == parent_version_id))
-    ).scalar_one_or_none()
+    parent = await get_version(session, parent_version_id, corpus_id=corpus_id)
     if parent is None:
         raise LookupError(f"parent version {parent_version_id} not found")
 
@@ -833,6 +864,7 @@ async def amend_provision(
         new_version_id = await save_document(
             session,
             doc,
+            corpus_id=corpus_id,
             jurisdiction_code=jurisdiction.code,
             law_title=law.title,
             doctype=law.doctype,
@@ -941,6 +973,7 @@ __all__ = [
     "current_version_sql",
     "count_versions_for_law",
     "get_version",
+    "get_version_by_expression",
     "get_version_akn_length",
     "get_version_source_text",
     "retain_source",

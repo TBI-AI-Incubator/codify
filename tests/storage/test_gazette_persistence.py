@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import (
 
 from codify.akn.io import parse_akn
 from codify.pipeline.enrich.bluebell import parse_to_akn
+from codify.storage.corpora import DEFAULT_CORPUS_ID
 from codify.storage.repository import SaveOutcome, save_document_reporting
 
 pytestmark = pytest.mark.integration
@@ -102,6 +103,7 @@ async def _save(
     return await save_document_reporting(
         session,
         doc,
+        corpus_id=DEFAULT_CORPUS_ID,
         jurisdiction_code="xz",
         law_title=f"Gaz {num}",
         akn_xml=xml,

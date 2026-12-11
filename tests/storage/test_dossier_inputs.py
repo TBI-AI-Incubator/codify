@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import (
 from codify.akn.io import parse_akn
 from codify.pipeline.enrich.bluebell import parse_to_akn
 from codify.repair.dossier import assemble_dossier
+from codify.storage.corpora import DEFAULT_CORPUS_ID
 from codify.storage.models import PageRead, SourceDocument
 from codify.storage.repair import dossier_inputs_for_version
 from codify.storage.repository import save_document
@@ -65,7 +66,12 @@ async def _seed_version(session: AsyncSession) -> tuple[uuid.UUID, str]:
     suffix = uuid.uuid4().hex[:8]
     akn = parse_to_akn(bb, country="xz", doctype="act", number=suffix, date="2020-01-01")
     vid = await save_document(
-        session, parse_akn(akn), jurisdiction_code="xz", law_title=f"Dossier {suffix}", akn_xml=akn
+        session,
+        parse_akn(akn),
+        corpus_id=DEFAULT_CORPUS_ID,
+        jurisdiction_code="xz",
+        law_title=f"Dossier {suffix}",
+        akn_xml=akn,
     )
     await session.commit()
     return vid, akn
@@ -109,6 +115,7 @@ async def test_scan_with_aged_out_evidence_classifies_missing(session: AsyncSess
     sha = uuid.uuid4().hex + uuid.uuid4().hex
     session.add(
         SourceDocument(
+            corpus_id=DEFAULT_CORPUS_ID,
             sha256=sha,
             original_filename=f"{suffix}.pdf",
             byte_size=1,
@@ -122,6 +129,7 @@ async def test_scan_with_aged_out_evidence_classifies_missing(session: AsyncSess
     outcome = await save_document_reporting(
         session,
         parse_akn(akn),
+        corpus_id=DEFAULT_CORPUS_ID,
         jurisdiction_code="xz",
         law_title=f"Missing {suffix}",
         akn_xml=akn,
@@ -153,8 +161,9 @@ async def test_textual_upload_with_sha_is_none_not_missing(session: AsyncSession
     sha = uuid.uuid4().hex + uuid.uuid4().hex
     session.add(
         SourceDocument(
+            corpus_id=DEFAULT_CORPUS_ID,
             sha256=sha,
-            original_filename=f"{suffix}.txt",
+            original_filename="upload",
             byte_size=1,
             object_key=f"uploads/xz/{suffix}.txt",
             jurisdiction_code="xz",
@@ -166,6 +175,7 @@ async def test_textual_upload_with_sha_is_none_not_missing(session: AsyncSession
     outcome = await save_document_reporting(
         session,
         parse_akn(akn),
+        corpus_id=DEFAULT_CORPUS_ID,
         jurisdiction_code="xz",
         law_title=f"Textual {suffix}",
         akn_xml=akn,

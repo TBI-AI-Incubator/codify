@@ -277,7 +277,7 @@ Each law has one current version: among versions with no parent, the latest expr
 | Symptom | Cause | What to do |
 | --- | --- | --- |
 | `load` prints an existing `version_id` after you corrected the file | The expression URI is stored, so `load` returns it unchanged and exits 0. | Use a correction call below. |
-| `ForeignJurisdictionCollision: /akn/xa/act/1992/7 already names a law outside xq; refusing to write` | Another jurisdiction code holds the work URI; work URIs are unique across the database. | Check the jurisdiction code. |
+| `ForeignJurisdictionCollision: /akn/xa/act/1992/7 already names a law outside xq; refusing to write` | Another jurisdiction code holds the work URI; work URIs are unique within a corpus. | Check the jurisdiction code. |
 | `ValueError: Document is missing a parseable <FRBRExpression><FRBRdate date=...> entry` | No expression date, so the file cannot be a version. | Add the `FRBRdate`. |
 | `DocumentInvalid: ... Element '...old': Character content other than whitespace is not allowed because the content type is 'element-only'.` | Words inside `<old>` or `<new>` in `<analysis>`, which accept only an `href`. | Leave the wording in the amending act. |
 | An effect is missing from `amendment_effects` | A `<textualMod>` with no source, no destination, or a `type` that is not an Akoma Ntoso modification type is skipped silently. | Fix the `<textualMod>`. |

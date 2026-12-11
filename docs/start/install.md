@@ -106,8 +106,10 @@ uv run codify migrate
 ```
 
 ```text
-database is at 0029_official_sources
+database is at 0035_corpus_ownership
 ```
+
+The installation uses the [default corpus](../corpus-ownership.md) for document storage.
 
 The service listens on `127.0.0.1:5432`; database, user and password are all `codify`.
 The migrations record their state in `alembic_version_core`, so the schema can share a
@@ -164,7 +166,7 @@ codify migrate
 ```
 
 ```text
-database is at 0029_official_sources
+database is at 0035_corpus_ownership
 ```
 
 The revision it prints is the newest the installed version knows.

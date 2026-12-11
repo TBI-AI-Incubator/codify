@@ -20,6 +20,7 @@ from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from codify.storage.corpora import DEFAULT_CORPUS_ID
 from codify.storage.embeddings import embed_version_provisions
 from codify.storage.jurisdictions import get_or_create_jurisdiction
 from codify.storage.models import Jurisdiction, Law, Provision, Version
@@ -64,6 +65,7 @@ async def _seed(
 ) -> tuple[Jurisdiction, Version]:
     jurisdiction = await get_or_create_jurisdiction(session, code, languages=["en"])
     law = Law(
+        corpus_id=DEFAULT_CORPUS_ID,
         jurisdiction_id=jurisdiction.id,
         title=f"Act {code}",
         doctype="act",
@@ -72,6 +74,7 @@ async def _seed(
     session.add(law)
     await session.flush()
     version = Version(
+        corpus_id=DEFAULT_CORPUS_ID,
         law_id=law.id,
         expression_uri=f"/akn/{code}/act/2026/1/eng@2026-01-01",
         language="en",

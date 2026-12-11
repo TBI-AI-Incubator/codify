@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from codify.akn._schema import document_element, safe_parser
 from codify.akn.vocabulary import RECITAL, TAG_TO_KIND, is_lifted_note, table_row_eid
 from codify.pipeline.formats.eu_directive import on_the_cpu_pool
+from codify.storage.corpora import DEFAULT_CORPUS_ID
 from codify.storage.models import Jurisdiction, Law, Provision, Section, Version
 
 AKN_NS = "http://docs.oasis-open.org/legaldocml/ns/akn/3.0"
@@ -1005,7 +1006,11 @@ def _amendment_markers(jurisdiction_code: str | None) -> list[str]:
 
 
 async def get_version_document(
-    session: AsyncSession, version_id: uuid.UUID, *, include_tables: bool = False
+    session: AsyncSession,
+    version_id: uuid.UUID,
+    *,
+    corpus_id: uuid.UUID = DEFAULT_CORPUS_ID,
+    include_tables: bool = False,
 ) -> VersionDocument | None:
     """Return the full body of `version_id` as a typed tree, or None if the
     version doesn't exist. `include_tables` adds the tables no provision
@@ -1015,7 +1020,7 @@ async def get_version_document(
             select(Version, Law, Jurisdiction.code)
             .join(Law, Law.id == Version.law_id)
             .join(Jurisdiction, Jurisdiction.id == Law.jurisdiction_id)
-            .where(Version.id == version_id)
+            .where(Version.id == version_id, Version.corpus_id == corpus_id)
         )
     ).first()
     if head is None:

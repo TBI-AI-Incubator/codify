@@ -17,6 +17,7 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from codify.akn import Article, Document, Paragraph
+from codify.storage.corpora import DEFAULT_CORPUS_ID
 from codify.storage.models import CrossReference, Provision, Section
 from codify.storage.repository import save_document
 from codify.storage.resolve_refs import (
@@ -160,6 +161,7 @@ async def test_the_resolver_stamps_the_nearest_row(session: AsyncSession) -> Non
     version = await save_document(
         session,
         _doc(work),
+        corpus_id=DEFAULT_CORPUS_ID,
         jurisdiction_code="xa",
         law_title="T",
         year=2020,

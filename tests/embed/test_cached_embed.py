@@ -10,6 +10,7 @@ import pytest
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from codify.storage.corpora import DEFAULT_CORPUS_ID
 from codify.storage.embeddings import embed_provisions_cached
 from codify.storage.models import (
     Jurisdiction,
@@ -54,6 +55,7 @@ async def _synthetic_version(session: AsyncSession, n: int) -> tuple[uuid.UUID, 
     session.add(j)
     await session.flush()
     law = Law(
+        corpus_id=DEFAULT_CORPUS_ID,
         jurisdiction_id=j.id,
         title=f"Synthetic Act {suffix}",
         doctype="act",
@@ -62,6 +64,7 @@ async def _synthetic_version(session: AsyncSession, n: int) -> tuple[uuid.UUID, 
     session.add(law)
     await session.flush()
     v = Version(
+        corpus_id=DEFAULT_CORPUS_ID,
         law_id=law.id,
         expression_uri=f"/akn/zz/{suffix}/2026/1/eng@2026-04-27",
         language="en",

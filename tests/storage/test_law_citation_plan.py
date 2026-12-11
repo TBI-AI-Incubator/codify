@@ -16,6 +16,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from codify.akn import Article, Document, Paragraph
+from codify.storage.corpora import DEFAULT_CORPUS_ID
 from codify.storage.laws import count_laws, list_laws, list_laws_facets
 from codify.storage.repository import save_document
 from codify.testing import postgres_url
@@ -64,9 +65,15 @@ async def _seed(
         ],
     )
     await save_document(
-        session, doc, jurisdiction_code="xz", law_title=title, doctype=doctype, number=number,
+        session,
+        doc,
+        corpus_id=DEFAULT_CORPUS_ID,
+        jurisdiction_code="xz",
+        law_title=title,
+        doctype=doctype,
+        number=number,
         year=year,
-    )  # fmt: skip
+    )
 
 
 def _citation() -> tuple[str, str]:

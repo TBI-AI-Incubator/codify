@@ -24,6 +24,7 @@ from codify.pipeline.enrich.bluebell import parse_to_akn
 from codify.pipeline.enrich.validator import validate_akn
 from codify.repair.edit_ops import apply_plan
 from codify.repair.ops import SetBody
+from codify.storage.corpora import DEFAULT_CORPUS_ID
 from codify.storage.models import RepairProposalRow
 from codify.storage.repair_proposals import (
     decide_proposal,
@@ -73,7 +74,12 @@ async def _seed(session: AsyncSession) -> tuple[uuid.UUID, str, dict[str, object
     suffix = uuid.uuid4().hex[:8]
     akn = parse_to_akn(bb, country="xz", doctype="act", number=suffix, date="2020-01-01")
     vid = await save_document(
-        session, parse_akn(akn), jurisdiction_code="xz", law_title=f"Prop {suffix}", akn_xml=akn
+        session,
+        parse_akn(akn),
+        corpus_id=DEFAULT_CORPUS_ID,
+        jurisdiction_code="xz",
+        law_title=f"Prop {suffix}",
+        akn_xml=akn,
     )
     await session.commit()
     finding = next(f for f in validate_akn(akn) if f["check"] == "empty_article")

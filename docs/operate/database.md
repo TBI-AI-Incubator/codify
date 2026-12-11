@@ -68,8 +68,10 @@ uv run codify migrate
 ```
 
 ```text
-database is at 0029_official_sources
+database is at 0035_corpus_ownership
 ```
+
+The migration assigns existing holdings to the [default corpus](../corpus-ownership.md).
 
 From a package install, drop `uv run`. In a checkout, Alembic does the same and lists every step on an empty database:
 

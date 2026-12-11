@@ -10,6 +10,7 @@ from datetime import date
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from codify.storage.corpora import DEFAULT_CORPUS_ID
 from codify.storage.goods_codes import (
     find_versions_by_goods_code,
     goods_codes_for_version,
@@ -54,6 +55,7 @@ async def _a_version(session: AsyncSession) -> uuid.UUID:
     session.add(juris)
     await session.flush()
     law = Law(
+        corpus_id=DEFAULT_CORPUS_ID,
         jurisdiction_id=juris.id,
         title=f"Act {tag}",
         doctype="act",
@@ -62,6 +64,7 @@ async def _a_version(session: AsyncSession) -> uuid.UUID:
     session.add(law)
     await session.flush()
     version = Version(
+        corpus_id=DEFAULT_CORPUS_ID,
         law_id=law.id,
         expression_uri=f"/akn/zz/{tag}/2024/1/eng@2024-01-01",
         language="eng",

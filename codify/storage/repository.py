@@ -24,6 +24,7 @@ from codify.pipeline.formats.akn_native import mint_missing_eids
 from codify.pipeline.formats.eu_directive import on_the_cpu_pool
 from codify.quality.sentinels import LAW_REASONS
 from codify.search import TOKENISER_VERSION, tokenise_to_text
+from codify.storage.corpora import DEFAULT_CORPUS_ID
 from codify.storage.jurisdictions import get_or_create_jurisdiction
 from codify.storage.lexicon import record_terms_from_rows
 from codify.storage.mappers import document_to_rows, rows_to_document
@@ -38,12 +39,18 @@ from codify.storage.models import (
     LifecycleEventRow,
     Provision,
     Section,
+    SourceDocument,
     Version,
     VersionUnitEmbedding,
 )
 from codify.storage.page_trace_pins import lock_source_versions
 from codify.storage.title_tokens import refresh_law_title_tokens, title_tokens_for
-from codify.storage.versions import RECOVERY_ORDER_SQL, retain_source, save_version_source_text
+from codify.storage.versions import (
+    RECOVERY_ORDER_SQL,
+    get_version_by_expression,
+    retain_source,
+    save_version_source_text,
+)
 
 logger = structlog.get_logger()
 
@@ -51,11 +58,7 @@ _AKN_NS = "http://docs.oasis-open.org/legaldocml/ns/akn/3.0"
 
 
 class ForeignJurisdictionCollision(ValueError):
-    """A work URI already names a law under a different jurisdiction.
-    `laws.frbr_work_uri` is globally unique, so there is no per-jurisdiction row
-    to fall back to: the write is refused rather than filed under the tenant who
-    holds that URI.
-    """
+    """A work URI already names a different jurisdiction in this corpus."""
 
     def __init__(self, frbr_work_uri: str, jurisdiction_code: str) -> None:
         # Both arguments stay in `args`: DBOS pickles a step's error and rebuilds
@@ -232,6 +235,7 @@ async def save_document_reporting(
     session: AsyncSession,
     doc: Document,
     *,
+    corpus_id: uuid.UUID = DEFAULT_CORPUS_ID,
     jurisdiction_code: str,
     law_title: str,
     doctype: str = "act",
@@ -251,6 +255,17 @@ async def save_document_reporting(
     """Persist a Document atomically, reporting whether it stored the parse.
 
     `save_document` is the same call for a caller that wants only the id."""
+    source_id: uuid.UUID | None = None
+    if source_sha256 is not None:
+        source_id = (
+            await session.execute(
+                select(SourceDocument.id).where(
+                    SourceDocument.corpus_id == corpus_id, SourceDocument.sha256 == source_sha256
+                )
+            )
+        ).scalar_one_or_none()
+        if source_id is None:
+            raise LookupError(f"No source with SHA-256 {source_sha256} in corpus {corpus_id}")
     jurisdiction = await get_or_create_jurisdiction(session, jurisdiction_code)
 
     # Prefer the AKN preface's <longTitle> over the caller's placeholder.
@@ -270,16 +285,16 @@ async def save_document_reporting(
     if parent_version_id is not None:
         short_title = None
 
-    # Get-or-create law on frbr_work_uri. The column is globally unique, so a
-    # match under another jurisdiction is not a row to reuse: honouring it would
-    # file this version under that tenant's law.
     existing = (
-        await session.execute(select(Law).where(Law.frbr_work_uri == doc.frbr_work_uri))
+        await session.execute(
+            select(Law).where(Law.corpus_id == corpus_id, Law.frbr_work_uri == doc.frbr_work_uri)
+        )
     ).scalar_one_or_none()
     if existing is not None and existing.jurisdiction_id != jurisdiction.id:
         raise ForeignJurisdictionCollision(doc.frbr_work_uri, jurisdiction_code)
     if existing is None:
         law = Law(
+            corpus_id=corpus_id,
             jurisdiction_id=jurisdiction.id,
             title=effective_title,
             short_title=short_title,
@@ -312,6 +327,7 @@ async def save_document_reporting(
         dup = (
             await session.execute(
                 select(Version).where(
+                    Version.corpus_id == corpus_id,
                     Version.law_id == law.id,
                     Version.language == doc.language,
                     Version.source_sha256 == source_sha256,
@@ -331,6 +347,8 @@ async def save_document_reporting(
         lifecycle_events,
     ) = document_to_rows(doc, law_id=law.id, known_ids=_ids_in(akn_xml))
     version.akn_xml = akn_xml
+    version.corpus_id = corpus_id
+    version.source_id = source_id
     version.source_sha256 = source_sha256
     version.ingest_run_id = ingest_run_id
     version.ocr_source = ocr_source
@@ -344,17 +362,17 @@ async def save_document_reporting(
         # blocking parent, and the column's clearing rule is bypassed by any child.
         version.structure_halt = (
             await session.execute(
-                select(Version.structure_halt).where(Version.id == parent_version_id)
+                select(Version.structure_halt).where(
+                    Version.corpus_id == corpus_id, Version.id == parent_version_id
+                )
             )
         ).scalar_one_or_none()
 
     # Get-or-return on expression_uri: a same-day re-ingest hits the unique
     # constraint, and the existing version_id is the correct idempotent answer.
-    existing_version = (
-        await session.execute(
-            select(Version).where(Version.expression_uri == version.expression_uri)
-        )
-    ).scalar_one_or_none()
+    existing_version = await get_version_by_expression(
+        session, version.expression_uri, corpus_id=corpus_id
+    )
     if existing_version is not None:
         await retain_source(session, existing_version.id, source_text, source_legibility)
         return SaveOutcome(existing_version.id, stored=False, reason="expression_uri_exists")
@@ -371,9 +389,7 @@ async def save_document_reporting(
         if getattr(exc.orig, "sqlstate", None) != "23505":  # not a unique violation, real error
             raise
         # Concurrent ingest won the dedup/expression_uri race, return its version.
-        winner = (
-            await session.execute(select(Version).where(Version.expression_uri == expr_uri))
-        ).scalar_one_or_none()
+        winner = await get_version_by_expression(session, expr_uri, corpus_id=corpus_id)
         if winner is not None:
             logger.info("save_document_dedup_race", expression_uri=expr_uri)
             return SaveOutcome(winner.id, stored=False, reason="concurrent_race")
@@ -398,6 +414,7 @@ async def save_document(
     session: AsyncSession,
     doc: Document,
     *,
+    corpus_id: uuid.UUID = DEFAULT_CORPUS_ID,
     jurisdiction_code: str,
     law_title: str,
     doctype: str = "act",
@@ -418,6 +435,7 @@ async def save_document(
     outcome = await save_document_reporting(
         session,
         doc,
+        corpus_id=corpus_id,
         jurisdiction_code=jurisdiction_code,
         law_title=law_title,
         doctype=doctype,
@@ -675,10 +693,14 @@ async def rederive_version_rows(session: AsyncSession, version_id: uuid.UUID, ak
 
 
 async def _lock_law_versions(
-    session: AsyncSession, work_uri: str | None, law_id: uuid.UUID | None = None
+    session: AsyncSession,
+    work_uri: str | None,
+    law_id: uuid.UUID | None = None,
+    *,
+    corpus_id: uuid.UUID,
 ) -> uuid.UUID | None:
     key = Law.id == law_id if law_id is not None else Law.frbr_work_uri == work_uri
-    lookup = select(Law.id).where(key)
+    lookup = select(Law.id).where(key, Law.corpus_id == corpus_id)
     while True:
         found: uuid.UUID | None = await session.scalar(lookup.with_for_update())
         if found is not None:
@@ -687,17 +709,23 @@ async def _lock_law_versions(
         # the same work URI becomes visible to the next read-committed statement.
         if law_id is not None or await session.scalar(lookup) is None:
             return None
-    ids = await session.scalars(select(Version.id).where(Version.law_id == found))
+    ids = await session.scalars(
+        select(Version.id).where(Version.law_id == found, Version.corpus_id == corpus_id)
+    )
     # Freeze referencing inserts until the dependent count and cascade finish.
     await lock_source_versions(session, ids.all(), exclude_dependents=True)
     return found
 
 
 async def lock_and_count_dependents(
-    session: AsyncSession, work_uri: str | None = None, *, law_id: uuid.UUID | None = None
+    session: AsyncSession,
+    work_uri: str | None = None,
+    *,
+    corpus_id: uuid.UUID = DEFAULT_CORPUS_ID,
+    law_id: uuid.UUID | None = None,
 ) -> tuple[int, int]:
     """Lock the law and its versions, then count translations and lens runs."""
-    locked = await _lock_law_versions(session, work_uri, law_id)
+    locked = await _lock_law_versions(session, work_uri, law_id, corpus_id=corpus_id)
     if locked is None:
         return 0, 0
     count = (
@@ -714,6 +742,7 @@ async def supersede_document(
     session: AsyncSession,
     doc: Document,
     *,
+    corpus_id: uuid.UUID = DEFAULT_CORPUS_ID,
     jurisdiction_code: str,
     law_title: str,
     doctype: str = "act",
@@ -742,10 +771,14 @@ async def supersede_document(
     # Lock by the key, then read: locking a row id read outside the lock locks
     # nothing when another supersede replaced the law in between, and every
     # query after it would address a law id that no longer exists.
-    locked_law_id = await _lock_law_versions(session, doc.frbr_work_uri)
+    locked_law_id = await _lock_law_versions(session, doc.frbr_work_uri, corpus_id=corpus_id)
     if locked_law_id is None and selected_version_id is not None:
         return SaveOutcome(None, stored=False, reason="superseded_elsewhere")
-    existing = await session.get(Law, locked_law_id) if locked_law_id is not None else None
+    existing = (
+        await session.scalar(select(Law).where(Law.id == locked_law_id, Law.corpus_id == corpus_id))
+        if locked_law_id is not None
+        else None
+    )
     if existing is not None and (source_sha256 is not None or ingest_run_id is not None):
         # Superseding with the source already held is a no-op, which is what
         # makes the path repeatable: a step result is recorded after its body
@@ -790,7 +823,11 @@ async def supersede_document(
         # language from the document, so a detection that moved would compare a
         # language the selection never named and find nothing to replace.
         selected_row = (
-            await session.execute(select(Version.language).where(Version.id == selected_version_id))
+            await session.execute(
+                select(Version.language).where(
+                    Version.corpus_id == corpus_id, Version.id == selected_version_id
+                )
+            )
         ).first()
         if selected_row is None:
             # Falling back to the parse's language would compare against whatever
@@ -849,6 +886,7 @@ async def supersede_document(
     return await save_document_reporting(
         session,
         doc,
+        corpus_id=corpus_id,
         jurisdiction_code=jurisdiction_code,
         law_title=law_title,
         doctype=doctype,
@@ -871,27 +909,23 @@ async def get_document(
     session: AsyncSession,
     law_id: uuid.UUID,
     version_id: uuid.UUID | None = None,
+    *,
+    corpus_id: uuid.UUID = DEFAULT_CORPUS_ID,
 ) -> Document | None:
-    """Reconstruct a Document for the given law (latest version if unset)."""
-    if version_id is None:
-        version = (
-            await session.execute(
-                select(Version)
-                .where(Version.law_id == law_id)
-                .order_by(Version.expression_date.desc(), Version.ingested_at.desc())
-                .limit(1)
-            )
-        ).scalar_one_or_none()
+    """Reconstruct a document for this law, selecting its latest version when omitted."""
+    query = (
+        select(Version, Law)
+        .join(Law, Law.id == Version.law_id)
+        .where(Version.corpus_id == corpus_id, Version.law_id == law_id)
+    )
+    if version_id is not None:
+        query = query.where(Version.id == version_id)
     else:
-        version = (
-            await session.execute(select(Version).where(Version.id == version_id))
-        ).scalar_one_or_none()
-    if version is None:
+        query = query.order_by(Version.expression_date.desc(), Version.ingested_at.desc()).limit(1)
+    row = (await session.execute(query)).first()
+    if row is None:
         return None
-
-    # Trust version.law_id over the caller-supplied law_id, they may diverge
-    # if a wrong (law_id, version_id) pair is passed.
-    law = (await session.execute(select(Law).where(Law.id == version.law_id))).scalar_one()
+    version, law = row
 
     sections = list(
         (

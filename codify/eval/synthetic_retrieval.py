@@ -18,6 +18,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from codify.eval.metrics import evaluate, mean_scores
+from codify.storage.corpora import DEFAULT_CORPUS_ID
 
 # Relative to this file, so the corpora travel with the package that reads them.
 _FIXTURES = Path(__file__).resolve().parents[2] / "tests" / "fixtures"
@@ -73,7 +74,8 @@ async def _work_exists(session: AsyncSession, work_uri: str) -> bool:
     return bool(
         (
             await session.execute(
-                text("SELECT 1 FROM laws WHERE frbr_work_uri = :u"), {"u": work_uri}
+                text("SELECT 1 FROM laws WHERE corpus_id = :c AND frbr_work_uri = :u"),
+                {"u": work_uri, "c": DEFAULT_CORPUS_ID},
             )
         ).scalar()
     )
@@ -112,6 +114,7 @@ async def _ingest(session: AsyncSession) -> dict[str, uuid.UUID]:
             version_id = await save_document(
                 session,
                 doc,
+                corpus_id=DEFAULT_CORPUS_ID,
                 jurisdiction_code=code,
                 law_title=law.get("short_title") or law["file"],
                 akn_xml=akn,

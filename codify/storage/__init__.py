@@ -177,7 +177,11 @@ from codify.storage.scheme_matches import (
 from codify.storage.search_tokens import count_stale_search_tokens
 from codify.storage.sources import (
     existing_ingest_for_source,
+    get_source,
+    read_source_bytes,
     source_document_for_version,
+    source_object_key,
+    upload_source,
     upsert_source_document,
     versions_with_available_source,
 )
@@ -197,6 +201,7 @@ from codify.storage.versions import (
     current_scope,
     get_version,
     get_version_akn_length,
+    get_version_by_expression,
     latest_version_for_law,
     latest_versions_for_jurisdiction,
     latest_versions_global,
@@ -282,6 +287,7 @@ __all__ = [
     "DisputeVerdict",
     "get_provision_with_path",
     "get_version",
+    "get_version_by_expression",
     "get_version_akn_length",
     "get_version_document",
     "RRF_K",
@@ -341,6 +347,10 @@ __all__ = [
     "set_lens_run_warnings",
     "save_feedback",
     "supersede_document",
+    "get_source",
+    "read_source_bytes",
+    "source_object_key",
+    "upload_source",
     "existing_ingest_for_source",
     "source_document_for_version",
     "live_spans",

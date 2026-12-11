@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from codify.akn.io import parse_akn
 from codify.pipeline.enrich.bluebell import parse_to_akn
+from codify.storage.corpora import DEFAULT_CORPUS_ID
 from codify.storage.embeddings import embed_and_stamp
 from codify.storage.goods_codes import find_versions_by_goods_code, index_version_goods_codes
 from codify.storage.repository import save_document
@@ -85,6 +86,7 @@ async def _save(
     return await save_document(
         session,
         doc,
+        corpus_id=DEFAULT_CORPUS_ID,
         jurisdiction_code=code,
         law_title=number,
         year=year,
@@ -120,6 +122,7 @@ async def test_the_latest_original_is_current_and_a_delete_hands_it_back(
     assert newer in flagged and older not in flagged and first not in flagged
 
     # As a migration does: guard off, inside this test's rolled-back transaction.
+    await session.execute(text("SET CONSTRAINTS ALL IMMEDIATE"))
     await session.execute(text("ALTER TABLE versions DISABLE TRIGGER versions_enforce_immutable"))
     await session.execute(text("DELETE FROM versions WHERE id = :vid"), {"vid": newer})
     assert await _current(session, first) == [older]

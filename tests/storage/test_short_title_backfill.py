@@ -20,6 +20,7 @@ from codify.akn.io import parse_akn
 from codify.pipeline.enrich.bluebell import parse_to_akn
 from codify.search import TOKENISER_VERSION
 from codify.storage import repository
+from codify.storage.corpora import DEFAULT_CORPUS_ID
 from codify.storage.models import Law
 from codify.storage.repository import (
     fill_short_title_for_version,
@@ -87,6 +88,7 @@ async def _seed(session: AsyncSession, *, doc_title: str | None) -> tuple[uuid.U
     vid = await save_document(
         session,
         parse_akn(akn),
+        corpus_id=DEFAULT_CORPUS_ID,
         jurisdiction_code="xa",
         law_title=f"An Act to do things {suffix}",
         akn_xml=akn,
@@ -147,10 +149,10 @@ async def test_only_the_source_expression_names_the_law(session: AsyncSession) -
         text(
             """
             INSERT INTO versions (
-                id, law_id, language, akn_xml, parent_version_id, expression_uri,
+                corpus_id, id, law_id, language, akn_xml, parent_version_id, expression_uri,
                 expression_date, ingested_at
             )
-            SELECT :new, law_id, 'fra', :akn, :vid, expression_uri || '/fra',
+            SELECT corpus_id, :new, law_id, 'fra', :akn, :vid, expression_uri || '/fra',
                    expression_date, now()
             FROM versions WHERE id = :vid
             """
@@ -206,6 +208,7 @@ async def test_a_translation_does_not_name_an_existing_law(session: AsyncSession
     await save_document(
         session,
         doc,
+        corpus_id=DEFAULT_CORPUS_ID,
         jurisdiction_code="xa",
         law_title="Loi",
         akn_xml=akn,
@@ -234,7 +237,12 @@ async def test_a_call_that_stores_nothing_does_not_name_the_law(session: AsyncSe
     doc = parse_akn(akn)
     doc.frbr_work_uri = frbr
     outcome = await save_document_reporting(
-        session, doc, jurisdiction_code="xa", law_title="An Act", akn_xml=akn
+        session,
+        doc,
+        corpus_id=DEFAULT_CORPUS_ID,
+        jurisdiction_code="xa",
+        law_title="An Act",
+        akn_xml=akn,
     )
     await session.commit()
     session.expire_all()
@@ -249,10 +257,10 @@ async def test_the_newest_source_expression_names_the_law(session: AsyncSession)
         text(
             """
             INSERT INTO versions (
-                id, law_id, language, akn_xml, parent_version_id, expression_uri,
+                corpus_id, id, law_id, language, akn_xml, parent_version_id, expression_uri,
                 expression_date, ingested_at
             )
-            SELECT :new, law_id, 'eng', :akn, NULL, expression_uri || '/old',
+            SELECT corpus_id, :new, law_id, 'eng', :akn, NULL, expression_uri || '/old',
                    expression_date - INTERVAL '4 years', now()
             FROM versions WHERE id = :src
             """
@@ -283,7 +291,14 @@ async def test_an_older_expression_ingested_later_does_not_name_the_law(
     doc.frbr_work_uri = frbr
     doc.frbr_expression_uri = f"{frbr}/eng@2020-01-01"
     doc.expression_date = date(2020, 1, 1)
-    await save_document(session, doc, jurisdiction_code="xa", law_title="An Act", akn_xml=akn)
+    await save_document(
+        session,
+        doc,
+        corpus_id=DEFAULT_CORPUS_ID,
+        jurisdiction_code="xa",
+        law_title="An Act",
+        akn_xml=akn,
+    )
     await session.commit()
     session.expire_all()
 
@@ -305,7 +320,14 @@ async def test_a_new_source_expression_does_name_an_unnamed_law(
     doc.frbr_work_uri = frbr
     doc.frbr_expression_uri = f"{frbr}/eng@2030-01-01"
     doc.expression_date = date(2030, 1, 1)
-    await save_document(session, doc, jurisdiction_code="xa", law_title="An Act", akn_xml=akn)
+    await save_document(
+        session,
+        doc,
+        corpus_id=DEFAULT_CORPUS_ID,
+        jurisdiction_code="xa",
+        law_title="An Act",
+        akn_xml=akn,
+    )
     async with AsyncSession(session.bind) as observer:
         assert (await _law(observer, law_id)).short_title is None
     await session.commit()

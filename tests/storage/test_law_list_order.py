@@ -12,6 +12,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from codify.search import tokenise_to_text
+from codify.storage.corpora import DEFAULT_CORPUS_ID
 from codify.storage.jurisdictions import get_or_create_jurisdiction
 from codify.storage.laws import list_laws
 from codify.storage.models import Law, Version
@@ -50,6 +51,7 @@ async def _seed(session: AsyncSession) -> tuple[str, dict[uuid.UUID, tuple[date,
     shapes += [(2010, "d", []), (None, "b", [17, 5, 30]), (2001, "b", [11])]
     for i, (year, suffix, offsets) in enumerate(shapes):
         law = Law(
+            corpus_id=DEFAULT_CORPUS_ID,
             jurisdiction_id=jurisdiction.id,
             title=f"Act {i}",
             doctype="act",
@@ -61,6 +63,7 @@ async def _seed(session: AsyncSession) -> tuple[str, dict[uuid.UUID, tuple[date,
         for j, days in enumerate(offsets):
             session.add(
                 Version(
+                    corpus_id=DEFAULT_CORPUS_ID,
                     law_id=law.id,
                     expression_uri=f"{law.frbr_work_uri}/eng@2020-01-{j + 1:02d}",
                     language="en",
@@ -131,6 +134,7 @@ async def test_relevance_order_survives_a_join_that_reorders(session: AsyncSessi
         title = " ".join([word.title(), *["Harbour"] * i, "Act"])
         session.add(
             Law(
+                corpus_id=DEFAULT_CORPUS_ID,
                 jurisdiction_id=jurisdiction.id,
                 title=title,
                 title_tokens=tokenise_to_text(title, "eng"),

@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import (
 )
 
 from codify.lenses.types import SchemeMatch
+from codify.storage.corpora import DEFAULT_CORPUS_ID
 from codify.storage.scheme_matches import (
     delete_scheme_matches_for_run,
     list_scheme_matches_for_run,
@@ -65,18 +66,25 @@ async def _lens_run(session: AsyncSession) -> uuid.UUID:
     )
     await session.execute(
         text(
-            "INSERT INTO laws (id, jurisdiction_id, frbr_work_uri, title, doctype) "
-            "SELECT :lid, j.id, :work, 'T', 'act' FROM jurisdictions j WHERE j.code = :code"
+            "INSERT INTO laws (corpus_id, id, jurisdiction_id, frbr_work_uri, "
+            "title, doctype) "
+            "SELECT :corpus, :lid, j.id, :work, 'T', 'act' "
+            "FROM jurisdictions j WHERE j.code = :code"
         ),
-        {"lid": law_id, "work": work, "code": code},
+        {"corpus": DEFAULT_CORPUS_ID, "lid": law_id, "work": work, "code": code},
     )
     await session.execute(
         text(
             "INSERT INTO versions "
-            "(id, law_id, language, expression_uri, expression_date, akn_xml) "
-            "VALUES (:vid, :lid, 'ara', :expr, DATE '2099-01-01', '<akomaNtoso/>')"
+            "(corpus_id, id, law_id, language, expression_uri, expression_date, akn_xml) "
+            "VALUES (:corpus, :vid, :lid, 'ara', :expr, DATE '2099-01-01', '<akomaNtoso/>')"
         ),
-        {"vid": version_id, "lid": law_id, "expr": f"{work}/ara@2099-01-01"},
+        {
+            "corpus": DEFAULT_CORPUS_ID,
+            "vid": version_id,
+            "lid": law_id,
+            "expr": f"{work}/ara@2099-01-01",
+        },
     )
     await session.execute(
         text(

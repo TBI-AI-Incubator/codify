@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import (
 )
 
 from codify.lenses.types import Finding
+from codify.storage.corpora import DEFAULT_CORPUS_ID
 from codify.storage.findings import (
     aggregate_findings,
     count_findings,
@@ -63,6 +64,7 @@ async def _seed(session: AsyncSession) -> tuple[uuid.UUID, uuid.UUID]:
     session.add(j)
     await session.flush()
     law = Law(
+        corpus_id=DEFAULT_CORPUS_ID,
         jurisdiction_id=j.id,
         title=f"Act {suffix}",
         doctype="act",
@@ -71,6 +73,7 @@ async def _seed(session: AsyncSession) -> tuple[uuid.UUID, uuid.UUID]:
     session.add(law)
     await session.flush()
     v = Version(
+        corpus_id=DEFAULT_CORPUS_ID,
         law_id=law.id,
         expression_uri=f"/akn/zz/{suffix}/2026/1/eng@2026-01-01",
         language="en",

@@ -17,6 +17,7 @@ from typing import Any
 import pytest
 
 from codify.cli import main
+from codify.storage.corpora import DEFAULT_CORPUS_ID
 from codify.storage.models import Law, Version
 
 pytest.importorskip("mcp")
@@ -60,6 +61,7 @@ class _GapLlm:
 
 def _version(law_id: uuid.UUID, xml: str = "<akomaNtoso/>") -> Version:
     return Version(
+        corpus_id=DEFAULT_CORPUS_ID,
         law_id=law_id,
         expression_uri=f"/akn/xa/act/1992/7/eng@1992-01-01/{uuid.uuid4().hex[:4]}",
         language="eng",
@@ -71,6 +73,7 @@ def _version(law_id: uuid.UUID, xml: str = "<akomaNtoso/>") -> Version:
 
 def _law() -> Law:
     return Law(
+        corpus_id=DEFAULT_CORPUS_ID,
         jurisdiction_id=uuid.uuid4(),
         title="Records Act",
         doctype="act",
@@ -395,7 +398,10 @@ async def test_get_version_state_selects_stored_text_and_lists_later_effects(
         return (law, "eu") if law_id == law.id else None
 
     async def fake_version_as_at(
-        session: Any, law_id: uuid.UUID, as_at: date, language: str | None = None
+        session: Any,
+        law_id: uuid.UUID,
+        as_at: date,
+        language: str | None = None,
     ) -> Version | None:
         selected.append((law_id, as_at, language))
         return version
@@ -453,7 +459,10 @@ async def test_get_version_state_requires_a_stored_expression_and_valid_date(
         return law, "eu"
 
     async def no_version(
-        session: Any, law_id: uuid.UUID, as_at: date, language: str | None = None
+        session: Any,
+        law_id: uuid.UUID,
+        as_at: date,
+        language: str | None = None,
     ) -> None:
         return None
 
@@ -810,19 +819,28 @@ async def test_a_metadata_read_leaves_the_body_in_the_database() -> None:
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     async with sessions() as s:
         vid = await save_document(
-            s, parse_akn(xml), jurisdiction_code="xa", law_title="Deferred", akn_xml=xml
+            s,
+            parse_akn(xml),
+            corpus_id=DEFAULT_CORPUS_ID,
+            jurisdiction_code="xa",
+            law_title="Deferred",
+            akn_xml=xml,
         )
         law_id = (await s.execute(select(Version.law_id).where(Version.id == vid))).scalar_one()
         await s.commit()
     try:
         async with sessions() as s:
-            bare = await get_version(s, vid, with_akn=False)
+            bare = await get_version(s, vid, corpus_id=DEFAULT_CORPUS_ID, with_akn=False)
             assert bare is not None and "akn_xml" in inspect(bare).unloaded
-            length = await get_version_akn_length(s, vid)
-            whole = await get_version(s, vid)  # the same identity: this loads the body
+            length = await get_version_akn_length(s, vid, corpus_id=DEFAULT_CORPUS_ID)
+            whole = await get_version(
+                s, vid, corpus_id=DEFAULT_CORPUS_ID
+            )  # the same identity: this loads the body
             assert whole is not None and "akn_xml" not in inspect(whole).unloaded
             assert length == len(whole.akn_xml) == len(xml)
-            assert await get_version_akn_length(s, uuid.uuid4()) is None
+            assert (
+                await get_version_akn_length(s, uuid.uuid4(), corpus_id=DEFAULT_CORPUS_ID) is None
+            )
     finally:
         async with sessions() as s:
             await s.execute(delete(Law).where(Law.id == law_id))

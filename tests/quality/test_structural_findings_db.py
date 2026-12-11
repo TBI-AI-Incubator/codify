@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
+from codify.storage.corpora import DEFAULT_CORPUS_ID
 from codify.storage.structural_findings import (
     finding_rates,
     record_findings,
@@ -59,17 +60,29 @@ async def _fixture_law(session: AsyncSession, code: str) -> tuple[uuid.UUID, uui
         pytest.skip(f"jurisdiction {code} not seeded")
     await session.execute(
         text(
-            "INSERT INTO laws (id, jurisdiction_id, frbr_work_uri, title, doctype, year) "
-            "VALUES (:i, :j, :u, 'fixture', 'act', 1999)"
+            "INSERT INTO laws (corpus_id, id, jurisdiction_id, frbr_work_uri, "
+            "title, doctype, year) "
+            "VALUES (:corpus, :i, :j, :u, 'fixture', 'act', 1999)"
         ),
-        {"i": law_id, "j": juris, "u": f"/akn/{code}/act/1999/test-{law_id}"},
+        {
+            "corpus": DEFAULT_CORPUS_ID,
+            "i": law_id,
+            "j": juris,
+            "u": f"/akn/{code}/act/1999/test-{law_id}",
+        },
     )
     await session.execute(
         text(
-            "INSERT INTO versions (id, law_id, expression_uri, language, expression_date, akn_xml) "
-            "VALUES (:i, :l, :u, 'ara', '1999-01-01', '<x/>')"
+            "INSERT INTO versions (corpus_id, id, law_id, expression_uri, "
+            "language, expression_date, akn_xml) "
+            "VALUES (:corpus, :i, :l, :u, 'ara', '1999-01-01', '<x/>')"
         ),
-        {"i": version_id, "l": law_id, "u": f"/akn/{code}/act/1999/test-{law_id}/ara@"},
+        {
+            "corpus": DEFAULT_CORPUS_ID,
+            "i": version_id,
+            "l": law_id,
+            "u": f"/akn/{code}/act/1999/test-{law_id}/ara@",
+        },
     )
     return run_id, law_id, version_id
 
