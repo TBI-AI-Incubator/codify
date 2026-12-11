@@ -75,6 +75,58 @@ async def _pins(session: AsyncSession, version: uuid.UUID) -> set[uuid.UUID]:
     )
 
 
+@pytest.mark.parametrize(
+    "table",
+    [
+        "versions",
+        "page_reads",
+        "version_source_texts",
+        "repair_proposals",
+        "page_trace_pins",
+        "page_trace_pin_fences",
+    ],
+)
+async def test_truncate_keeps_evidence_and_its_registered_pin(corpus, table):
+    sessions, (source, _, _) = corpus
+    pin = uuid.uuid4()
+    async with sessions.begin() as session:
+        await save_version_source_text(session, source, "retained")
+        await register_page_trace_pin(session, source_version_id=source, pin_id=pin)
+    async with sessions() as session:
+        with pytest.raises(DBAPIError) as refused:
+            await session.execute(text(f"TRUNCATE {table} CASCADE"))
+        assert refused.value.orig.sqlstate == "55000"
+        await session.rollback()
+        assert await _pins(session, source) == {pin}
+        assert (
+            await session.scalar(
+                text("SELECT text FROM version_source_texts WHERE version_id=:id"), {"id": source}
+            )
+            == "retained"
+        )
+
+
+async def test_truncate_cannot_skip_a_future_first_pin(corpus):
+    sessions, (source, _, _) = corpus
+    async with sessions.begin() as session:
+        await save_version_source_text(session, source, "first reading")
+    async with sessions() as reading, sessions() as clearing:
+        await reading.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"))
+        # Establish a snapshot before reading this version's evidence.
+        assert not await _pins(reading, source)
+        with pytest.raises(DBAPIError) as refused:
+            await clearing.execute(text("TRUNCATE version_source_texts"))
+        assert refused.value.orig.sqlstate == "55000"
+        await clearing.rollback()
+        assert (
+            await reading.scalar(
+                text("SELECT text FROM version_source_texts WHERE version_id=:id"), {"id": source}
+            )
+            == "first reading"
+        )
+        await register_page_trace_pin(reading, source_version_id=source, pin_id=uuid.uuid4())
+
+
 async def test_same_pin_fences_one_source_and_rolls_back_with_its_page_replacement(corpus):
     sessions, (source, other, _) = corpus
     async with sessions() as session:

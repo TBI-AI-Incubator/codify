@@ -7,7 +7,8 @@ retained source text, AKN, source identity, halt or human approval changes.
 For a derived edition, take FOR NO KEY UPDATE locks and pin the full lineage
 from original to child. For several lineages, order by depth then version UUID.
 Direct and inherited source spans are ineligible because they draw on shared pages.
-Writers take the same version locks before modifying the evidence rows.
+Writers take the same version locks before modifying the evidence rows. Use DELETE
+to clear evidence. The database rejects TRUNCATE, including cascaded truncations.
 """
 
 from __future__ import annotations

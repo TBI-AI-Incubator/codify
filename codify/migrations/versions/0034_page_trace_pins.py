@@ -9,6 +9,15 @@ down_revision = "0033_effect_history"
 branch_labels = None
 depends_on = None
 
+_TRACE_TABLES = (
+    "versions",
+    "page_reads",
+    "version_source_texts",
+    "repair_proposals",
+    "page_trace_pins",
+    "page_trace_pin_fences",
+)
+
 
 def upgrade() -> None:
     op.execute("SET LOCAL lock_timeout = '2s'")
@@ -19,6 +28,20 @@ def upgrade() -> None:
             revision bigint NOT NULL DEFAULT 1
         )
     """)
+    # TRUNCATE skips DELETE triggers and does not advance the revision seen by
+    # a reader about to register its first pin. A current pin count cannot guard it.
+    op.execute("""
+        CREATE FUNCTION reject_source_trace_truncate() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            RAISE EXCEPTION 'Cannot truncate % with source trace protection enabled', TG_TABLE_NAME
+                USING ERRCODE='55000', HINT='Use DELETE on source evidence to revoke its pins.';
+        END $$
+    """)
+    for table in _TRACE_TABLES:
+        op.execute(f"""
+            CREATE TRIGGER protect_source_trace BEFORE TRUNCATE ON {table}
+            FOR EACH STATEMENT EXECUTE FUNCTION reject_source_trace_truncate()
+        """)
     ordered_locks = _ORDERED_LOCKS.format(sources="sources", mode="NO KEY UPDATE")
     op.execute(f"""
         CREATE FUNCTION advance_page_trace_pin_fences(sources uuid[]) RETURNS boolean
@@ -176,6 +199,9 @@ def _install_evidence_triggers(
 
 def downgrade() -> None:
     op.execute("SET LOCAL lock_timeout = '2s'")
+    for table in _TRACE_TABLES:
+        op.execute(f"DROP TRIGGER protect_source_trace ON {table}")
+    op.execute("DROP FUNCTION reject_source_trace_truncate()")
     for table in ("repair_proposals", "version_source_texts", "page_reads"):
         for event in ("insert", "delete", "update"):
             op.execute(f"DROP TRIGGER revoke_{table}_pins_{event} ON {table}")
