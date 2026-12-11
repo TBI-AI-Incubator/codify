@@ -13,11 +13,20 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from codify.storage.models import Jurisdiction, Law, PageRead, RepairProposalRow, RunRow, Version
+from codify.storage.models import (
+    Jurisdiction,
+    Law,
+    PageRead,
+    RepairProposalRow,
+    RunRow,
+    SourceDocument,
+    SourceSpan,
+    Version,
+)
 from codify.storage.page_reads import attach_page_reads_to_version, save_page_reads
 from codify.storage.page_trace_pins import register_page_trace_pin
 from codify.storage.repair_proposals import persist_approved_repair
-from codify.storage.versions import update_repaired_akn
+from codify.storage.versions import save_version_source_text, update_repaired_akn
 from codify.testing import postgres_url
 
 pytestmark = pytest.mark.integration
@@ -239,3 +248,68 @@ async def test_repeatable_read_cannot_register_an_obsolete_trace(corpus):
         with pytest.raises(DBAPIError) as conflict:
             await register_page_trace_pin(reading, source_version_id=source, pin_id=uuid.uuid4())
         assert conflict.value.orig.sqlstate == "40001"
+
+
+async def test_direct_and_inherited_source_spans_are_ineligible(corpus):
+    sessions, (root, _, _) = corpus
+    async with sessions() as session:
+        original = await session.get(Version, root)
+        child = Version(
+            law_id=original.law_id,
+            parent_version_id=root,
+            language="eng",
+            expression_date=date(2010, 1, 1),
+            expression_uri=uuid.uuid4().hex,
+            akn_xml="<act/>",
+        )
+        digest = hashlib.sha256(uuid.uuid4().bytes).hexdigest()
+        session.add_all(
+            [
+                child,
+                SourceDocument(
+                    sha256=digest, original_filename="issue.pdf", byte_size=1, object_key=digest
+                ),
+            ]
+        )
+        await session.flush()
+        span = SourceSpan(
+            source_sha256=digest,
+            generation=1,
+            ordinal=1,
+            kind="act",
+            first_page=1,
+            last_page=1,
+            start_offset=0,
+        )
+        session.add(span)
+        await session.flush()
+        # A result depending on a derived reading pins both the original and child.
+        for version in (root, child.id):
+            await register_page_trace_pin(session, source_version_id=version, pin_id=uuid.uuid4())
+        original.source_span_id = span.id
+        await session.flush()
+        assert not await _pins(session, root)
+        for version in (root, child.id):
+            with pytest.raises(ValueError, match="non-span"):
+                await register_page_trace_pin(
+                    session, source_version_id=version, pin_id=uuid.uuid4()
+                )
+
+
+async def test_retained_source_text_change_revokes_its_pin_but_an_identical_save_does_not(corpus):
+    sessions, (version, _, _) = corpus
+    async with sessions() as session:
+        pin = uuid.uuid4()
+        await register_page_trace_pin(session, source_version_id=version, pin_id=pin)
+        await save_version_source_text(session, version, "earlier reading")
+        assert not await _pins(session, version)
+        await register_page_trace_pin(session, source_version_id=version, pin_id=pin)
+        await save_version_source_text(session, version, "earlier reading")
+        assert await _pins(session, version) == {pin}
+        await save_version_source_text(session, version, "corrected reading")
+        assert not await _pins(session, version)
+        await register_page_trace_pin(session, source_version_id=version, pin_id=pin)
+        await session.execute(
+            text("DELETE FROM version_source_texts WHERE version_id=:id"), {"id": version}
+        )
+        assert not await _pins(session, version)

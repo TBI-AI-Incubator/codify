@@ -38,8 +38,20 @@ def upgrade() -> None:
     op.execute("""
         CREATE FUNCTION register_page_trace_pin(source_id uuid, pin_id uuid) RETURNS boolean
         LANGUAGE plpgsql AS $$
+        DECLARE whole_document boolean;
         BEGIN
             IF NOT advance_page_trace_pin_fences(ARRAY[source_id]) THEN RETURN false; END IF;
+            -- A source span reads shared pages outside the version-owned trace.
+            -- UNION also terminates damaged cycles, which cannot prove a complete lineage.
+            WITH RECURSIVE lineage AS (
+                SELECT id, parent_version_id, source_span_id FROM versions WHERE id=source_id
+                UNION
+                SELECT p.id, p.parent_version_id, p.source_span_id
+                FROM versions p JOIN lineage c ON p.id=c.parent_version_id
+            )
+            SELECT bool_or(parent_version_id IS NULL) AND bool_and(source_span_id IS NULL)
+            INTO whole_document FROM lineage;
+            IF whole_document IS NOT TRUE THEN RETURN false; END IF;
             INSERT INTO page_trace_pins (id, source_version_id) VALUES (pin_id, source_id)
             ON CONFLICT (id) DO NOTHING;
             RETURN EXISTS (
@@ -159,11 +171,33 @@ def upgrade() -> None:
         ON repair_proposals FOR EACH ROW EXECUTE FUNCTION revoke_changed_approval_pins()
     """)
 
+    op.execute("""
+        CREATE FUNCTION revoke_changed_source_text_pins() RETURNS trigger
+        LANGUAGE plpgsql AS $$
+        BEGIN
+            IF TG_OP='INSERT' THEN
+                PERFORM revoke_page_trace_pins(ARRAY[NEW.version_id]);
+            ELSIF TG_OP='DELETE' THEN
+                PERFORM revoke_page_trace_pins(ARRAY[OLD.version_id]);
+            ELSIF (OLD.version_id, OLD.text) IS DISTINCT FROM (NEW.version_id, NEW.text) THEN
+                PERFORM revoke_page_trace_pins(ARRAY[OLD.version_id, NEW.version_id]);
+            END IF;
+            RETURN NULL;
+        END $$
+    """)
+    op.execute("""
+        CREATE TRIGGER revoke_retained_source_text_pins
+        AFTER INSERT OR DELETE OR UPDATE OF version_id,text ON version_source_texts
+        FOR EACH ROW EXECUTE FUNCTION revoke_changed_source_text_pins()
+    """)
+
 
 def downgrade() -> None:
     op.execute("SET LOCAL lock_timeout = '2s'")
     for event in ("insert", "delete", "update"):
         op.execute(f"DROP TRIGGER revoke_page_trace_pins_{event} ON page_reads")
+    op.execute("DROP TRIGGER revoke_retained_source_text_pins ON version_source_texts")
+    op.execute("DROP FUNCTION revoke_changed_source_text_pins()")
     op.execute("DROP TRIGGER revoke_applied_approval_pins ON repair_proposals")
     op.execute("DROP FUNCTION revoke_changed_approval_pins()")
     op.execute("DROP TRIGGER revoke_version_evidence_pins ON versions")

@@ -2,9 +2,10 @@
 
 Lock the source version before reading the trace, then register the pin in the
 same transaction as the result it protects. A consumer can reference the pin's
-id with ON DELETE CASCADE to withdraw that result when its OCR reads, AKN,
-source identity, retained halt or human approval changes. Register a separate
-pin for each version used by a result.
+id with ON DELETE CASCADE to withdraw that result when its own OCR reads,
+retained source text, AKN, source identity, halt or human approval changes.
+For a derived edition, lock and pin the full lineage from original to child.
+Direct and inherited source spans are ineligible because they draw on shared pages.
 """
 
 from __future__ import annotations
@@ -47,4 +48,6 @@ async def register_page_trace_pin(
         text("SELECT register_page_trace_pin(:source, :pin)"),
         {"source": source_version_id, "pin": pin_id},
     ):
-        raise ValueError("Unknown source version or pin already bound to another version")
+        raise ValueError(
+            "A complete non-span version and an unclaimed or identically bound pin are required"
+        )
