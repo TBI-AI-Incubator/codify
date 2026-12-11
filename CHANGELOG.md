@@ -7,7 +7,7 @@ the launch tag.
 
 Breaks:
 
-- Migration 0034 scopes URI and hash uniqueness and changes source identity to
+- Migration 0035 scopes URI and hash uniqueness and changes source identity to
   a UUID. Existing storage calls select the fixed default corpus when scope is omitted. See [Core corpus ownership](docs/corpus-ownership.md).
 
 - The `ratio` in an `ingest-one` bundle's `coverage.json` is `null`, not the lowest of

@@ -19,7 +19,7 @@ This first design has no shared-content exception, corpus inheritance or implici
 cross-corpus access. An explicit copy creates independent records and provenance.
 Public jurisdiction configuration and parsing rules may remain shared.
 
-## Storage contracts before revision 0034
+## Storage contracts before revision 0035
 
 Paths below are relative to the repository root. These are source observations,
 not claims about any running installation.

@@ -68,7 +68,7 @@ uv run codify migrate
 ```
 
 ```text
-database is at 0034_corpus_ownership
+database is at 0035_corpus_ownership
 ```
 
 The migration assigns existing holdings to the [default corpus](../corpus-ownership.md).

@@ -15,6 +15,7 @@ from sqlalchemy import (
     Date,
     ForeignKey,
     ForeignKeyConstraint,
+    Index,
     Integer,
     LargeBinary,
     SmallInteger,
@@ -76,6 +77,7 @@ class SourceDocument(SQLModel, table=True):
 
     __tablename__ = "source_documents"
     __table_args__ = (
+        Index("source_documents_sha256_idx", "sha256"),
         UniqueConstraint("id", "corpus_id"),
         UniqueConstraint("corpus_id", "sha256"),
         UniqueConstraint("id", "sha256"),
@@ -107,6 +109,7 @@ class SourceDocument(SQLModel, table=True):
 class Law(SQLModel, table=True):
     __tablename__ = "laws"
     __table_args__ = (
+        Index("laws_frbr_work_uri_idx", "frbr_work_uri"),
         UniqueConstraint("id", "corpus_id"),
         UniqueConstraint("corpus_id", "frbr_work_uri"),
     )
@@ -161,6 +164,7 @@ class Law(SQLModel, table=True):
 class Version(SQLModel, table=True):
     __tablename__ = "versions"
     __table_args__ = (
+        Index("versions_expression_uri_idx", "expression_uri"),
         UniqueConstraint("id", "corpus_id"),
         UniqueConstraint("corpus_id", "expression_uri"),
         ForeignKeyConstraint(

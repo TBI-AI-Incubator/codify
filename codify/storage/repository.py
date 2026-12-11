@@ -43,6 +43,7 @@ from codify.storage.models import (
     Version,
     VersionUnitEmbedding,
 )
+from codify.storage.page_trace_pins import lock_source_versions
 from codify.storage.title_tokens import refresh_law_title_tokens, title_tokens_for
 from codify.storage.versions import (
     RECOVERY_ORDER_SQL,
@@ -691,6 +692,31 @@ async def rederive_version_rows(session: AsyncSession, version_id: uuid.UUID, ak
     version.embedded_at = None
 
 
+async def _lock_law_versions(
+    session: AsyncSession,
+    work_uri: str | None,
+    law_id: uuid.UUID | None = None,
+    *,
+    corpus_id: uuid.UUID,
+) -> uuid.UUID | None:
+    key = Law.id == law_id if law_id is not None else Law.frbr_work_uri == work_uri
+    lookup = select(Law.id).where(key, Law.corpus_id == corpus_id)
+    while True:
+        found: uuid.UUID | None = await session.scalar(lookup.with_for_update())
+        if found is not None:
+            break
+        # A blocked SELECT FOR UPDATE skips a deleted row. Its replacement at
+        # the same work URI becomes visible to the next read-committed statement.
+        if law_id is not None or await session.scalar(lookup) is None:
+            return None
+    ids = await session.scalars(
+        select(Version.id).where(Version.law_id == found, Version.corpus_id == corpus_id)
+    )
+    # Freeze referencing inserts until the dependent count and cascade finish.
+    await lock_source_versions(session, ids.all(), exclude_dependents=True)
+    return found
+
+
 async def lock_and_count_dependents(
     session: AsyncSession,
     work_uri: str | None = None,
@@ -698,26 +724,17 @@ async def lock_and_count_dependents(
     corpus_id: uuid.UUID = DEFAULT_CORPUS_ID,
     law_id: uuid.UUID | None = None,
 ) -> tuple[int, int]:
-    """Lock the law (by work URI or id) and its versions, then count translations
-    and lens runs. A dependent references a version, so the version locks are
-    what hold a concurrent insert until the caller's delete commits."""
-    where = "l.id = :key" if law_id is not None else "l.frbr_work_uri = :key"
-    where += " AND l.corpus_id = :corpus"
-    key: object = law_id if law_id is not None else work_uri
-    # `where` is one of two literals above, never caller input.
-    lock_law = f"SELECT l.id FROM laws l WHERE {where} FOR UPDATE"  # noqa: S608
-    lock_versions = (
-        f"SELECT v.id FROM versions v JOIN laws l ON l.id = v.law_id WHERE {where} FOR UPDATE OF v"  # noqa: S608
-    )
+    """Lock the law and its versions, then count translations and lens runs."""
+    locked = await _lock_law_versions(session, work_uri, law_id, corpus_id=corpus_id)
+    if locked is None:
+        return 0, 0
     count = (
-        "SELECT count(DISTINCT t.id) AS translations, count(DISTINCT lr.id) AS lens_runs "  # noqa: S608
+        "SELECT count(DISTINCT t.id) AS translations, count(DISTINCT lr.id) AS lens_runs "
         "FROM laws l JOIN versions v ON v.law_id = l.id "
         "LEFT JOIN versions t ON t.parent_version_id = v.id "
-        f"LEFT JOIN lens_runs lr ON lr.version_id = v.id WHERE {where}"
+        "LEFT JOIN lens_runs lr ON lr.version_id = v.id WHERE l.id=:key"
     )
-    await session.execute(text(lock_law), {"key": key, "corpus": corpus_id})
-    await session.execute(text(lock_versions), {"key": key, "corpus": corpus_id})
-    row = (await session.execute(text(count), {"key": key, "corpus": corpus_id})).one()
+    row = (await session.execute(text(count), {"key": locked})).one()
     return int(row.translations), int(row.lens_runs)
 
 
@@ -754,13 +771,14 @@ async def supersede_document(
     # Lock by the key, then read: locking a row id read outside the lock locks
     # nothing when another supersede replaced the law in between, and every
     # query after it would address a law id that no longer exists.
-    if selected_version_id is not None:
-        await lock_and_count_dependents(session, doc.frbr_work_uri, corpus_id=corpus_id)
+    locked_law_id = await _lock_law_versions(session, doc.frbr_work_uri, corpus_id=corpus_id)
+    if locked_law_id is None and selected_version_id is not None:
+        return SaveOutcome(None, stored=False, reason="superseded_elsewhere")
     existing = (
-        await session.execute(
-            select(Law).where(Law.corpus_id == corpus_id, Law.frbr_work_uri == doc.frbr_work_uri)
-        )
-    ).scalar_one_or_none()
+        await session.scalar(select(Law).where(Law.id == locked_law_id, Law.corpus_id == corpus_id))
+        if locked_law_id is not None
+        else None
+    )
     if existing is not None and (source_sha256 is not None or ingest_run_id is not None):
         # Superseding with the source already held is a no-op, which is what
         # makes the path repeatable: a step result is recorded after its body

@@ -31,6 +31,7 @@ async def ingest_document(
     model: str | None = None,
     frbr_work_uri: str | None = None,
     language: str = "eng",
+    ocr_required: bool = False,
 ) -> AsyncIterator[IngestionEvent]:
     """Yield progress events for `source` until Complete or Failed.
 
@@ -40,7 +41,7 @@ async def ingest_document(
 
     `model` overrides the LLMClient's default for the body-fill call;
     None routes to the client's configured model. EU directive ingest is
-    fully deterministic and ignores it.
+    fully deterministic and ignores it. `ocr_required` reads every PDF page by vision.
     """
     async for event in dispatch(
         source,
@@ -49,6 +50,7 @@ async def ingest_document(
         model=model,
         frbr_work_uri=frbr_work_uri,
         language=language,
+        ocr_required=ocr_required,
     ):
         yield event
 

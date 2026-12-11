@@ -1,10 +1,13 @@
 """Retain legacy provenance and refuse to flatten independent corpora."""
 
 import hashlib
+from importlib import import_module
 from uuid import uuid4
 
 import pytest
 from alembic import command
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
 from sqlalchemy import Engine, create_engine, event, text
 from sqlalchemy.exc import DBAPIError
 
@@ -15,7 +18,7 @@ pytestmark = pytest.mark.integration
 
 
 def test_backfill_and_guarded_downgrade(temp_db):
-    _migrate(temp_db, command.upgrade, "0033_effect_history")
+    _migrate(temp_db, command.upgrade, "0034_page_trace_pins")
     engine = create_engine(_sync(temp_db))
     law, version = uuid4(), uuid4()
     digest = hashlib.sha256(b"a reed bends").hexdigest()
@@ -48,6 +51,9 @@ def test_backfill_and_guarded_downgrade(temp_db):
             """),
                 {"id": version, "law": law, "hash": digest},
             )
+            pin = text("SELECT register_page_trace_pin(source_id => :version, pin_id => :pin)")
+            pin_args = {"version": version, "pin": uuid4()}
+            assert conn.scalar(pin, pin_args)
             before = conn.execute(text("SELECT id, updated_at FROM laws ORDER BY id")).all()
 
         def interrupt_validation(conn, cursor, statement, parameters, context, many):
@@ -57,13 +63,13 @@ def test_backfill_and_guarded_downgrade(temp_db):
         event.listen(Engine, "before_cursor_execute", interrupt_validation)
         try:
             with pytest.raises(RuntimeError, match="interrupted validation"):
-                _migrate(temp_db, command.upgrade, "0034_corpus_ownership")
+                _migrate(temp_db, command.upgrade, "0035_corpus_ownership")
         finally:
             event.remove(Engine, "before_cursor_execute", interrupt_validation)
         with engine.begin() as conn:
             retained_source = conn.scalar(text("SELECT source_id FROM versions"))
             assert retained_source is not None
-        _migrate(temp_db, command.upgrade, "0034_corpus_ownership")
+        _migrate(temp_db, command.upgrade, "0035_corpus_ownership")
         with engine.begin() as conn:
             row = conn.execute(
                 text("""
@@ -82,6 +88,16 @@ def test_backfill_and_guarded_downgrade(temp_db):
             assert conn.scalar(
                 text("SELECT pg_get_indexdef('versions_source_id_idx'::regclass)")
             ).endswith("USING btree (source_id) WHERE (source_id IS NOT NULL)")
+            assert conn.scalar(pin, pin_args)
+            for table, column in (
+                ("laws", "frbr_work_uri"),
+                ("versions", "expression_uri"),
+                ("source_documents", "sha256"),
+            ):
+                index = f"{table}_{column}_idx"
+                assert conn.scalar(
+                    text("SELECT pg_get_indexdef(to_regclass(:index))"), {"index": index}
+                ).endswith(f"USING btree ({column})")
             other = conn.scalar(text("INSERT INTO corpora DEFAULT VALUES RETURNING id"))
             conn.execute(
                 text("""
@@ -92,11 +108,12 @@ def test_backfill_and_guarded_downgrade(temp_db):
                 {"other": other, "hash": digest},
             )
         with pytest.raises(DBAPIError, match="multiple populated corpora"):
-            _migrate(temp_db, command.downgrade, "0033_effect_history")
+            _migrate(temp_db, command.downgrade, "0034_page_trace_pins")
         with engine.begin() as conn:
             conn.execute(text("DELETE FROM source_documents WHERE corpus_id = :id"), {"id": other})
-        _migrate(temp_db, command.downgrade, "0033_effect_history")
+        _migrate(temp_db, command.downgrade, "0034_page_trace_pins")
         with engine.begin() as conn:
+            assert conn.scalar(pin, pin_args)
             row = conn.execute(
                 text("""
                 SELECT v.id, v.law_id, s.sha256, s.object_key FROM versions v
@@ -112,7 +129,7 @@ def test_backfill_and_guarded_downgrade(temp_db):
 def test_delete_referenced_span_and_parent(temp_db, composite_first):
     from codify.storage.corpora import DEFAULT_CORPUS_ID
 
-    _migrate(temp_db, command.upgrade, "0034_corpus_ownership")
+    _migrate(temp_db, command.upgrade, "0035_corpus_ownership")
     engine = create_engine(_sync(temp_db))
     try:
         with engine.begin() as conn:
@@ -184,5 +201,23 @@ def test_delete_referenced_span_and_parent(temp_db, composite_first):
             assert conn.execute(
                 text("SELECT parent_version_id, source_span_id, corpus_id FROM versions")
             ).one() == (None, None, DEFAULT_CORPUS_ID)
+    finally:
+        engine.dispose()
+
+
+def test_corpus_migration_restores_lock_timeout(temp_db):
+    _migrate(temp_db, command.upgrade, "0034_page_trace_pins")
+    migration = import_module("codify.migrations.versions.0035_corpus_ownership")
+    engine = create_engine(_sync(temp_db))
+    try:
+        with engine.connect() as conn:
+            conn.execute(text("SET lock_timeout = '17s'"))
+            conn.commit()
+            context = MigrationContext.configure(conn)
+            with Operations.context(context), context.begin_transaction():
+                migration.upgrade()
+                assert conn.scalar(text("SHOW lock_timeout")) == "17s"
+                migration.downgrade()
+                assert conn.scalar(text("SHOW lock_timeout")) == "17s"
     finally:
         engine.dispose()

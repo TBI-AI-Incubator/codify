@@ -1,10 +1,13 @@
 """Namespace source provenance, works and expressions within Core corpora."""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
+
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0034_corpus_ownership"
-down_revision = "0033_effect_history"
+revision = "0035_corpus_ownership"
+down_revision = "0034_page_trace_pins"
 branch_labels = None
 depends_on = None
 
@@ -17,6 +20,11 @@ _UNIQUE = (
     ("source_documents", "id, sha256"),
     ("source_spans", "corpus_id, source_sha256, generation, ordinal"),
     *((table, "id, corpus_id") for table in _OWNED),
+)
+_LOOKUP_INDEXES = (
+    ("source_documents", "sha256"),
+    ("laws", "frbr_work_uri"),
+    ("versions", "expression_uri"),
 )
 _CONSTRAINTS = (
     *(
@@ -97,8 +105,51 @@ def _backfill(table: str, key: str, column: str, assignment: str, predicate: str
             return
 
 
+def _register_pin_function(source_arg: str) -> None:
+    op.execute("DROP FUNCTION register_page_trace_pin(uuid, uuid)")
+    op.execute(f"""
+        CREATE FUNCTION register_page_trace_pin(source_id uuid, pin_id uuid) RETURNS boolean
+        LANGUAGE plpgsql AS $$
+        DECLARE whole_document boolean;
+        BEGIN
+            IF NOT advance_page_trace_pin_fences(ARRAY[{source_arg}]) THEN RETURN false; END IF;
+            -- A source span reads shared pages outside the version-owned trace.
+            -- UNION also terminates damaged cycles, which cannot prove a complete lineage.
+            WITH RECURSIVE lineage AS (
+                SELECT id, parent_version_id, source_span_id FROM versions WHERE id={source_arg}
+                UNION
+                SELECT p.id, p.parent_version_id, p.source_span_id
+                FROM versions p JOIN lineage c ON p.id=c.parent_version_id
+            )
+            SELECT bool_or(parent_version_id IS NULL) AND bool_and(source_span_id IS NULL)
+            INTO whole_document FROM lineage;
+            IF whole_document IS NOT TRUE THEN RETURN false; END IF;
+            INSERT INTO page_trace_pins (id, source_version_id) VALUES (pin_id, {source_arg})
+            ON CONFLICT (id) DO NOTHING;
+            RETURN EXISTS (
+                SELECT FROM page_trace_pins WHERE id=pin_id AND source_version_id={source_arg}
+            );
+        END $$
+    """)
+
+
+@contextmanager
+def _autocommit_with_timeout() -> Iterator[None]:
+    with op.get_context().autocommit_block():
+        connection = op.get_bind()
+        previous = connection.scalar(sa.text("SHOW lock_timeout"))
+        op.execute("SET lock_timeout = '5s'")
+        try:
+            yield
+        finally:
+            connection.execute(
+                sa.text("SELECT set_config('lock_timeout', :previous, false)"),
+                {"previous": previous},
+            )
+
+
 def upgrade() -> None:
-    op.execute("SET lock_timeout = '5s'")
+    op.execute("SET LOCAL lock_timeout = '5s'")
     op.execute("CREATE TABLE IF NOT EXISTS corpora (id uuid PRIMARY KEY DEFAULT gen_random_uuid())")
     op.execute(f"INSERT INTO corpora (id) VALUES ('{_DEFAULT}') ON CONFLICT DO NOTHING")
     for table in _OWNED:
@@ -110,7 +161,9 @@ def upgrade() -> None:
     op.execute("ALTER TABLE source_documents ALTER COLUMN id SET DEFAULT gen_random_uuid()")
     op.execute("ALTER TABLE versions ADD COLUMN IF NOT EXISTS source_id uuid")
 
-    with op.get_context().autocommit_block():
+    _register_pin_function("register_page_trace_pin.source_id")
+
+    with _autocommit_with_timeout():
         _backfill("source_documents", "sha256", "id", "gen_random_uuid()", "TRUE")
         _backfill(
             "versions",
@@ -125,6 +178,8 @@ def upgrade() -> None:
             "versions (source_id) WHERE source_id IS NOT NULL",
             unique=False,
         )
+        for table, column in _LOOKUP_INDEXES:
+            _index(f"{table}_{column}_idx", f"{table} ({column})", unique=False)
         for table, columns in _UNIQUE:
             name = f"{table}_{columns.replace(', ', '_')}_key"
             _index(name, f"{table} ({columns})")
@@ -135,6 +190,8 @@ def upgrade() -> None:
                 op.execute(f"ALTER TABLE {table} ADD CONSTRAINT {name} {definition} NOT VALID")
             op.execute(f"ALTER TABLE {table} VALIDATE CONSTRAINT {name}")
 
+    previous = op.get_bind().scalar(sa.text("SHOW lock_timeout"))
+    op.execute("SET LOCAL lock_timeout = '5s'")
     op.execute("ALTER TABLE versions DROP CONSTRAINT versions_source_sha256_fkey")
     op.execute("ALTER TABLE source_spans DROP CONSTRAINT source_spans_source_sha256_fkey")
     op.execute("ALTER TABLE source_documents ALTER COLUMN id SET NOT NULL")
@@ -155,6 +212,14 @@ def upgrade() -> None:
                        FOR EACH ROW WHEN (OLD.corpus_id IS DISTINCT FROM NEW.corpus_id)
                        EXECUTE FUNCTION enforce_corpus_owner()""")
 
+    _restore_local_timeout(previous)
+
+
+def _restore_local_timeout(previous: str) -> None:
+    op.get_bind().execute(
+        sa.text("SELECT set_config('lock_timeout', :previous, true)"), {"previous": previous}
+    )
+
 
 def _constraint_exists(table: str, name: str) -> bool:
     return bool(
@@ -169,6 +234,8 @@ def _constraint_exists(table: str, name: str) -> bool:
 
 
 def downgrade() -> None:
+    previous = op.get_bind().scalar(sa.text("SHOW lock_timeout"))
+    op.execute("SET LOCAL lock_timeout = '5s'")
     op.execute(
         "LOCK TABLE corpora, laws, versions, source_documents, source_spans "
         "IN ACCESS EXCLUSIVE MODE"
@@ -189,4 +256,8 @@ def downgrade() -> None:
                   ADD CONSTRAINT source_spans_generation_ordinal_key
                       UNIQUE (source_sha256, generation, ordinal)""")
     op.execute("DROP FUNCTION enforce_corpus_owner()")
+    _register_pin_function("source_id")
+    for table, column in _LOOKUP_INDEXES:
+        op.execute(f"DROP INDEX {table}_{column}_idx")
     op.execute("DROP TABLE corpora")
+    _restore_local_timeout(previous)

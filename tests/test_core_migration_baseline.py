@@ -19,6 +19,8 @@ from alembic.config import Config
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 
+from codify.storage.page_trace_pins import ensure_page_trace_pin_table
+
 pytestmark = pytest.mark.integration
 
 # Relative to this file, so it resolves in the package tree as well as the
@@ -136,3 +138,34 @@ def test_offline_sql_mode_is_rejected() -> None:
     os.environ.setdefault("POSTGRES_URL", "postgresql://codify:codify@localhost:5432/codify")
     with pytest.raises(Exception, match="offline"):
         command.upgrade(Config(str(_CORE_INI)), "head", sql=True)
+
+
+def test_consumer_can_reference_pins_before_core_enables_registration(temp_db: str) -> None:
+    _run(temp_db, command.upgrade, "0033_effect_history")
+    engine = create_engine(_sync(temp_db))
+    with engine.begin() as conn:
+        ensure_page_trace_pin_table(conn.exec_driver_sql)
+        ensure_page_trace_pin_table(conn.exec_driver_sql)
+        conn.exec_driver_sql(
+            "CREATE TABLE example_reading (pin_id uuid REFERENCES page_trace_pins(id) "
+            "ON DELETE CASCADE)"
+        )
+        assert (
+            conn.exec_driver_sql(
+                "SELECT to_regprocedure('register_page_trace_pin(uuid,uuid)')"
+            ).scalar()
+            is None
+        )
+    _run(temp_db, command.upgrade, "0034_page_trace_pins")
+    with engine.begin() as conn:
+        assert (
+            conn.exec_driver_sql(
+                "SELECT to_regprocedure('register_page_trace_pin(uuid,uuid)')"
+            ).scalar()
+            is not None
+        )
+        conn.exec_driver_sql("DROP TABLE example_reading")
+    _run(temp_db, command.downgrade, "0033_effect_history")
+    with engine.connect() as conn:
+        assert conn.exec_driver_sql("SELECT to_regclass('page_trace_pins')").scalar() is None
+    engine.dispose()

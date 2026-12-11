@@ -23,6 +23,7 @@ from codify.akn.elements import ElementBase
 from codify.frbr import expression_uri_version, wording_date
 from codify.storage.corpora import DEFAULT_CORPUS_ID
 from codify.storage.models import Jurisdiction, Law, Version
+from codify.storage.page_trace_pins import lock_source_versions
 from codify.storage.schema_gate import gate_akn
 
 
@@ -926,6 +927,7 @@ async def save_version_source_text(
 ) -> None:
     """Retain the text a version was structured from. Idempotent on re-ingest of
     the same version id. Caller commits."""
+    await lock_source_versions(session, [version_id])
     await session.execute(
         text(
             "INSERT INTO version_source_texts (version_id, text) VALUES (:vid, :txt) "

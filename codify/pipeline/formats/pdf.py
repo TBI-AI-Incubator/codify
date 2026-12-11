@@ -118,12 +118,13 @@ async def ingest(
     on_scan: Callable[[ScanTrace], None] | None = None,
     doctype: str | None = None,
     locality: str | None = None,
+    ocr_required: bool = False,
 ) -> AsyncIterator[IngestionEvent]:
     """PDF → AKN. Caller supplies an LLMClient; defensive on every stage.
 
     ``model`` overrides the LLMClient's default for the body-fill call;
     ``ocr_model`` overrides it for the vision OCR call. None routes to the
-    client's configured default.
+    client's configured default. ``ocr_required`` reads every page by vision.
 
     ``on_pages`` and ``on_scan`` hand a caller the extracted pages and the scan
     result. The event stream carries counts; diagnosing an ingest needs the
@@ -158,6 +159,7 @@ async def ingest(
                     client=llm,
                     country=jurisdiction_code,
                     ocr_model=ocr_model,
+                    ocr_required=ocr_required,
                 )
             except Exception as exc:  # noqa: BLE001
                 span.update(level="ERROR", status_message=str(exc))

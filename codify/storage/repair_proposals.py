@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from codify.storage.models import RepairProposalRow, Version
+from codify.storage.page_trace_pins import lock_source_versions
 from codify.storage.versions import update_repaired_akn
 
 ProposalDecision = Literal["approved", "rejected"]
@@ -42,6 +43,8 @@ async def record_proposals(
     the insert after an earlier commit merges onto the same rows instead of
     minting duplicates a reviewer could approve twice.
     """
+    if proposals:
+        await lock_source_versions(session, [version_id])
     for ordinal, payload in enumerate(proposals):
         row_id = (
             uuid.uuid5(uuid.NAMESPACE_OID, f"repair-proposal:{run_id}:{ordinal}")
@@ -93,6 +96,23 @@ async def get_proposal(session: AsyncSession, proposal_id: uuid.UUID) -> RepairP
     return await session.get(RepairProposalRow, proposal_id)
 
 
+async def _locked_proposal(session: AsyncSession, proposal_id: uuid.UUID) -> RepairProposalRow:
+    version_id = await session.scalar(
+        select(RepairProposalRow.version_id).where(RepairProposalRow.id == proposal_id)
+    )
+    if version_id is None:
+        raise LookupError(f"repair proposal {proposal_id} not found")
+    await lock_source_versions(session, [version_id])
+    row = await session.get(
+        RepairProposalRow, proposal_id, with_for_update=True, populate_existing=True
+    )
+    if row is None:
+        raise LookupError(f"repair proposal {proposal_id} not found")
+    if row.version_id != version_id:
+        raise ValueError("Repair proposal ownership changed; retry the transaction")
+    return row
+
+
 async def decide_proposal(
     session: AsyncSession,
     proposal_id: uuid.UUID,
@@ -106,9 +126,7 @@ async def decide_proposal(
     Raises LookupError for an unknown row, ValueError when the row is not
     pending (a decided row is never re-decided; re-run repair to re-propose).
     """
-    row = await session.get(RepairProposalRow, proposal_id, with_for_update=True)
-    if row is None:
-        raise LookupError(f"repair proposal {proposal_id} not found")
+    row = await _locked_proposal(session, proposal_id)
     if row.status != "pending":
         raise ValueError(f"proposal is {row.status}, not pending")
     if not actor.strip():
@@ -125,9 +143,7 @@ async def decide_proposal(
 async def mark_superseded(session: AsyncSession, proposal_id: uuid.UUID, *, note: str) -> None:
     """Caller commits. Only an undecided or approved-but-unapplied row can be
     superseded, anything else would overwrite a decision record."""
-    row = await session.get(RepairProposalRow, proposal_id)
-    if row is None:
-        raise LookupError(f"repair proposal {proposal_id} not found")
+    row = await _locked_proposal(session, proposal_id)
     if row.status not in {"pending", "approved"}:
         raise ValueError(f"cannot supersede a {row.status} proposal")
     row.status = "superseded"
@@ -156,16 +172,14 @@ async def persist_approved_repair(
     # Both rows locked: concurrent durable retries must serialise on the
     # status check, and a concurrent writer must not slip a new akn_xml in
     # between the hash check and the update.
-    row = await session.get(RepairProposalRow, proposal_id, with_for_update=True)
-    if row is None:
-        raise LookupError(f"repair proposal {proposal_id} not found")
+    row = await _locked_proposal(session, proposal_id)
     if row.status == "applied":
         return row
     if row.status != "approved":
         raise ValueError(f"proposal is {row.status}; only an approved row may persist")
     if not row.decided_by:
         raise ValueError("approved proposal carries no approver")
-    version = await session.get(Version, row.version_id, with_for_update=True)
+    version = await session.get(Version, row.version_id, populate_existing=True)
     if version is None:
         raise LookupError(f"version {row.version_id} not found")
     current_sha = hashlib.sha256(version.akn_xml.encode("utf-8")).hexdigest()

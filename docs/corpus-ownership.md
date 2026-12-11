@@ -1,6 +1,6 @@
 # Core corpus ownership
 
-Migration 0034 creates the default corpus `00000000-0000-4000-8000-000000000001`.
+Migration 0035 creates the default corpus `00000000-0000-4000-8000-000000000001`.
 Standalone serve, MCP and CLI use the storage default. Storage callers that omit
 `corpus_id` address only the default corpus. Passing a UUID explicitly confines the
 operation to that corpus.
@@ -35,26 +35,44 @@ the retained key, which also restores a missing legacy object. A database rollba
 may leave bytes at that key.
 `read_source_bytes` resolves the retained key through a scoped provenance row.
 
-Drain writers for the schema transition. Revision 0034 assigns existing rows to the
-default corpus using a constant column default. Source UUIDs and version provenance
-are backfilled in committed keyset batches. Unique indexes
-are built concurrently and foreign keys are validated separately. A short final
-transaction switches primary keys and removes global uniqueness. Rerun an interrupted
-upgrade to resume. Operators must establish attribution before assigning migrated
-content to a workspace. Downgrade takes exclusive locks and requires all owned
-data to fit in one corpus.
+## Cutover and rollback
 
-## Migration timing
+Drain all writers before starting revision 0035 and keep them drained through
+the application upgrade. The old source upsert uses `ON CONFLICT (sha256)`, which
+loses its global unique target. Version inserts that supply a source hash must
+also supply its UUID to satisfy `versions_source_complete`. Column defaults
+alone cannot make old writers compatible with the new schema.
 
-On disposable PostgreSQL 18 with tmpfs storage, revision 0034 took 150.8 seconds
-for 200,000 synthetic laws, 200,000 sources and 600,000 linked versions. All
-600,000 versions retained their sources. The longest measured upper bound on
-a reader-blocking lock was 1.012 seconds, from the first table alteration through
-commit acknowledgement. Autocommit alterations were timed through statement
-completion. The longest individual statement was a 5.92-second concurrent
-expression-URI index build. Readers can continue during that build. These
-measurements include time spent waiting for the database to acknowledge commands.
-The CI suites ran concurrently against separate data on the same host.
+Revision 0035 assigns existing rows to the default corpus using a constant
+column default. It backfills source UUIDs and version provenance in committed
+keyset batches, builds indexes concurrently, and validates foreign keys separately.
+Rerun an interrupted upgrade to resume. Operators must establish attribution
+before assigning migrated content to a workspace.
+
+For application rollback, drain writers again and downgrade Core to
+`0034_page_trace_pins` before restarting the old application. Downgrade takes
+exclusive locks and requires all owned data to fit in one corpus.
+
+## Lock waits and migration rehearsal
+
+The migration sets a **5-second lock timeout per lock acquisition**. Readers
+can queue behind an exclusive request during that wait. Locks already acquired
+can remain held while the transaction waits on another table or completes its
+work. Neither the timeout nor a single rehearsal bounds total reader delay.
+
+On disposable PostgreSQL 18 with tmpfs storage, revision 0035 upgraded
+200,000 synthetic laws, 200,000 sources and 600,000 versions in 48.8 seconds.
+The longest observed interval from a reader-blocking DDL request through its
+commit acknowledgement was 15.7 ms. All 600,000 versions retained their source
+links after upgrade and downgrade. The checksum of all law IDs and their
+`updated_at` values also matched at all three revisions.
+
+Before and after the upgrade, `EXPLAIN (ANALYZE, BUFFERS)` showed a 50-law
+keyset page ordered by work URI using a B-tree index scan. A version lookup by
+expression URI joined its source by SHA-256 using a nested loop and two index
+scans. On the old schema these plans used the two global URI unique indexes
+and the source primary key. On the new schema they used `laws_frbr_work_uri_idx`,
+`versions_expression_uri_idx` and `source_documents_sha256_idx`.
 
 ## Derived-table inventory
 
@@ -62,6 +80,7 @@ The CI suites ran concurrently against separate data on the same host.
 | --- | --- |
 | laws, versions, source_documents | Explicit corpus. A version's law, parent, source UUID and retained hash must agree with its corpus. |
 | source_spans | Explicit corpus because a digest alone can identify several uploads. Version-to-span links must agree with it. |
+| page_trace_pins, page_trace_pin_fences | Inherit from the source version. Scope pin registration and evidence access through that version before exposing multiple corpora. |
 | version_source_texts, version_unit_embeddings, annex_rows, goods_code_references, lifecycle_events, official_sources, official_anchors | Inherit from the version. Scope retrieval through that version. |
 | sections, provisions | Version owns the tree. Enforce agreement with parent section or containing section before exposing edits. |
 | provision_embeddings | Provision owns the vector. Validate the duplicated version and jurisdiction, and scope retrieval before ranking. |
