@@ -49,6 +49,7 @@ async def dispatch(
     model: str | None = None,
     frbr_work_uri: str | None = None,
     language: str = "eng",
+    ocr_required: bool = False,
 ) -> AsyncIterator[IngestionEvent]:
     if _is_html_path(source):
         from codify.pipeline.formats import oecd_html
@@ -100,7 +101,9 @@ async def dispatch(
 
     from codify.pipeline.formats import pdf
 
-    async for event in pdf.ingest(source, jurisdiction_code, llm=llm, model=model):
+    async for event in pdf.ingest(
+        source, jurisdiction_code, llm=llm, model=model, ocr_required=ocr_required
+    ):
         yield event
 
 

@@ -405,11 +405,13 @@ def build_document_context(
     pdf_bytes: bytes,
     title: str = "",
     country: str = "",
+    with_text: bool = True,
 ) -> str:
-    """Fast profile from pypdf partial text + upload metadata."""
+    """Fast profile from pypdf partial text + upload metadata; metadata alone when the
+    text layer is not to be trusted."""
     reader = PdfReader(io.BytesIO(pdf_bytes))
     snippets = []
-    for page in reader.pages[:3]:
+    for page in reader.pages[:3] if with_text else []:
         text = (page.extract_text() or "").strip()[:200]
         if text:
             snippets.append(text)
@@ -780,7 +782,7 @@ _TEXT_LAYER_MAX_DIVERGENCE = 0.5
 
 # Reasons that fault the layer's content rather than its quantity. A layer
 # diverted for one of these does not anchor the read that replaces it.
-_DISTRUSTED_LAYER_REASONS = frozenset({"text_layer_divergent", "letter_spaced"})
+_DISTRUSTED_LAYER_REASONS = frozenset({"text_layer_divergent", "letter_spaced", "ocr_required"})
 
 
 def _text_layer_untrusted(divergence_score: float | None, threshold: float) -> bool:
@@ -914,6 +916,7 @@ async def extract_text_from_pdf(
     ocr_model: str | None = None,
     ocr_dpi: int = 300,
     text_layer_max_divergence: float = _TEXT_LAYER_MAX_DIVERGENCE,
+    ocr_required: bool = False,
 ) -> list[PageResult]:
     """Extract text from a PDF, OCRing scanned pages in parallel via the vision model.
 
@@ -921,6 +924,8 @@ async def extract_text_from_pdf(
     higher recovering more from faded scans at more pixels and cost.
     ``text_layer_max_divergence`` diverts a born-digital page when its embedded text
     disagrees with the rival read beyond that token-Jaccard threshold.
+    ``ocr_required`` reads every page with the vision model, for a source whose
+    text layer is known to be unreliable.
     A trailing section the jurisdiction declares is not read: its pages keep their
     text layer and say why in ``skipped``.
     """
@@ -937,6 +942,7 @@ async def extract_text_from_pdf(
             ocr_model,
             ocr_dpi,
             text_layer_max_divergence,
+            ocr_required,
         )
     total = len(reader.pages)
     logger.info(
@@ -961,6 +967,7 @@ async def extract_text_from_pdf(
         ocr_model,
         ocr_dpi,
         text_layer_max_divergence,
+        ocr_required,
     )
     furniture = furniture_inline_patterns(country)
     return pages + [
@@ -984,13 +991,14 @@ async def _read_pages(
     ocr_model: str | None,
     ocr_dpi: int,
     text_layer_max_divergence: float,
+    ocr_required: bool = False,
 ) -> list[PageResult]:
     reader = PdfReader(io.BytesIO(pdf_bytes))
     total_pages = len(reader.pages)
     overlay_pages = {
         i + 1 for i, page in enumerate(reader.pages) if _has_visible_text_overlay(page)
     }
-    doc_context = build_document_context(pdf_bytes, title, country)
+    doc_context = build_document_context(pdf_bytes, title, country, with_text=not ocr_required)
     # Source furniture is declared per jurisdiction, not compiled in: a portal's
     # masthead is data about that source, and it leaves with the config.
     furniture_lines = furniture_line_patterns(country)
@@ -1128,6 +1136,8 @@ async def _read_pages(
         diverted, reason = _divert_decision(text, layer_diverges, split_words, furniture_lines)
         if page_num in overlay_pages:
             diverted, reason = True, "visible_annotation"
+        if ocr_required and not diverted:
+            diverted, reason = True, "ocr_required"
         if not diverted:
             result = PageResult(
                 furniture=furniture_inline,
@@ -1165,8 +1175,13 @@ async def _read_pages(
                 ink: float | None = None
                 if image_bytes is not None:
                     image_bytes, ink = await on_the_cpu_pool(_vision_page, image_bytes)
-                anchor = _vision_anchor(
-                    divert_reasons.get(page_num, ""), ocr_fallback_text.get(page_num, "")
+                # A layer the source distrusts never anchors its replacement.
+                anchor = (
+                    ""
+                    if ocr_required
+                    else _vision_anchor(
+                        divert_reasons.get(page_num, ""), ocr_fallback_text.get(page_num, "")
+                    )
                 )
                 logger.info(
                     "page_vision_ocr_start",
