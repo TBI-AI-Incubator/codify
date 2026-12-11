@@ -968,7 +968,7 @@ async def save_document(
     session: AsyncSession,
     doc: Document,
     *,
-    corpus_id: uuid.UUID = DEFAULT_CORPUS_ID,
+    corpus_id: uuid.UUID = UUID('00000000-0000-4000-8000-000000000001'),
     jurisdiction_code: str,
     law_title: str,
     doctype: str = 'act',
