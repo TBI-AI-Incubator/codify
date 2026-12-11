@@ -1389,6 +1389,22 @@ def scan_anchors_with_ambiguity(
     raw.sort(key=lambda a: a.char_offset)
     raw = _fire_dropped(
         fires,
+        "drop_contents_annex_entries",
+        raw,
+        _drop_contents_annex_entries(text, raw, country),
+        spans,
+        reads_as="contents_entry",
+    )
+    raw = _fire_dropped(
+        fires,
+        "drop_annex_cross_references",
+        raw,
+        _drop_annex_cross_references(raw, country),
+        spans,
+        reads_as="annex_cross_reference",
+    )
+    raw = _fire_dropped(
+        fires,
         "drop_front_matter_attachments",
         raw,
         _drop_front_matter_attachments(text, raw, country),
@@ -1725,6 +1741,140 @@ def _drop_front_matter_attachments(
         for a in anchors
         if not (a.kind in _ATTACHMENT_KINDS and _marker_line_start(text, a.char_offset) in front)
     ]
+
+
+@lru_cache(maxsize=32)
+def _dotted_marker_prefixes(country: str) -> tuple[str, ...]:
+    """The prefixes a jurisdiction declares for `prefixed_dotted` clauses, or none.
+
+    The two annex guards below act only where this is non-empty: a regional code whose
+    clauses are cited "OC 6.6" and whose annex captions are prefix-form lines that a wrapped
+    cross-reference or a contents entry can reproduce. Every other jurisdiction is untouched."""
+    if not country:
+        return ()
+    config = load_config(country)
+    return tuple(
+        sorted(
+            {
+                prefix
+                for doc_class in (config.document_classes or {}).values()
+                for entry in doc_class.hierarchy
+                if entry.marker_form == "prefixed_dotted"
+                for prefix in entry.marker_prefixes
+            }
+        )
+    )
+
+
+_UNNUMBERED_ANNEX_PASS = "unnumbered_annex"  # noqa: S105, pass name, not a credential
+
+# A contents entry ends in a dotted leader and a page number, or is a line of dots alone when the
+# extraction lost the number.
+_LEADER_PAGE_RE = re.compile(r"(?:\.{4,}[ \t]*\d{1,4}|^\.{10,})[ \t]*$")
+# A contents or index heading is the whole line, not a word inside a title ("PRICE INDEX").
+_CONTENTS_WORD_RE = re.compile(
+    r"(?:table\s+(?:of\s+contents|des\s+mati[eè]res)|contents?|index|sommaire|[ií]ndice)"
+    r"[ \t]*[:.\u2013\u2014-]?",
+    re.IGNORECASE,
+)
+# How far below a caption its contents leader may sit: a wrapped title or a split entry.
+_LEADER_LOOKAHEAD = 3
+
+
+def _drop_contents_annex_entries(
+    text: str, anchors: list[StructuralAnchor], country: str
+) -> list[StructuralAnchor]:
+    """Drop an unnumbered-annex caption that is a contents entry.
+
+    A contents list prints "ANNEX B - TITLE ........ 128", or wraps the entry so the leader and
+    page number sit on a later line. Read as the start of an annex, it hands the whole body to an
+    attachment. Only for jurisdictions declaring `prefixed_dotted` clauses. The leader needs four
+    or more dots and a page number at the end of the line; a title ending in an ellipsis or a
+    year is not one. A caption whose own line carries no leader is judged by the next lines only
+    when none of them says Contents or Index, so an annex that opens with its own index stays."""
+    if not _dotted_marker_prefixes(country):
+        return anchors
+
+    def leader_below(start: int) -> bool:
+        # Walk newline offsets: only the lines inspected are copied out of the text.
+        pos = text.find("\n", start)
+        seen = 0
+        while pos != -1 and seen < _LEADER_LOOKAHEAD:
+            end = text.find("\n", pos + 1)
+            line = text[pos + 1 : len(text) if end == -1 else end].strip()
+            pos = end
+            if not line:
+                continue
+            seen += 1
+            # A leader settles it before the Contents stop: a wrapped title such as
+            # "CONTENT OF THE APPLICATION ........ 128" says Content and is still an entry.
+            if _LEADER_PAGE_RE.search(line):
+                return True
+            if _CONTENTS_WORD_RE.fullmatch(line):
+                return False
+        return False
+
+    def is_entry(a: StructuralAnchor) -> bool:
+        start = _marker_line_start(text, a.char_offset)
+        stop = text.find("\n", start)
+        line = text[start : len(text) if stop == -1 else stop].strip()
+        return bool(_LEADER_PAGE_RE.search(line)) or leader_below(start)
+
+    return [
+        a
+        for a in anchors
+        if not (a.kind == "schedule" and a.source_pass == _UNNUMBERED_ANNEX_PASS and is_entry(a))
+    ]
+
+
+_PREFIXED_NUMBER_RE = re.compile(r"\s*([A-Za-z]+)\s*(\d+(?:\.\d+)*)\.?\s*")
+
+
+def _drop_annex_cross_references(
+    anchors: list[StructuralAnchor], country: str
+) -> list[StructuralAnchor]:
+    """Drop an unnumbered-annex caption that sits inside a run of clauses.
+
+    A clause that cites or lists an annex ("ANNEX B - INTER-GRID OPERATOR AGREEMENT OUTLINE;")
+    can wrap onto a line that begins with the caption. The clause sequence carries on past it:
+    the clause before and the clause after share a declared prefix and the later number is the
+    greater, as "OC 8.2" then "OC 8.3". A real annex ends the sequence, so what follows is its
+    own content or a restart. Only for jurisdictions declaring `prefixed_dotted` clauses, and not
+    for a caption the jurisdiction declares `always_opens`."""
+    prefixes = set(_dotted_marker_prefixes(country))
+    if not prefixes:
+        return anchors
+    firm = _always_opening_captions(country)
+
+    def parsed(a: StructuralAnchor) -> tuple[str, tuple[int, ...]] | None:
+        if a.kind == "schedule":
+            return None
+        found = _PREFIXED_NUMBER_RE.fullmatch(a.number or "")
+        if found is None or found.group(1) not in prefixes:
+            return None
+        return found.group(1), tuple(int(n) for n in found.group(2).split("."))
+
+    ordered = sorted(anchors, key=lambda a: a.char_offset)
+    dropped: set[int] = set()
+    for i, a in enumerate(ordered):
+        if a.kind != "schedule" or a.source_pass != _UNNUMBERED_ANNEX_PASS:
+            continue
+        if firm and a.matched_text.startswith(firm):
+            continue
+        before = next((p for b in reversed(ordered[:i]) if (p := parsed(b))), None)
+        after = next((p for b in ordered[i + 1 :] if (p := parsed(b))), None)
+        if before is None or after is None or before[0] != after[0]:
+            continue
+        if after[1] > before[1]:
+            dropped.add(id(a))
+            logger.info(
+                "annex_cross_reference_dropped",
+                number=a.number,
+                before=before[1],
+                after=after[1],
+                prefix=before[0],
+            )
+    return [a for a in anchors if id(a) not in dropped] if dropped else anchors
 
 
 def _scan_unnumbered_annexes(
