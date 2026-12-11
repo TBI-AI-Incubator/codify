@@ -13,6 +13,7 @@ same as running it once.
 
 from __future__ import annotations
 
+import asyncio
 import os
 import uuid
 from collections.abc import AsyncIterator
@@ -30,6 +31,7 @@ from codify.akn.io import parse_akn
 from codify.pipeline.enrich.bluebell import parse_to_akn
 from codify.storage.repository import (
     SaveOutcome,
+    lock_and_count_dependents,
     save_document_reporting,
     supersede_document,
 )
@@ -310,3 +312,74 @@ async def test_a_hashless_replay_with_a_selection_does_not_delete_twice(
         assert await _law_at(session, work_uri) == law_after_first, "the law was re-homed"
     finally:
         await _cleanup(session, work_uri)
+
+
+async def test_selected_supersede_waits_for_replacement_without_changing_its_source(
+    session: AsyncSession, akn_xml: str
+) -> None:
+    doc = parse_akn(akn_xml)
+    work = doc.frbr_work_uri
+    try:
+        seed = await _persist(session, akn_xml, supersede=False)
+        await session.execute(
+            text("UPDATE versions SET structure_halt='{}'::jsonb WHERE id=:id"),
+            {"id": seed.version_id},
+        )
+        await session.commit()
+        await lock_and_count_dependents(session, work)
+
+        async def replace(connection, wording):
+            xml = akn_xml.replace("Body text.", wording)
+            assert xml != akn_xml
+            return await supersede_document(
+                connection,
+                parse_akn(xml),
+                jurisdiction_code="xz",
+                law_title="Competing editions",
+                selected_version_id=seed.version_id,
+                ingest_run_id=uuid.uuid4(),
+                akn_xml=xml,
+                source_text=wording,
+            )
+
+        async with async_sessionmaker(session.bind, expire_on_commit=False)() as contender:
+            contender_pid = await contender.scalar(text("SELECT pg_backend_pid()"))
+            stale_attempt = asyncio.create_task(replace(contender, "Stale reading."))
+            try:
+                async with asyncio.timeout(5):
+                    while not await session.scalar(
+                        text("SELECT pg_backend_pid()=ANY(pg_blocking_pids(:pid))"),
+                        {"pid": contender_pid},
+                    ):
+                        await asyncio.sleep(0.01)
+                winner = await replace(session, "Accepted reading.")
+                await session.commit()
+                stale = await asyncio.wait_for(stale_attempt, timeout=5)
+                await contender.commit()
+            finally:
+                await session.rollback()
+                if not stale_attempt.done():
+                    stale_attempt.cancel()
+                await asyncio.gather(stale_attempt, return_exceptions=True)
+
+        row = (
+            await session.execute(
+                text(
+                    "SELECT v.akn_xml, s.text FROM versions v JOIN version_source_texts s "
+                    "ON s.version_id=v.id WHERE v.id=:v"
+                ),
+                {"v": winner.version_id},
+            )
+        ).one()
+        assert row.text == "Accepted reading."
+        assert "Accepted reading." in row.akn_xml
+        assert not stale.stored and stale.reason == "superseded_elsewhere"
+    finally:
+        await _cleanup(session, work)
+
+
+async def test_missing_selected_work_is_not_recreated(session: AsyncSession, akn_xml: str) -> None:
+    outcome = await _persist(session, akn_xml, supersede=True, selected=uuid.uuid4())
+    assert not outcome.stored and outcome.version_id is None
+    assert outcome.reason == "superseded_elsewhere"
+    assert await _law_at(session, parse_akn(akn_xml).frbr_work_uri) is None
