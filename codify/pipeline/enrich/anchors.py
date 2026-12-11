@@ -1771,8 +1771,11 @@ _UNNUMBERED_ANNEX_PASS = "unnumbered_annex"  # noqa: S105, pass name, not a cred
 # A contents entry ends in a dotted leader and a page number, or is a line of dots alone when the
 # extraction lost the number.
 _LEADER_PAGE_RE = re.compile(r"(?:\.{4,}[ \t]*\d{1,4}|^\.{10,})[ \t]*$")
+# A contents or index heading is the whole line, not a word inside a title ("PRICE INDEX").
 _CONTENTS_WORD_RE = re.compile(
-    r"\b(contents?|index|table\s+des\s+mati[eè]res|sommaire|[ií]ndice)\b", re.IGNORECASE
+    r"(?:table\s+(?:of\s+contents|des\s+mati[eè]res)|contents?|index|sommaire|[ií]ndice)"
+    r"[ \t]*[:.\u2013\u2014-]?",
+    re.IGNORECASE,
 )
 # How far below a caption its contents leader may sit: a wrapped title or a split entry.
 _LEADER_LOOKAHEAD = 3
@@ -1807,7 +1810,7 @@ def _drop_contents_annex_entries(
             # "CONTENT OF THE APPLICATION ........ 128" says Content and is still an entry.
             if _LEADER_PAGE_RE.search(line):
                 return True
-            if _CONTENTS_WORD_RE.search(line):
+            if _CONTENTS_WORD_RE.fullmatch(line):
                 return False
         return False
 

@@ -148,6 +148,17 @@ QA 1.1 Scope of the agreement.
 QA 1.2 Duration of the agreement.
 """
 
+# A title that says "index" is not an index heading.
+CONTENTS_TITLE_SAYS_INDEX = """QA 1.1 Scope of the agreement ........ 2
+QA 1.2 Duration of the agreement ........ 3
+ANNEX B – PRICING
+PRICE INDEX
+............ 128
+
+QA 1.1 Scope of the agreement.
+QA 1.2 Duration of the agreement.
+"""
+
 # An annex that opens with its own index is an annex.
 ANNEX_WITH_INDEX = """QA 1.1 Scope of the agreement.
 QA 1.2 Duration of the agreement.
@@ -185,8 +196,9 @@ def test_an_annex_after_the_last_clause_is_kept() -> None:
         CONTENTS_SPLIT,
         CONTENTS_DOTS_ONLY,
         CONTENTS_TITLE_SAYS_CONTENT,
+        CONTENTS_TITLE_SAYS_INDEX,
     ],
-    ids=["own", "wrapped", "split", "dots_only", "title_says_content"],
+    ids=["own", "wrapped", "split", "dots_only", "title_says_content", "title_says_index"],
 )
 def test_a_contents_entry_is_not_an_annex(text: str) -> None:
     assert _annexes(text) == []
