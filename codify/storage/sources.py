@@ -99,19 +99,27 @@ async def upload_source(
     put: Callable[[str, bytes], Awaitable[None]],
     jurisdiction_code: str | None = None,
 ) -> uuid.UUID:
-    """Store bytes under a repeatable key and record their provenance in this transaction."""
+    """Write to the key retained by the provenance row, including on a retry."""
     digest = hashlib.sha256(payload).hexdigest()
-    key = source_object_key(corpus_id, digest, original_filename)
-    await put(key, payload)
-    return await upsert_source_document(
-        session,
-        corpus_id=corpus_id,
-        object_key=key,
-        sha256=digest,
-        original_filename=original_filename,
-        byte_size=len(payload),
-        jurisdiction_code=jurisdiction_code,
-    )
+    async with session.begin_nested():
+        source_id = await upsert_source_document(
+            session,
+            corpus_id=corpus_id,
+            object_key=source_object_key(corpus_id, digest, original_filename),
+            sha256=digest,
+            original_filename=original_filename,
+            byte_size=len(payload),
+            jurisdiction_code=jurisdiction_code,
+        )
+        key = (
+            await session.execute(
+                select(SourceDocument.object_key).where(
+                    SourceDocument.id == source_id, SourceDocument.corpus_id == corpus_id
+                )
+            )
+        ).scalar_one()
+        await put(key, payload)
+    return source_id
 
 
 async def read_source_bytes(

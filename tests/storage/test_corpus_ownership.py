@@ -22,6 +22,7 @@ from codify.storage.sources import (
     read_source_bytes,
     source_document_for_version,
     upload_source,
+    upsert_source_document,
     versions_with_available_source,
 )
 from codify.storage.versions import (
@@ -240,4 +241,53 @@ async def test_independent_uploads_and_relationships():
             await session.execute(
                 text("DELETE FROM corpora WHERE id IN (:a, :b)"), {"a": a, "b": b}
             )
+        await engine.dispose()
+
+
+async def test_reupload_restores_retained_key_and_failed_upload_rolls_back():
+    engine = create_async_engine(postgres_url())
+    payload = b"A reed bends."
+    retained = "archive/reed.txt"
+    objects = {}
+
+    async def put(key, value):
+        objects[key] = value
+
+    async def get(key):
+        return objects[key]
+
+    async def fail(key, value):
+        raise OSError("object store unavailable")
+
+    try:
+        async with async_sessionmaker(engine)() as session:
+            corpus = await _create_corpus(session)
+            source = await upsert_source_document(
+                session,
+                corpus_id=corpus,
+                sha256=hashlib.sha256(payload).hexdigest(),
+                original_filename="reed.txt",
+                byte_size=len(payload),
+                object_key=retained,
+            )
+            with pytest.raises(OSError, match="object store unavailable"):
+                await upload_source(
+                    session, b"other", corpus_id=corpus, original_filename="other.txt", put=fail
+                )
+            assert (
+                await session.scalar(
+                    text("SELECT count(*) FROM source_documents WHERE corpus_id = :corpus"),
+                    {"corpus": corpus},
+                )
+                == 1
+            )
+            assert (
+                await upload_source(
+                    session, payload, corpus_id=corpus, original_filename="renamed.dat", put=put
+                )
+                == source
+            )
+            assert await read_source_bytes(session, source, corpus_id=corpus, get=get) == payload
+            assert objects == {retained: payload}
+    finally:
         await engine.dispose()

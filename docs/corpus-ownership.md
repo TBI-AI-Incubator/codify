@@ -29,8 +29,10 @@ include the corpus in conflict targets.
 
 `upsert_source_document` records the caller's object key. Existing rows retain their
 original keys and suffixes. A caller managing its own object store is responsible for
-keeping its objects separate across corpora. Core's `upload_source` derives its own key from the corpus
-UUID, SHA-256 and filename extension. A database rollback may leave bytes at that key.
+keeping its objects separate across corpora. For a new source, Core derives the object key from the
+corpus UUID, SHA-256 and filename extension. Re-uploading the same bytes writes to
+the retained key, which also restores a missing legacy object. A database rollback
+may leave bytes at that key.
 `read_source_bytes` resolves the retained key through a scoped provenance row.
 
 Drain writers for the schema transition. Revision 0034 assigns existing rows to the
