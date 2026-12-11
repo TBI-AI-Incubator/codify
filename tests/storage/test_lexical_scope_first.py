@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 import codify.storage.retrieval as retrieval
 from codify.akn import Article, Document, Paragraph
-from codify.storage.corpora import configured_corpus
+from codify.storage.corpora import DEFAULT_CORPUS_ID
 from codify.storage.repository import save_document
 from codify.storage.retrieval import _reads_scope_first, hybrid_search
 from codify.storage.versions import CurrentScope, current_scope
@@ -77,7 +77,7 @@ async def _law(
     return await save_document(
         session,
         doc,
-        corpus_id=configured_corpus(),
+        corpus_id=DEFAULT_CORPUS_ID,
         jurisdiction_code=code,
         law_title=f"Act {suffix}",
         doctype=doctype,
@@ -625,7 +625,7 @@ async def test_reference_refresh_waits_before_locking_provisions(
     version = await save_document(
         session,
         parse_akn(xml),
-        corpus_id=configured_corpus(),
+        corpus_id=DEFAULT_CORPUS_ID,
         jurisdiction_code="xa",
         law_title="Register",
         akn_xml=xml,

@@ -15,7 +15,6 @@ from pydantic import Field
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from codify.settings import database_url
-from codify.storage.corpora import configured_corpus
 
 SessionFactory = Callable[[], AbstractAsyncContextManager[AsyncSession]]
 ClientFactory = Callable[[], Any]
@@ -240,7 +239,7 @@ def create_server(
 
         key = _id(law_id, "law")
         async with sessions() as session:
-            found = await get_law_with_jurisdiction(session, key, corpus_id=configured_corpus())
+            found = await get_law_with_jurisdiction(session, key)
             if found is None:
                 raise ToolError(f"no law {law_id}")
             row, code = found
@@ -277,16 +276,10 @@ def create_server(
         key = _id(version_id, "version")
         async with sessions() as session:
             # The body is loaded only when asked for; its length is measured in the database.
-            row = await get_version(
-                session, key, corpus_id=configured_corpus(), with_akn=include_xml
-            )
+            row = await get_version(session, key, with_akn=include_xml)
             if row is None:
                 raise ToolError(f"no version {version_id}")
-            length = (
-                len(row.akn_xml)
-                if include_xml
-                else await get_version_akn_length(session, key, corpus_id=configured_corpus())
-            )
+            length = len(row.akn_xml) if include_xml else await get_version_akn_length(session, key)
         out = _version_json(row)
         out["akn_xml_length"] = length
         if include_xml:
@@ -330,13 +323,11 @@ def create_server(
             raise ToolError(f"{as_at!r} is not a date in YYYY-MM-DD format")
 
         async with sessions() as session:
-            found = await get_law_with_jurisdiction(session, key, corpus_id=configured_corpus())
+            found = await get_law_with_jurisdiction(session, key)
             if found is None:
                 raise ToolError(f"no law {law_id}")
             law, jurisdiction = found
-            version = await version_state_as_at(
-                session, key, as_at_date, language=language, corpus_id=configured_corpus()
-            )
+            version = await version_state_as_at(session, key, as_at_date, language=language)
             if version is None:
                 raise ToolError(f"no stored version of law {law_id} on or before {as_at}")
             if isinstance(version, Version):
@@ -457,7 +448,7 @@ def create_server(
         docs = []
         async with sessions() as session:
             for ref in (reference_version_id, domestic_version_id):
-                row = await get_version(session, _id(ref, "version"), corpus_id=configured_corpus())
+                row = await get_version(session, _id(ref, "version"))
                 if row is None:
                     raise ToolError(f"no version {ref}")
                 docs.append(parse_akn(row.akn_xml))

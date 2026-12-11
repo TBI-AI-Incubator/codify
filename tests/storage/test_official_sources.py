@@ -11,7 +11,7 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from codify.akn import Document, Paragraph
-from codify.storage.corpora import configured_corpus
+from codify.storage.corpora import DEFAULT_CORPUS_ID
 from codify.storage.models import (
     CrossReference,
     Jurisdiction,
@@ -69,7 +69,7 @@ async def _version(
         session.add(
             SourceDocument(
                 id=source_id,
-                corpus_id=configured_corpus(),
+                corpus_id=DEFAULT_CORPUS_ID,
                 sha256=sha,
                 original_filename="a.xml",
                 byte_size=1,
@@ -81,7 +81,7 @@ async def _version(
     session.add(juris)
     await session.flush()
     law = Law(
-        corpus_id=configured_corpus(),
+        corpus_id=DEFAULT_CORPUS_ID,
         jurisdiction_id=juris.id,
         title=f"Act {tag}",
         doctype="act",
@@ -90,7 +90,7 @@ async def _version(
     session.add(law)
     await session.flush()
     version = Version(
-        corpus_id=configured_corpus(),
+        corpus_id=DEFAULT_CORPUS_ID,
         law_id=law.id,
         expression_uri=f"/akn/zz/{tag}/eng@{when}",
         language="eng",
@@ -270,7 +270,7 @@ async def test_a_publisher_url_resolves_to_the_version_in_force_and_its_unit(
     early = await save_document(
         session,
         _doc(target_work, date(2020, 1, 1)),
-        corpus_id=configured_corpus(),
+        corpus_id=DEFAULT_CORPUS_ID,
         jurisdiction_code="xa",
         law_title="Target",
         year=2000,
@@ -279,7 +279,7 @@ async def test_a_publisher_url_resolves_to_the_version_in_force_and_its_unit(
     late = await save_document(
         session,
         _doc(target_work, date(2025, 1, 1), "Newer."),
-        corpus_id=configured_corpus(),
+        corpus_id=DEFAULT_CORPUS_ID,
         jurisdiction_code="xa",
         law_title="Target",
         year=2000,
@@ -296,7 +296,7 @@ async def test_a_publisher_url_resolves_to_the_version_in_force_and_its_unit(
     citing = await save_document(
         session,
         _doc(f"/akn/xa/act/2021/c-{tag}", date(2021, 6, 1)),
-        corpus_id=configured_corpus(),
+        corpus_id=DEFAULT_CORPUS_ID,
         jurisdiction_code="xa",
         law_title="Citing",
         year=2021,
@@ -408,7 +408,7 @@ async def test_a_citation_older_than_every_held_version_resolves_to_the_law_only
     await save_document(
         session,
         _doc(target_work, date(2025, 1, 1)),
-        corpus_id=configured_corpus(),
+        corpus_id=DEFAULT_CORPUS_ID,
         jurisdiction_code="xa",
         law_title="Target",
         year=2000,
@@ -419,7 +419,7 @@ async def test_a_citation_older_than_every_held_version_resolves_to_the_law_only
     citing = await save_document(
         session,
         _doc(f"/akn/xa/act/2019/c-{tag}", date(2019, 1, 1)),
-        corpus_id=configured_corpus(),
+        corpus_id=DEFAULT_CORPUS_ID,
         jurisdiction_code="xa",
         law_title="Citing",
         year=2019,
@@ -450,7 +450,7 @@ async def test_a_mapped_rada_url_resolves_through_official_ids_first(
     await save_document(
         session,
         _doc(work, date(2020, 1, 1)),
-        corpus_id=configured_corpus(),
+        corpus_id=DEFAULT_CORPUS_ID,
         jurisdiction_code="xa",
         law_title="Target",
         year=2000,
@@ -461,7 +461,7 @@ async def test_a_mapped_rada_url_resolves_through_official_ids_first(
     citing = await save_document(
         session,
         _doc(f"/akn/xa/act/2021/c-{tag}", date(2021, 1, 1)),
-        corpus_id=configured_corpus(),
+        corpus_id=DEFAULT_CORPUS_ID,
         jurisdiction_code="xa",
         law_title="Citing",
         year=2021,

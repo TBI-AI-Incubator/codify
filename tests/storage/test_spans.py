@@ -12,7 +12,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from codify.pipeline.span_cuts import SpanCut
-from codify.storage.corpora import configured_corpus
+from codify.storage.corpora import DEFAULT_CORPUS_ID
 from codify.storage.models import Jurisdiction, Law, PageRead, SourceDocument, SourceSpan, Version
 from codify.storage.page_reads import count_disputes_by_page_read, get_page_read, get_page_reads
 from codify.storage.spans import (
@@ -43,7 +43,7 @@ async def _source(session: AsyncSession, pages: int) -> tuple[str, dict[int, uui
     sha = uuid.uuid4().hex * 2
     session.add(
         SourceDocument(
-            corpus_id=configured_corpus(),
+            corpus_id=DEFAULT_CORPUS_ID,
             sha256=sha,
             original_filename="issue.pdf",
             byte_size=1,
@@ -65,7 +65,7 @@ async def _version(
     session.add(juris)
     await session.flush()
     law = Law(
-        corpus_id=configured_corpus(),
+        corpus_id=DEFAULT_CORPUS_ID,
         jurisdiction_id=juris.id,
         title=f"Act {tag}",
         doctype="act",
@@ -74,7 +74,7 @@ async def _version(
     session.add(law)
     await session.flush()
     version = Version(
-        corpus_id=configured_corpus(),
+        corpus_id=DEFAULT_CORPUS_ID,
         law_id=law.id,
         expression_uri=f"/akn/zz/{tag}/eng@2024-01-01",
         language="eng",
@@ -100,7 +100,7 @@ def _cuts() -> list[SpanCut]:
 async def test_a_generation_is_written_in_order_with_its_pages(session: AsyncSession) -> None:
     sha, reads = await _source(session, 3)
     spans = await write_span_generation(
-        session, corpus_id=configured_corpus(), source_sha256=sha, cuts=_cuts(), page_reads=reads
+        session, corpus_id=DEFAULT_CORPUS_ID, source_sha256=sha, cuts=_cuts(), page_reads=reads
     )
     assert [(s.generation, s.ordinal, s.kind, s.act_key) for s in spans] == [
         (1, 0, "front_matter", ""),
@@ -117,13 +117,13 @@ async def test_a_re_split_retires_the_live_generation_and_keeps_it(
 ) -> None:
     sha, reads = await _source(session, 3)
     first = await write_span_generation(
-        session, corpus_id=configured_corpus(), source_sha256=sha, cuts=_cuts(), page_reads=reads
+        session, corpus_id=DEFAULT_CORPUS_ID, source_sha256=sha, cuts=_cuts(), page_reads=reads
     )
     merged = [SpanCut("act", 1, 3, 0, None, start_marker="ACT No. 3 OF 2020", act_key="act 3")]
     second = await write_span_generation(
-        session, corpus_id=configured_corpus(), source_sha256=sha, cuts=merged, page_reads=reads
+        session, corpus_id=DEFAULT_CORPUS_ID, source_sha256=sha, cuts=merged, page_reads=reads
     )
-    live = await live_spans(session, sha, corpus_id=configured_corpus())
+    live = await live_spans(session, sha, corpus_id=DEFAULT_CORPUS_ID)
     assert [(s.id, s.generation) for s in live] == [(second[0].id, 2)]
     kept = (
         await session.execute(
@@ -139,7 +139,7 @@ async def test_a_re_split_retires_the_live_generation_and_keeps_it(
 async def test_a_child_and_its_translation_read_the_spans_pages(session: AsyncSession) -> None:
     sha, reads = await _source(session, 3)
     spans = await write_span_generation(
-        session, corpus_id=configured_corpus(), source_sha256=sha, cuts=_cuts(), page_reads=reads
+        session, corpus_id=DEFAULT_CORPUS_ID, source_sha256=sha, cuts=_cuts(), page_reads=reads
     )
     child = await _version(session, span_id=spans[2].id)
     translation = await _version(session, span_id=None, parent=child)
@@ -160,7 +160,7 @@ async def test_a_version_never_split_has_no_span(session: AsyncSession) -> None:
 async def test_a_versions_own_reads_come_before_its_spans(session: AsyncSession) -> None:
     sha, reads = await _source(session, 3)
     spans = await write_span_generation(
-        session, corpus_id=configured_corpus(), source_sha256=sha, cuts=_cuts(), page_reads=reads
+        session, corpus_id=DEFAULT_CORPUS_ID, source_sha256=sha, cuts=_cuts(), page_reads=reads
     )
     child = await _version(session, span_id=spans[1].id)
     session.add(PageRead(page_number=7, text="own", version_id=child))
@@ -171,7 +171,7 @@ async def test_a_versions_own_reads_come_before_its_spans(session: AsyncSession)
 async def test_a_dispute_on_a_span_page_counts_for_the_child(session: AsyncSession) -> None:
     sha, reads = await _source(session, 3)
     spans = await write_span_generation(
-        session, corpus_id=configured_corpus(), source_sha256=sha, cuts=_cuts(), page_reads=reads
+        session, corpus_id=DEFAULT_CORPUS_ID, source_sha256=sha, cuts=_cuts(), page_reads=reads
     )
     child = await _version(session, span_id=spans[2].id)
     await session.execute(
@@ -189,7 +189,7 @@ async def test_spans_are_unique_per_generation_and_ordinal(session: AsyncSession
     session.add_all(
         [
             SourceSpan(
-                corpus_id=configured_corpus(),
+                corpus_id=DEFAULT_CORPUS_ID,
                 source_sha256=sha,
                 generation=1,
                 ordinal=0,
@@ -199,7 +199,7 @@ async def test_spans_are_unique_per_generation_and_ordinal(session: AsyncSession
                 start_offset=0,
             ),
             SourceSpan(
-                corpus_id=configured_corpus(),
+                corpus_id=DEFAULT_CORPUS_ID,
                 source_sha256=sha,
                 generation=1,
                 ordinal=0,
@@ -218,7 +218,7 @@ async def test_spans_are_unique_per_generation_and_ordinal(session: AsyncSession
 async def test_a_read_a_span_draws_on_cannot_be_deleted(session: AsyncSession) -> None:
     sha, reads = await _source(session, 3)
     await write_span_generation(
-        session, corpus_id=configured_corpus(), source_sha256=sha, cuts=_cuts(), page_reads=reads
+        session, corpus_id=DEFAULT_CORPUS_ID, source_sha256=sha, cuts=_cuts(), page_reads=reads
     )
     with pytest.raises(Exception, match="source_span_pages"):
         await session.execute(text("DELETE FROM page_reads WHERE id = :id"), {"id": reads[2]})
@@ -227,7 +227,7 @@ async def test_a_read_a_span_draws_on_cannot_be_deleted(session: AsyncSession) -
 async def test_a_version_with_own_reads_reads_no_span_page(session: AsyncSession) -> None:
     sha, reads = await _source(session, 3)
     spans = await write_span_generation(
-        session, corpus_id=configured_corpus(), source_sha256=sha, cuts=_cuts(), page_reads=reads
+        session, corpus_id=DEFAULT_CORPUS_ID, source_sha256=sha, cuts=_cuts(), page_reads=reads
     )
     child = await _version(session, span_id=spans[1].id)
     session.add(PageRead(page_number=7, text="own", version_id=child))
@@ -251,7 +251,7 @@ async def test_repair_evidence_for_a_child_is_its_own_text(session: AsyncSession
     sha = uuid.uuid4().hex * 2
     session.add(
         SourceDocument(
-            corpus_id=configured_corpus(),
+            corpus_id=DEFAULT_CORPUS_ID,
             sha256=sha,
             original_filename="i.pdf",
             byte_size=1,
@@ -274,7 +274,7 @@ async def test_repair_evidence_for_a_child_is_its_own_text(session: AsyncSession
     ]
     spans = await write_span_generation(
         session,
-        corpus_id=configured_corpus(),
+        corpus_id=DEFAULT_CORPUS_ID,
         source_sha256=sha,
         cuts=cuts,
         page_reads={n: r.id for n, r in reads.items()},
@@ -297,7 +297,7 @@ async def test_a_child_whose_following_marker_is_lost_gets_no_evidence(
     sha = uuid.uuid4().hex * 2
     session.add(
         SourceDocument(
-            corpus_id=configured_corpus(),
+            corpus_id=DEFAULT_CORPUS_ID,
             sha256=sha,
             original_filename="i.pdf",
             byte_size=1,
@@ -316,7 +316,7 @@ async def test_a_child_whose_following_marker_is_lost_gets_no_evidence(
     ]
     spans = await write_span_generation(
         session,
-        corpus_id=configured_corpus(),
+        corpus_id=DEFAULT_CORPUS_ID,
         source_sha256=sha,
         cuts=cuts,
         page_reads={n: r.id for n, r in reads.items()},
@@ -335,7 +335,7 @@ async def test_a_child_and_its_translation_reach_the_upload_through_the_span(
 
     sha, reads = await _source(session, 3)
     spans = await write_span_generation(
-        session, corpus_id=configured_corpus(), source_sha256=sha, cuts=_cuts(), page_reads=reads
+        session, corpus_id=DEFAULT_CORPUS_ID, source_sha256=sha, cuts=_cuts(), page_reads=reads
     )
     child = await _version(session, span_id=spans[1].id)
     translation = await _version(session, span_id=None, parent=child)
@@ -354,7 +354,7 @@ async def test_a_child_whose_neighbours_were_re_read_out_of_order_gets_no_eviden
     sha = uuid.uuid4().hex * 2
     session.add(
         SourceDocument(
-            corpus_id=configured_corpus(),
+            corpus_id=DEFAULT_CORPUS_ID,
             sha256=sha,
             original_filename="i.pdf",
             byte_size=1,
@@ -376,7 +376,7 @@ async def test_a_child_whose_neighbours_were_re_read_out_of_order_gets_no_eviden
     ]
     spans = await write_span_generation(
         session,
-        corpus_id=configured_corpus(),
+        corpus_id=DEFAULT_CORPUS_ID,
         source_sha256=sha,
         cuts=cuts,
         page_reads={1: read.id},
@@ -395,15 +395,15 @@ async def test_a_span_cut_child_and_its_translation_resolve_their_upload(
 
     sha, reads = await _source(session, 3)
     spans = await write_span_generation(
-        session, corpus_id=configured_corpus(), source_sha256=sha, cuts=_cuts(), page_reads=reads
+        session, corpus_id=DEFAULT_CORPUS_ID, source_sha256=sha, cuts=_cuts(), page_reads=reads
     )
     child = await _version(session, span_id=spans[1].id)
     translation = await _version(session, span_id=None, parent=child)
     for version in (child, translation):
-        source = await source_document_for_version(session, version, corpus_id=configured_corpus())
+        source = await source_document_for_version(session, version, corpus_id=DEFAULT_CORPUS_ID)
         assert source is not None and source.sha256 == sha
     assert await versions_with_available_source(
-        session, [child, translation], corpus_id=configured_corpus()
+        session, [child, translation], corpus_id=DEFAULT_CORPUS_ID
     ) == {
         child,
         translation,

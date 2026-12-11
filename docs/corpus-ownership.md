@@ -1,9 +1,9 @@
 # Core corpus ownership
 
 Migration 0034 creates the default corpus `00000000-0000-4000-8000-000000000001`.
-Standalone serve, MCP and CLI select this UUID when `CODIFY_CORPUS_ID` is unset
-and log that choice. Existing storage callers that omit `corpus_id` address only
-the default corpus. Passing a UUID explicitly confines the operation to that corpus.
+Standalone serve, MCP and CLI use the storage default. Storage callers that omit
+`corpus_id` address only the default corpus. Passing a UUID explicitly confines the
+operation to that corpus.
 
 Corpus creation is internal pending corpus-aware cross-reference resolution.
 Keep deployments on a single corpus until the outstanding derived readers and
@@ -21,8 +21,11 @@ when migrating these existing callers away from the compatibility default.
 | Upload provenance | `upsert_source_document`, `existing_ingest_for_source`, `source_document_for_version`, `versions_with_available_source` |
 | Evidence and embeddings | `write_span_generation`, `live_spans`, `dossier_inputs_for_version`, `warm_comparator_cache` |
 
-Direct SQL and ORM callers must supply corpus IDs on inserts, use the source UUID
-for primary-key reads, and update conflict targets to include the corpus.
+In this single-corpus phase, inserts into laws, versions, source documents and
+source spans may omit the corpus ID. Each column defaults to the fixed UUID.
+Drop these column defaults when creating a second corpus becomes supported.
+Direct SQL and ORM callers must use the source UUID for primary-key reads and
+include the corpus in conflict targets.
 
 `upsert_source_document` records the caller's object key. Existing rows retain their
 original keys and suffixes. A caller managing its own object store is responsible for
@@ -31,8 +34,8 @@ UUID, SHA-256 and filename extension. A database rollback may leave bytes at tha
 `read_source_bytes` resolves the retained key through a scoped provenance row.
 
 Drain writers for the schema transition. Revision 0034 assigns existing rows to the
-default corpus using a constant column default, then removes that default. Source
-UUIDs and version provenance are backfilled in committed keyset batches. Unique indexes
+default corpus using a constant column default. Source UUIDs and version provenance
+are backfilled in committed keyset batches. Unique indexes
 are built concurrently and foreign keys are validated separately. A short final
 transaction switches primary keys and removes global uniqueness. Rerun an interrupted
 upgrade to resume. Operators must establish attribution before assigning migrated
@@ -41,14 +44,15 @@ data to fit in one corpus.
 
 ## Migration timing
 
-On disposable PostgreSQL 18 with tmpfs storage, revision 0034 took 132.9 seconds
+On disposable PostgreSQL 18 with tmpfs storage, revision 0034 took 150.8 seconds
 for 200,000 synthetic laws, 200,000 sources and 600,000 linked versions. All
 600,000 versions retained their sources. The longest measured upper bound on
-a reader-blocking lock was 54.4 ms, from the first table alteration through
+a reader-blocking lock was 1.012 seconds, from the first table alteration through
 commit acknowledgement. Autocommit alterations were timed through statement
-completion. The longest individual statement was a 2.04-second concurrent
+completion. The longest individual statement was a 5.92-second concurrent
 expression-URI index build. Readers can continue during that build. These
-measurements cover an uncontended migration on local synthetic data.
+measurements include time spent waiting for the database to acknowledge commands.
+The CI suites ran concurrently against separate data on the same host.
 
 ## Derived-table inventory
 

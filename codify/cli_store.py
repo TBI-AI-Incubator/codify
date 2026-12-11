@@ -18,7 +18,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from codify.akn.document import Document
 from codify.settings import database_url
-from codify.storage.corpora import configured_corpus
 
 _DEFAULT_EMBEDDING_MODEL = "gemini-embedding-2"
 
@@ -115,7 +114,6 @@ async def _load(args: argparse.Namespace) -> int:
         version_id = await save_document(
             session,
             doc,
-            corpus_id=configured_corpus(),
             jurisdiction_code=jurisdiction,
             law_title=title,
             doctype=args.doctype or doctype,
@@ -170,7 +168,7 @@ async def _compare(args: argparse.Namespace) -> int:
         except ValueError:
             raise SystemExit(f"{ref} is neither a file nor a version id") from None
         async with _session() as session:
-            version = await get_version(session, version_id, corpus_id=configured_corpus())
+            version = await get_version(session, version_id)
             if version is None or not version.akn_xml:
                 raise SystemExit(f"no stored version {ref}")
             return parse_akn(version.akn_xml)

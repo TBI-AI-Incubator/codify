@@ -28,7 +28,7 @@ from sqlalchemy.ext.asyncio import (
 
 from codify.akn.io import parse_akn
 from codify.pipeline.enrich.bluebell import parse_to_akn
-from codify.storage.corpora import configured_corpus
+from codify.storage.corpora import DEFAULT_CORPUS_ID
 from codify.storage.repository import (
     SaveOutcome,
     save_document_reporting,
@@ -93,7 +93,7 @@ async def _cleanup(session: AsyncSession, work_uri: str) -> None:
     # Laws cascade to versions, which frees the provenance rows to go too.
     await session.execute(
         text("DELETE FROM source_documents WHERE original_filename = :p AND corpus_id = :corpus"),
-        {"p": f"{work_uri}.pdf", "corpus": configured_corpus()},
+        {"p": f"{work_uri}.pdf", "corpus": DEFAULT_CORPUS_ID},
     )
     await session.commit()
 
@@ -109,7 +109,7 @@ async def _source(session: AsyncSession, work_uri: str) -> str:
     await upsert_source_document(
         session,
         object_key=f"replay/{work_uri}/{sha}.pdf",
-        corpus_id=configured_corpus(),
+        corpus_id=DEFAULT_CORPUS_ID,
         sha256=sha,
         original_filename=f"{work_uri}.pdf",
         byte_size=1,
@@ -133,7 +133,7 @@ async def _persist(
     outcome = await write(
         session,
         parse_akn(akn_xml),
-        corpus_id=configured_corpus(),
+        corpus_id=DEFAULT_CORPUS_ID,
         jurisdiction_code="xz",
         law_title="Replay Act",
         akn_xml=akn_xml,

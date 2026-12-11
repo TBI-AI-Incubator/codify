@@ -40,7 +40,6 @@ from codify.serve.schemas import (
     VersionSummary,
 )
 from codify.settings import database_url
-from codify.storage.corpora import configured_corpus
 from codify.storage.documents import VersionDocument
 
 logger = structlog.get_logger()
@@ -103,7 +102,6 @@ def _ingest_runner(
                     version_id = await save_document(
                         session,
                         event.document,
-                        corpus_id=configured_corpus(),
                         jurisdiction_code=params["jurisdiction"],
                         law_title=params.get("title") or read_title or event.document.frbr_work_uri,
                         doctype=doctype,
@@ -111,9 +109,7 @@ def _ingest_runner(
                         number=number,
                         akn_xml=event.akn_xml,
                     )
-                    law_id = (
-                        await get_version(session, version_id, corpus_id=configured_corpus())
-                    ).law_id  # type: ignore[union-attr]
+                    law_id = (await get_version(session, version_id)).law_id  # type: ignore[union-attr]
                     try:
                         embedder = clients.embeddings()
                     except SystemExit as exc:
@@ -288,7 +284,7 @@ def create_app(
         from codify.storage.laws import get_law_with_jurisdiction
 
         async with sessions() as session:
-            found = await get_law_with_jurisdiction(session, law_id, corpus_id=configured_corpus())
+            found = await get_law_with_jurisdiction(session, law_id)
             if found is None:
                 raise HTTPException(404, "no such law")
             row, code = found
@@ -318,7 +314,7 @@ def create_app(
         from codify.storage import get_version
 
         async with sessions() as session:
-            row = await get_version(session, version_id, corpus_id=configured_corpus())
+            row = await get_version(session, version_id)
         if row is None:
             raise HTTPException(404, "no such version")
         return VersionDetail.model_validate(row, from_attributes=True)
@@ -332,9 +328,7 @@ def create_app(
         from codify.storage.documents import get_version_document
 
         async with sessions() as session:
-            document = await get_version_document(
-                session, version_id, corpus_id=configured_corpus()
-            )
+            document = await get_version_document(session, version_id)
         if document is None:
             raise HTTPException(404, "no such version")
         return document

@@ -24,7 +24,7 @@ from codify.pipeline.enrich.bluebell import parse_to_akn
 from codify.pipeline.enrich.validator import validate_akn
 from codify.repair.edit_ops import apply_plan
 from codify.repair.ops import SetBody
-from codify.storage.corpora import configured_corpus
+from codify.storage.corpora import DEFAULT_CORPUS_ID
 from codify.storage.models import RepairProposalRow
 from codify.storage.repair_proposals import (
     decide_proposal,
@@ -76,7 +76,7 @@ async def _seed(session: AsyncSession) -> tuple[uuid.UUID, str, dict[str, object
     vid = await save_document(
         session,
         parse_akn(akn),
-        corpus_id=configured_corpus(),
+        corpus_id=DEFAULT_CORPUS_ID,
         jurisdiction_code="xz",
         law_title=f"Prop {suffix}",
         akn_xml=akn,

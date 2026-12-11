@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from codify.akn import Document, Paragraph, Section
 from codify.akn.references import CrossReference as InlineCrossReference
-from codify.storage.corpora import configured_corpus
+from codify.storage.corpora import DEFAULT_CORPUS_ID
 from codify.storage.models import CrossReference, Provision
 from codify.storage.repository import save_document
 from codify.storage.resolve_refs import _provision_in_version, resolve_references_for_version
@@ -107,7 +107,7 @@ async def test_a_marked_row_answers_a_reference_and_a_placeholder_does_not(
     version = await save_document(
         session,
         _doc(work),
-        corpus_id=configured_corpus(),
+        corpus_id=DEFAULT_CORPUS_ID,
         jurisdiction_code="xa",
         law_title="T",
         year=2020,

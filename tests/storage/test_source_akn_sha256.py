@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import (
 
 from codify.akn.io import parse_akn
 from codify.pipeline.enrich.bluebell import parse_to_akn
-from codify.storage.corpora import configured_corpus
+from codify.storage.corpora import DEFAULT_CORPUS_ID
 from codify.storage.repository import save_document
 from codify.storage.versions import stale_translation_ids, update_repaired_akn
 
@@ -95,7 +95,7 @@ async def test_stale_lifecycle_and_hash_equivalence(session: AsyncSession) -> No
     source_id = await save_document(
         session,
         parse_akn(source_xml),
-        corpus_id=configured_corpus(),
+        corpus_id=DEFAULT_CORPUS_ID,
         jurisdiction_code="xz",
         law_title=f"Stale {suffix}",
         akn_xml=source_xml,
@@ -109,7 +109,7 @@ async def test_stale_lifecycle_and_hash_equivalence(session: AsyncSession) -> No
         target_id = await save_document(
             session,
             parse_akn(translated_xml).model_copy(update={"language": "eng"}),
-            corpus_id=configured_corpus(),
+            corpus_id=DEFAULT_CORPUS_ID,
             jurisdiction_code="xz",
             law_title=f"Stale {suffix}",
             akn_xml=translated_xml,
@@ -150,7 +150,7 @@ async def test_stale_lifecycle_and_hash_equivalence(session: AsyncSession) -> No
         legacy_id = await save_document(
             session,
             parse_akn(legacy_xml).model_copy(update={"language": "heb"}),
-            corpus_id=configured_corpus(),
+            corpus_id=DEFAULT_CORPUS_ID,
             jurisdiction_code="xz",
             law_title=f"Stale {suffix}",
             akn_xml=legacy_xml,
@@ -170,7 +170,7 @@ async def test_update_repaired_akn_leaves_hash_alone_when_not_passed(
     vid = await save_document(
         session,
         parse_akn(xml),
-        corpus_id=configured_corpus(),
+        corpus_id=DEFAULT_CORPUS_ID,
         jurisdiction_code="xz",
         law_title=f"StaleKeep {suffix}",
         akn_xml=xml,

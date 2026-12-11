@@ -24,7 +24,7 @@ from codify.pipeline.enrich.bluebell import parse_to_akn
 from codify.pipeline.enrich.goods_codes import extract_goods_codes
 from codify.search import tokenise_to_text
 from codify.storage.annex_rows import index_version_annex_rows
-from codify.storage.corpora import configured_corpus
+from codify.storage.corpora import DEFAULT_CORPUS_ID
 from codify.storage.goods_codes import index_version_goods_codes
 from codify.storage.models import AmendmentEffect
 from codify.storage.repository import rederive_version_rows, save_document
@@ -140,7 +140,7 @@ async def test_rederive_writes_the_ingest_rows_from_the_cpu_pool(
     version_id = await save_document(
         session,
         parse_akn(akn),
-        corpus_id=configured_corpus(),
+        corpus_id=DEFAULT_CORPUS_ID,
         jurisdiction_code="xu",
         law_title=f"Parity {suffix}",
         akn_xml=akn,
@@ -207,7 +207,7 @@ async def test_rederive_keeps_dated_and_publisher_effects_and_drops_plain_ones(
     version_id = await save_document(
         session,
         parse_akn(akn),
-        corpus_id=configured_corpus(),
+        corpus_id=DEFAULT_CORPUS_ID,
         jurisdiction_code="xu",
         law_title=f"Effects {suffix}",
         akn_xml=akn,

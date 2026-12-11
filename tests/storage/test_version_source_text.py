@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import (
 
 from codify.akn.io import parse_akn
 from codify.pipeline.enrich.bluebell import parse_to_akn
-from codify.storage.corpora import configured_corpus
+from codify.storage.corpora import DEFAULT_CORPUS_ID
 from codify.storage.repository import save_document, supersede_document
 from codify.storage.sources import upsert_source_document
 from codify.storage.versions import get_version_source_text, save_version_source_text
@@ -80,7 +80,7 @@ async def _save(session: AsyncSession, **kw: object) -> uuid.UUID:
     return await save_document(
         session,
         parse_akn(xml),
-        corpus_id=configured_corpus(),
+        corpus_id=DEFAULT_CORPUS_ID,
         jurisdiction_code="xz",
         law_title=f"Source text {suffix}",
         akn_xml=xml,
@@ -169,13 +169,13 @@ async def test_re_ingesting_the_same_file_backfills_the_source_text(
             text(
                 "SELECT object_key FROM source_documents WHERE sha256 = :sha AND corpus_id = :owner"
             ),
-            {"sha": suffix.rjust(64, "0"), "owner": configured_corpus()},
+            {"sha": suffix.rjust(64, "0"), "owner": DEFAULT_CORPUS_ID},
         )
     ) == f"uploads/{suffix}.pdf"
     first = await save_document(
         session,
         parse_akn(xml),
-        corpus_id=configured_corpus(),
+        corpus_id=DEFAULT_CORPUS_ID,
         jurisdiction_code="xz",
         law_title=f"Backfill {suffix}",
         akn_xml=xml,
@@ -187,7 +187,7 @@ async def test_re_ingesting_the_same_file_backfills_the_source_text(
         again = await save_document(
             session,
             parse_akn(xml),
-            corpus_id=configured_corpus(),
+            corpus_id=DEFAULT_CORPUS_ID,
             jurisdiction_code="xz",
             law_title=f"Backfill {suffix}",
             akn_xml=xml,
@@ -216,7 +216,7 @@ async def test_superseding_carries_the_source_text_to_the_new_version(
     first = await save_document(
         session,
         parse_akn(xml),
-        corpus_id=configured_corpus(),
+        corpus_id=DEFAULT_CORPUS_ID,
         jurisdiction_code="xz",
         law_title=f"Supersede {suffix}",
         akn_xml=xml,
@@ -226,7 +226,7 @@ async def test_superseding_carries_the_source_text_to_the_new_version(
         await supersede_document(
             session,
             parse_akn(xml),
-            corpus_id=configured_corpus(),
+            corpus_id=DEFAULT_CORPUS_ID,
             jurisdiction_code="xz",
             law_title=f"Supersede {suffix}",
             akn_xml=xml,

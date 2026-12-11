@@ -201,7 +201,6 @@ from pathlib import Path
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from codify.akn import parse_akn
-from codify.storage.corpora import configured_corpus
 from codify.settings import database_url
 from codify.storage import get_version, latest_version_for_law, save_document, stale_translation_ids
 
@@ -210,11 +209,10 @@ async def main(source_version_id: uuid.UUID) -> None:
     translated = Path("translated-fra.akn.xml").read_text(encoding="utf-8")
     engine = create_async_engine(database_url())
     async with AsyncSession(engine, expire_on_commit=False) as session:
-        source = await get_version(session, source_version_id, corpus_id=configured_corpus())
+        source = await get_version(session, source_version_id)
         await save_document(
             session,
             parse_akn(translated),
-            corpus_id=configured_corpus(),
             jurisdiction_code="xa",
             law_title="Legislation Act, 1992",
             year=1992,
@@ -258,7 +256,6 @@ import uuid
 
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
-from codify.storage.corpora import configured_corpus
 from codify.settings import database_url
 from codify.storage import get_version, stale_translation_ids, update_repaired_akn
 from codify.storage.repository import rederive_version_rows
@@ -267,7 +264,7 @@ from codify.storage.repository import rederive_version_rows
 async def main(source_version_id: uuid.UUID) -> None:
     engine = create_async_engine(database_url())
     async with AsyncSession(engine, expire_on_commit=False) as session:
-        source = await get_version(session, source_version_id, corpus_id=configured_corpus())
+        source = await get_version(session, source_version_id)
         print("before:", await stale_translation_ids(session, source.law_id))
         corrected = source.akn_xml.replace(
             "free of charge, at all reasonable times", "free of charge at all reasonable times"

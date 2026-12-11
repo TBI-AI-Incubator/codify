@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import (
 )
 
 from codify.lenses.types import SchemeMatch
-from codify.storage.corpora import configured_corpus
+from codify.storage.corpora import DEFAULT_CORPUS_ID
 from codify.storage.scheme_matches import (
     delete_scheme_matches_for_run,
     list_scheme_matches_for_run,
@@ -71,7 +71,7 @@ async def _lens_run(session: AsyncSession) -> uuid.UUID:
             "SELECT :corpus, :lid, j.id, :work, 'T', 'act' "
             "FROM jurisdictions j WHERE j.code = :code"
         ),
-        {"corpus": configured_corpus(), "lid": law_id, "work": work, "code": code},
+        {"corpus": DEFAULT_CORPUS_ID, "lid": law_id, "work": work, "code": code},
     )
     await session.execute(
         text(
@@ -80,7 +80,7 @@ async def _lens_run(session: AsyncSession) -> uuid.UUID:
             "VALUES (:corpus, :vid, :lid, 'ara', :expr, DATE '2099-01-01', '<akomaNtoso/>')"
         ),
         {
-            "corpus": configured_corpus(),
+            "corpus": DEFAULT_CORPUS_ID,
             "vid": version_id,
             "lid": law_id,
             "expr": f"{work}/ara@2099-01-01",

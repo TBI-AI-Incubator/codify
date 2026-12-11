@@ -20,7 +20,7 @@ from codify.akn.io import parse_akn
 from codify.pipeline.enrich.bluebell import parse_to_akn
 from codify.search import TOKENISER_VERSION
 from codify.storage import repository
-from codify.storage.corpora import configured_corpus
+from codify.storage.corpora import DEFAULT_CORPUS_ID
 from codify.storage.models import Law
 from codify.storage.repository import (
     fill_short_title_for_version,
@@ -88,7 +88,7 @@ async def _seed(session: AsyncSession, *, doc_title: str | None) -> tuple[uuid.U
     vid = await save_document(
         session,
         parse_akn(akn),
-        corpus_id=configured_corpus(),
+        corpus_id=DEFAULT_CORPUS_ID,
         jurisdiction_code="xa",
         law_title=f"An Act to do things {suffix}",
         akn_xml=akn,
@@ -208,7 +208,7 @@ async def test_a_translation_does_not_name_an_existing_law(session: AsyncSession
     await save_document(
         session,
         doc,
-        corpus_id=configured_corpus(),
+        corpus_id=DEFAULT_CORPUS_ID,
         jurisdiction_code="xa",
         law_title="Loi",
         akn_xml=akn,
@@ -239,7 +239,7 @@ async def test_a_call_that_stores_nothing_does_not_name_the_law(session: AsyncSe
     outcome = await save_document_reporting(
         session,
         doc,
-        corpus_id=configured_corpus(),
+        corpus_id=DEFAULT_CORPUS_ID,
         jurisdiction_code="xa",
         law_title="An Act",
         akn_xml=akn,
@@ -294,7 +294,7 @@ async def test_an_older_expression_ingested_later_does_not_name_the_law(
     await save_document(
         session,
         doc,
-        corpus_id=configured_corpus(),
+        corpus_id=DEFAULT_CORPUS_ID,
         jurisdiction_code="xa",
         law_title="An Act",
         akn_xml=akn,
@@ -323,7 +323,7 @@ async def test_a_new_source_expression_does_name_an_unnamed_law(
     await save_document(
         session,
         doc,
-        corpus_id=configured_corpus(),
+        corpus_id=DEFAULT_CORPUS_ID,
         jurisdiction_code="xa",
         law_title="An Act",
         akn_xml=akn,

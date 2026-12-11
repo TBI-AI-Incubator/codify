@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from codify.akn.io import parse_akn
 from codify.pipeline.enrich.bluebell import parse_to_akn
-from codify.storage.corpora import configured_corpus
+from codify.storage.corpora import DEFAULT_CORPUS_ID
 from codify.storage.jurisdictions import JurisdictionCounts, jurisdiction_counts
 from codify.storage.repository import save_document
 from codify.testing import postgres_url
@@ -40,7 +40,7 @@ async def _save(session: AsyncSession, code: str, number: str, language: str) ->
     return await save_document(
         session,
         parse_akn(xml),
-        corpus_id=configured_corpus(),
+        corpus_id=DEFAULT_CORPUS_ID,
         jurisdiction_code=code,
         law_title=number,
         akn_xml=xml,

@@ -10,7 +10,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from codify.akn.io import parse_akn
-from codify.storage.corpora import configured_corpus
+from codify.storage.corpora import DEFAULT_CORPUS_ID
 from codify.storage.documents import InlineAnchor, get_version_document
 from codify.storage.embeddings import embed_and_stamp
 from codify.storage.models import Provision, ProvisionEmbedding
@@ -48,7 +48,7 @@ async def _saved(session: AsyncSession) -> uuid.UUID:
     return await save_document(
         session,
         parse_akn(akn),
-        corpus_id=configured_corpus(),
+        corpus_id=DEFAULT_CORPUS_ID,
         jurisdiction_code="xa",
         law_title=f"Recitals {suffix}",
         akn_xml=akn,
@@ -69,7 +69,7 @@ async def test_a_saved_version_carries_recitals_that_resolve_but_do_not_render_a
     vid = await _saved(session)
     assert "recitals__rec_1" in await _eids(session, vid)
     assert await find_provision_id_by_eid(session, vid, "recitals__rec_2") is not None
-    document = await get_version_document(session, vid, corpus_id=configured_corpus())
+    document = await get_version_document(session, vid, corpus_id=DEFAULT_CORPUS_ID)
     assert document is not None
     assert [p.akn_eid for p in document.provisions] == []
     assert [s.akn_eid for s in document.sections] == ["art_1"]
@@ -158,7 +158,7 @@ async def test_an_anchor_is_kept_only_for_a_recital_that_has_a_row(session: Asyn
         text("DELETE FROM provisions WHERE version_id = :v AND akn_eid = 'recitals__rec_2'"),
         {"v": vid},
     )
-    document = await get_version_document(session, vid, corpus_id=configured_corpus())
+    document = await get_version_document(session, vid, corpus_id=DEFAULT_CORPUS_ID)
     assert document is not None
     anchors = [n.eid for n in document.preamble if isinstance(n, InlineAnchor)]
     assert anchors == ["recitals__rec_1"]

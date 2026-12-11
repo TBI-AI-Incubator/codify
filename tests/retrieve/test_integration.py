@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from codify.embed.client import EmbeddingClient
 from codify.retrieve.hybrid import retrieve
-from codify.storage.corpora import configured_corpus
+from codify.storage.corpora import DEFAULT_CORPUS_ID
 from codify.storage.embeddings import upsert_embedding
 from codify.storage.jurisdictions import get_or_create_jurisdiction
 from codify.storage.models import Law, Provision, Section, Version
@@ -48,7 +48,7 @@ async def _build_version(session: AsyncSession, suffix: str | None = None) -> uu
     # Through the writer: it creates the jurisdiction's embeddings partition.
     j = await get_or_create_jurisdiction(session, f"zz-{suffix}", name="Test", languages=["en"])
     law = Law(
-        corpus_id=configured_corpus(),
+        corpus_id=DEFAULT_CORPUS_ID,
         jurisdiction_id=j.id,
         title=f"Synthetic Act {suffix}",
         doctype="act",
@@ -57,7 +57,7 @@ async def _build_version(session: AsyncSession, suffix: str | None = None) -> uu
     session.add(law)
     await session.flush()
     v = Version(
-        corpus_id=configured_corpus(),
+        corpus_id=DEFAULT_CORPUS_ID,
         law_id=law.id,
         expression_uri=f"/akn/zz/{suffix}/2026/1/eng@2026-04-28",
         language="en",
@@ -259,7 +259,7 @@ async def test_multi_version_filter_spans_versions(
     suffix = uuid.uuid4().hex[:8]
     j = await get_or_create_jurisdiction(session, f"zz-{suffix}", name="Test", languages=["en"])
     law = Law(
-        corpus_id=configured_corpus(),
+        corpus_id=DEFAULT_CORPUS_ID,
         jurisdiction_id=j.id,
         title="Multi",
         doctype="act",
@@ -268,7 +268,7 @@ async def test_multi_version_filter_spans_versions(
     session.add(law)
     await session.flush()
     v1 = Version(
-        corpus_id=configured_corpus(),
+        corpus_id=DEFAULT_CORPUS_ID,
         law_id=law.id,
         expression_uri=f"/akn/zz/{suffix}/m/eng@2026-01-01",
         language="en",
@@ -276,7 +276,7 @@ async def test_multi_version_filter_spans_versions(
         akn_xml="<akomaNtoso/>",
     )
     v2 = Version(
-        corpus_id=configured_corpus(),
+        corpus_id=DEFAULT_CORPUS_ID,
         law_id=law.id,
         expression_uri=f"/akn/zz/{suffix}/m/eng@2026-04-28",
         language="en",
@@ -341,7 +341,7 @@ async def test_jurisdiction_resolution_round_trip(
     code = f"zz-{suffix}"
     j = await get_or_create_jurisdiction(session, code, name="Test", languages=["en"])
     law = Law(
-        corpus_id=configured_corpus(),
+        corpus_id=DEFAULT_CORPUS_ID,
         jurisdiction_id=j.id,
         title="J",
         doctype="act",
@@ -350,7 +350,7 @@ async def test_jurisdiction_resolution_round_trip(
     session.add(law)
     await session.flush()
     v = Version(
-        corpus_id=configured_corpus(),
+        corpus_id=DEFAULT_CORPUS_ID,
         law_id=law.id,
         expression_uri=f"/akn/zz/{suffix}/j/2026/1/eng@2026-04-28",
         language="en",

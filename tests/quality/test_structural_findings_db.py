@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
-from codify.storage.corpora import configured_corpus
+from codify.storage.corpora import DEFAULT_CORPUS_ID
 from codify.storage.structural_findings import (
     finding_rates,
     record_findings,
@@ -65,7 +65,7 @@ async def _fixture_law(session: AsyncSession, code: str) -> tuple[uuid.UUID, uui
             "VALUES (:corpus, :i, :j, :u, 'fixture', 'act', 1999)"
         ),
         {
-            "corpus": configured_corpus(),
+            "corpus": DEFAULT_CORPUS_ID,
             "i": law_id,
             "j": juris,
             "u": f"/akn/{code}/act/1999/test-{law_id}",
@@ -78,7 +78,7 @@ async def _fixture_law(session: AsyncSession, code: str) -> tuple[uuid.UUID, uui
             "VALUES (:corpus, :i, :l, :u, 'ara', '1999-01-01', '<x/>')"
         ),
         {
-            "corpus": configured_corpus(),
+            "corpus": DEFAULT_CORPUS_ID,
             "i": version_id,
             "l": law_id,
             "u": f"/akn/{code}/act/1999/test-{law_id}/ara@",

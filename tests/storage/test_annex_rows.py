@@ -21,7 +21,7 @@ from codify.storage.annex_rows import (
     rows_for_table,
     search_annex_rows,
 )
-from codify.storage.corpora import configured_corpus
+from codify.storage.corpora import DEFAULT_CORPUS_ID
 from codify.storage.models import Jurisdiction, Law, Version
 
 pytestmark = pytest.mark.integration
@@ -62,7 +62,7 @@ async def _a_version(session: AsyncSession) -> uuid.UUID:
     session.add(juris)
     await session.flush()
     law = Law(
-        corpus_id=configured_corpus(),
+        corpus_id=DEFAULT_CORPUS_ID,
         jurisdiction_id=juris.id,
         title=f"Act {tag}",
         doctype="act",
@@ -71,7 +71,7 @@ async def _a_version(session: AsyncSession) -> uuid.UUID:
     session.add(law)
     await session.flush()
     version = Version(
-        corpus_id=configured_corpus(),
+        corpus_id=DEFAULT_CORPUS_ID,
         law_id=law.id,
         expression_uri=f"/akn/zz/{tag}/2024/1/eng@2024-01-01",
         language="eng",

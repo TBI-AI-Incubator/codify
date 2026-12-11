@@ -20,7 +20,7 @@ from sqlalchemy import delete, inspect
 from codify.akn.io import parse_akn
 from codify.cli import main
 from codify.pipeline.events import Complete, Failed, IngestionEvent, Structured
-from codify.storage.corpora import configured_corpus
+from codify.storage.corpora import DEFAULT_CORPUS_ID
 
 pytest.importorskip("fastapi")
 
@@ -757,7 +757,7 @@ async def test_law_detail_lists_every_version_past_the_first_page(
             vid = await save_document(
                 s,
                 doc,
-                corpus_id=configured_corpus(),
+                corpus_id=DEFAULT_CORPUS_ID,
                 jurisdiction_code="xa",
                 law_title=title,
                 akn_xml=xml,
@@ -794,7 +794,7 @@ async def test_laws_under_a_jurisdiction_validate_and_fold_the_code() -> None:
         await save_document(
             s,
             _complete().document,
-            corpus_id=configured_corpus(),
+            corpus_id=DEFAULT_CORPUS_ID,
             jurisdiction_code="xa",
             law_title=title,
             akn_xml="<a/>",
@@ -1137,7 +1137,7 @@ async def test_a_law_pages_its_versions_and_a_version_serves_its_document() -> N
             vid = await save_document(
                 s,
                 doc,
-                corpus_id=configured_corpus(),
+                corpus_id=DEFAULT_CORPUS_ID,
                 jurisdiction_code="xa",
                 law_title=title,
                 akn_xml=xml,
@@ -1182,7 +1182,7 @@ async def test_a_search_match_names_its_law(monkeypatch: pytest.MonkeyPatch) -> 
         vid = await save_document(
             s,
             _complete().document,
-            corpus_id=configured_corpus(),
+            corpus_id=DEFAULT_CORPUS_ID,
             jurisdiction_code="xa",
             law_title=title,
             akn_xml="<a/>",

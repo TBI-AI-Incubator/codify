@@ -24,7 +24,7 @@ from sqlalchemy.ext.asyncio import (
 from codify.akn.io import parse_akn
 from codify.pipeline.enrich.bluebell import parse_to_akn
 from codify.search import TOKENISER_VERSION, tokenise_to_text
-from codify.storage.corpora import configured_corpus
+from codify.storage.corpora import DEFAULT_CORPUS_ID
 from codify.storage.repository import rederive_version_rows, save_document
 from codify.storage.search_tokens import retokenise_version_provisions
 from codify.storage.versions import update_repaired_akn
@@ -73,7 +73,7 @@ async def _seed(session: AsyncSession, language: str = "eng") -> uuid.UUID:
     vid = await save_document(
         session,
         doc,
-        corpus_id=configured_corpus(),
+        corpus_id=DEFAULT_CORPUS_ID,
         jurisdiction_code="xz",
         law_title=f"Retokenise {suffix}",
         akn_xml=akn,
@@ -345,7 +345,7 @@ async def test_a_reflag_keeps_marked_units_out_of_the_pool(
     vid = await save_document(
         session,
         parse_akn(akn),
-        corpus_id=configured_corpus(),
+        corpus_id=DEFAULT_CORPUS_ID,
         jurisdiction_code="xz",
         law_title=f"Mark {suffix}",
         akn_xml=akn,

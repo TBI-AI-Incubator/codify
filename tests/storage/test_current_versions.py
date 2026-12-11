@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from codify.akn.io import parse_akn
 from codify.pipeline.enrich.bluebell import parse_to_akn
-from codify.storage.corpora import configured_corpus
+from codify.storage.corpora import DEFAULT_CORPUS_ID
 from codify.storage.embeddings import embed_and_stamp
 from codify.storage.goods_codes import find_versions_by_goods_code, index_version_goods_codes
 from codify.storage.repository import save_document
@@ -86,7 +86,7 @@ async def _save(
     return await save_document(
         session,
         doc,
-        corpus_id=configured_corpus(),
+        corpus_id=DEFAULT_CORPUS_ID,
         jurisdiction_code=code,
         law_title=number,
         year=year,
