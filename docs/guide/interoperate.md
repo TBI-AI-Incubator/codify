@@ -342,7 +342,7 @@ identifier mapping, eId renaming or validator; upload AKN you did not produce in
 | `NOT citable` in the export, or `uncitable_work_uri` in a run | The year or number was not read, or the file uses a shape Codify refuses, such as a full date in the year segment. | Correct the identity, as above, or the source metadata. |
 | `identity already matches; nothing to write` from `restate.py` | `set_work_uri` returned `None`. | Upload the original file. |
 | Run `failed` with `akn_native: XMLSyntaxError: XML declares a DOCTYPE; refusing to parse it (line 0)` | DTDs are refused so that no entity can be resolved. | Remove the `<!DOCTYPE ...>` line. |
-| Run `failed` with `ForeignJurisdictionCollision: /akn/xa/act/1992/7 already names a law outside xu; refusing to write` | Work URIs are unique across the database; this one belongs to another jurisdiction. | Upload under that jurisdiction, or give the document its own identity. |
+| Run `failed` with `ForeignJurisdictionCollision: /akn/xa/act/1992/7 already names a law outside xu; refusing to write` | Work URIs are unique within a corpus; this one belongs to another jurisdiction. | Upload under that jurisdiction, or give the document its own identity. |
 | `codify load` ends `sqlalchemy.exc.IntegrityError: ... duplicate key value violates unique constraint "provisions_version_id_akn_eid_key"` | `load` does not rename repeated eIds; nothing is stored. | Upload to `POST /runs/ingest`, which renames them. |
 | The receiving system refuses annexes | Codify writes each schedule inline as an `attachment`, never a referenced document. | See [AKN profiles and known differences](../concepts/akn4eu-divergences.md). |
 

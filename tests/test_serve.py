@@ -20,6 +20,7 @@ from sqlalchemy import delete, inspect
 from codify.akn.io import parse_akn
 from codify.cli import main
 from codify.pipeline.events import Complete, Failed, IngestionEvent, Structured
+from codify.storage.corpora import configured_corpus
 
 pytest.importorskip("fastapi")
 
@@ -753,7 +754,14 @@ async def test_law_detail_lists_every_version_past_the_first_page(
             doc = parse_akn(
                 xml.replace("/eng", f"/{lang}").replace('language="eng"', f'language="{lang}"')
             )
-            vid = await save_document(s, doc, jurisdiction_code="xa", law_title=title, akn_xml=xml)
+            vid = await save_document(
+                s,
+                doc,
+                corpus_id=configured_corpus(),
+                jurisdiction_code="xa",
+                law_title=title,
+                akn_xml=xml,
+            )
         law_id = (await s.execute(select(Version.law_id).where(Version.id == vid))).scalar_one()
         await s.commit()
 
@@ -784,7 +792,12 @@ async def test_laws_under_a_jurisdiction_validate_and_fold_the_code() -> None:
     app = _app(None)
     async with app.state.sessions() as s:
         await save_document(
-            s, _complete().document, jurisdiction_code="xa", law_title=title, akn_xml="<a/>"
+            s,
+            _complete().document,
+            corpus_id=configured_corpus(),
+            jurisdiction_code="xa",
+            law_title=title,
+            akn_xml="<a/>",
         )
         await s.commit()
 
@@ -1121,7 +1134,14 @@ async def test_a_law_pages_its_versions_and_a_version_serves_its_document() -> N
             doc = parse_akn(
                 xml.replace("/eng", f"/{lang}").replace('language="eng"', f'language="{lang}"')
             )
-            vid = await save_document(s, doc, jurisdiction_code="xa", law_title=title, akn_xml=xml)
+            vid = await save_document(
+                s,
+                doc,
+                corpus_id=configured_corpus(),
+                jurisdiction_code="xa",
+                law_title=title,
+                akn_xml=xml,
+            )
         law_id = (await s.execute(select(Version.law_id).where(Version.id == vid))).scalar_one()
         await s.commit()
 
@@ -1160,7 +1180,12 @@ async def test_a_search_match_names_its_law(monkeypatch: pytest.MonkeyPatch) -> 
     app = _app(None)
     async with app.state.sessions() as s:
         vid = await save_document(
-            s, _complete().document, jurisdiction_code="xa", law_title=title, akn_xml="<a/>"
+            s,
+            _complete().document,
+            corpus_id=configured_corpus(),
+            jurisdiction_code="xa",
+            law_title=title,
+            akn_xml="<a/>",
         )
         await s.commit()
         from sqlalchemy import select

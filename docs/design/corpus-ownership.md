@@ -1,7 +1,8 @@
 # Corpus ownership
 
-Status: proposed storage contract. The current storage API does not enforce these
-boundaries. This document adds no schema changes or access controls.
+The [first storage slice](../corpus-ownership.md) implements ownership for works,
+expressions and upload provenance. This proposal also describes the outstanding
+constraints and query changes needed for private workspaces.
 
 ## Boundary
 
@@ -18,7 +19,7 @@ This first design has no shared-content exception, corpus inheritance or implici
 cross-corpus access. An explicit copy creates independent records and provenance.
 Public jurisdiction configuration and parsing rules may remain shared.
 
-## Existing storage contracts
+## Storage contracts before revision 0034
 
 Paths below are relative to the repository root. These are source observations,
 not claims about any running installation.

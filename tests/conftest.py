@@ -23,6 +23,7 @@ from codify.open_wheel import ships_in_open_wheel
 from codify.testing import apply_db_gate, configure_worker_db
 
 configure_worker_db()
+os.environ["CODIFY_CORPUS_ID"] = "00000000-0000-4000-8000-000000000001"
 os.environ.setdefault("ACQUISITION_USER_AGENT", "codify-tests/0 (+https://example.test)")
 
 _DB_SKIP_ATTR = "_codify_db_skipped_count"
@@ -182,3 +183,27 @@ def pytest_make_collect_report(collector: pytest.Collector) -> Iterator[None]:
         report.outcome = "skipped"
         report.longrepr = (str(collector.path), 0, "config not shipped")
     return report
+
+
+@pytest.fixture(scope="session")
+def _storage_corpus() -> None:
+    from sqlalchemy import create_engine, text
+    from sqlalchemy.engine import make_url
+
+    from codify.testing import postgres_url
+
+    engine = create_engine(make_url(postgres_url()).set(drivername="postgresql+psycopg"))
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                text("INSERT INTO corpora (id) VALUES (:id) ON CONFLICT DO NOTHING"),
+                {"id": os.environ["CODIFY_CORPUS_ID"]},
+            )
+    finally:
+        engine.dispose()
+
+
+@pytest.fixture(autouse=True)
+def _seed_storage_corpus(request: pytest.FixtureRequest) -> None:
+    if request.node.get_closest_marker("integration"):
+        request.getfixturevalue("_storage_corpus")

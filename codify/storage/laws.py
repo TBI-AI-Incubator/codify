@@ -429,14 +429,14 @@ async def list_laws_facets(
 
 
 async def get_law_with_jurisdiction(
-    session: AsyncSession, law_id: uuid.UUID
+    session: AsyncSession, law_id: uuid.UUID, *, corpus_id: uuid.UUID
 ) -> tuple[Law, str] | None:
     """Return (law, jurisdiction_code) or None if no such law."""
     row = (
         await session.execute(
             select(Law, Jurisdiction.code)
             .join(Jurisdiction, Jurisdiction.id == Law.jurisdiction_id)
-            .where(Law.id == law_id)
+            .where(Law.corpus_id == corpus_id, Law.id == law_id)
         )
     ).first()
     if row is None:
@@ -445,7 +445,9 @@ async def get_law_with_jurisdiction(
     return law, code
 
 
-async def get_law_by_frbr(session: AsyncSession, frbr_work_uri: str) -> tuple[Law, str] | None:
+async def get_law_by_frbr(
+    session: AsyncSession, frbr_work_uri: str, *, corpus_id: uuid.UUID
+) -> tuple[Law, str] | None:
     """FRBR-keyed lookup, same shape as `get_law_with_jurisdiction`. Work URIs are
     unique in the corpus, so an agent addressing legislation by its canonical
     identifier need not page `list_laws` for a UUID first.
@@ -454,7 +456,7 @@ async def get_law_by_frbr(session: AsyncSession, frbr_work_uri: str) -> tuple[La
         await session.execute(
             select(Law, Jurisdiction.code)
             .join(Jurisdiction, Jurisdiction.id == Law.jurisdiction_id)
-            .where(Law.frbr_work_uri == frbr_work_uri)
+            .where(Law.corpus_id == corpus_id, Law.frbr_work_uri == frbr_work_uri)
         )
     ).first()
     if row is None:

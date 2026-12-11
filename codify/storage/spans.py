@@ -25,6 +25,7 @@ _LINEAGE_DEPTH_CAP = 100
 async def write_span_generation(
     session: AsyncSession,
     *,
+    corpus_id: uuid.UUID,
     source_sha256: str,
     cuts: Sequence[SpanCut],
     page_reads: Mapping[int, uuid.UUID] | None = None,
@@ -36,26 +37,30 @@ async def write_span_generation(
     """
     # Serialises generation numbering per source; the row exists before any split.
     await session.execute(
-        text("SELECT 1 FROM source_documents WHERE sha256 = :sha FOR UPDATE"),
-        {"sha": source_sha256},
+        text(
+            "SELECT 1 FROM source_documents WHERE corpus_id = :corpus AND sha256 = :sha FOR UPDATE"
+        ),
+        {"corpus": corpus_id, "sha": source_sha256},
     )
     latest = (
         await session.execute(
             text(
-                "SELECT coalesce(max(generation), 0) FROM source_spans WHERE source_sha256 = :sha"
+                "SELECT coalesce(max(generation), 0) FROM source_spans "
+                "WHERE corpus_id = :corpus AND source_sha256 = :sha"
             ),
-            {"sha": source_sha256},
+            {"corpus": corpus_id, "sha": source_sha256},
         )
     ).scalar_one()
     await session.execute(
         text(
             "UPDATE source_spans SET retired_at = now() "
-            "WHERE source_sha256 = :sha AND retired_at IS NULL"
+            "WHERE corpus_id = :corpus AND source_sha256 = :sha AND retired_at IS NULL"
         ),
-        {"sha": source_sha256},
+        {"corpus": corpus_id, "sha": source_sha256},
     )
     spans = [
         SourceSpan(
+            corpus_id=corpus_id,
             source_sha256=source_sha256,
             generation=int(latest) + 1,
             ordinal=ordinal,
@@ -86,10 +91,13 @@ async def write_span_generation(
     return spans
 
 
-async def live_spans(session: AsyncSession, source_sha256: str) -> list[SourceSpan]:
+async def live_spans(
+    session: AsyncSession, source_sha256: str, *, corpus_id: uuid.UUID
+) -> list[SourceSpan]:
     """The source's current split, in reading order; empty when it was never split."""
     rows = await session.execute(
         select(SourceSpan)
+        .where(col(SourceSpan.corpus_id) == corpus_id)
         .where(col(SourceSpan.source_sha256) == source_sha256)
         .where(col(SourceSpan.retired_at).is_(None))
         .order_by(col(SourceSpan.ordinal))

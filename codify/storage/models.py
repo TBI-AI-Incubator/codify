@@ -10,6 +10,7 @@ from pgvector.sqlalchemy import HALFVEC
 from sqlalchemy import (
     BigInteger,
     Boolean,
+    CheckConstraint,
     Column,
     Date,
     ForeignKey,
@@ -62,13 +63,26 @@ class Jurisdiction(SQLModel, table=True):
     updated_at: datetime = ts_now()
 
 
+class Corpus(SQLModel, table=True):
+    __tablename__ = "corpora"
+
+    id: uuid.UUID = uuid_pk()
+
+
 class SourceDocument(SQLModel, table=True):
-    """Provenance for an uploaded source file, content-addressed by sha256
-    (the same digest that names its MinIO object). One row per distinct file."""
+    """Provenance for one distinct upload within a corpus."""
 
     __tablename__ = "source_documents"
+    __table_args__ = (
+        UniqueConstraint("id", "corpus_id"),
+        UniqueConstraint("corpus_id", "sha256"),
+        UniqueConstraint("id", "sha256"),
+    )
 
-    sha256: str = Field(sa_column=Column(Text, primary_key=True))
+    corpus_id: uuid.UUID = Field(foreign_key="corpora.id", nullable=False)
+
+    id: uuid.UUID = uuid_pk()
+    sha256: str = Field(sa_column=Column(Text, nullable=False))
     original_filename: str = Field(sa_column=Column(Text, nullable=False))
     byte_size: int = Field(sa_column=Column(BigInteger, nullable=False))
     page_count: int | None = Field(default=None, sa_column=Column(Integer))
@@ -86,6 +100,12 @@ class SourceDocument(SQLModel, table=True):
 
 class Law(SQLModel, table=True):
     __tablename__ = "laws"
+    __table_args__ = (
+        UniqueConstraint("id", "corpus_id"),
+        UniqueConstraint("corpus_id", "frbr_work_uri"),
+    )
+
+    corpus_id: uuid.UUID = Field(foreign_key="corpora.id", nullable=False)
 
     id: uuid.UUID = uuid_pk()
     jurisdiction_id: uuid.UUID = Field(
@@ -117,7 +137,7 @@ class Law(SQLModel, table=True):
     status: str = Field(default="enacted", sa_column=Column(Text, nullable=False))
     year: int | None = Field(default=None, sa_column=Column(Integer))
     number: str | None = Field(default=None, sa_column=Column(Text))
-    frbr_work_uri: str = Field(sa_column=Column(Text, nullable=False, unique=True))
+    frbr_work_uri: str = Field(sa_column=Column(Text, nullable=False))
     # Gazette metadata (name/issue/year/page/date) when the source carries it.
     # none_as_null so an absent one is SQL NULL, not JSONB 'null', which the
     # fill-if-null conditional update can find.
@@ -130,6 +150,35 @@ class Law(SQLModel, table=True):
 
 class Version(SQLModel, table=True):
     __tablename__ = "versions"
+    __table_args__ = (
+        UniqueConstraint("id", "corpus_id"),
+        UniqueConstraint("corpus_id", "expression_uri"),
+        ForeignKeyConstraint(
+            ["law_id", "corpus_id"], ["laws.id", "laws.corpus_id"], ondelete="CASCADE"
+        ),
+        ForeignKeyConstraint(
+            ["parent_version_id", "corpus_id"], ["versions.id", "versions.corpus_id"]
+        ),
+        ForeignKeyConstraint(
+            ["source_span_id", "corpus_id"], ["source_spans.id", "source_spans.corpus_id"]
+        ),
+        ForeignKeyConstraint(
+            ["source_id", "corpus_id"],
+            ["source_documents.id", "source_documents.corpus_id"],
+            deferrable=True,
+            initially="DEFERRED",
+        ),
+        ForeignKeyConstraint(
+            ["source_id", "source_sha256"],
+            ["source_documents.id", "source_documents.sha256"],
+            ondelete="SET NULL",
+        ),
+        CheckConstraint(
+            "(source_id IS NULL) = (source_sha256 IS NULL)", name="versions_source_complete"
+        ),
+    )
+
+    corpus_id: uuid.UUID = Field(foreign_key="corpora.id", nullable=False)
 
     id: uuid.UUID = uuid_pk()
     law_id: uuid.UUID = Field(
@@ -139,19 +188,13 @@ class Version(SQLModel, table=True):
             nullable=False,
         )
     )
-    expression_uri: str = Field(sa_column=Column(Text, nullable=False, unique=True))
+    expression_uri: str = Field(sa_column=Column(Text, nullable=False))
     language: str = Field(sa_column=Column(Text, nullable=False))
     expression_date: date = Field(sa_column=Column(Date, nullable=False))
     # Content hash of the uploaded source file (== source_documents.sha256);
     # null for acquisition-adapter and pre-provenance versions.
-    source_sha256: str | None = Field(
-        default=None,
-        sa_column=Column(
-            Text,
-            ForeignKey("source_documents.sha256", ondelete="SET NULL"),
-            nullable=True,
-        ),
-    )
+    source_id: uuid.UUID | None = Field(default=None)
+    source_sha256: str | None = Field(default=None, sa_column=Column(Text))
     parent_version_id: uuid.UUID | None = Field(
         default=None,
         sa_column=Column(
@@ -252,17 +295,18 @@ class SourceSpan(SQLModel, table=True):
 
     __tablename__ = "source_spans"
     __table_args__ = (
-        UniqueConstraint(
-            "source_sha256", "generation", "ordinal", name="source_spans_generation_ordinal_key"
+        UniqueConstraint("id", "corpus_id"),
+        UniqueConstraint("corpus_id", "source_sha256", "generation", "ordinal"),
+        ForeignKeyConstraint(
+            ["corpus_id", "source_sha256"],
+            ["source_documents.corpus_id", "source_documents.sha256"],
+            ondelete="CASCADE",
         ),
     )
 
+    corpus_id: uuid.UUID = Field(foreign_key="corpora.id", nullable=False)
     id: uuid.UUID = uuid_pk()
-    source_sha256: str = Field(
-        sa_column=Column(
-            Text, ForeignKey("source_documents.sha256", ondelete="CASCADE"), nullable=False
-        )
-    )
+    source_sha256: str = Field(sa_column=Column(Text, nullable=False))
     generation: int = Field(sa_column=Column(Integer, nullable=False))
     ordinal: int = Field(sa_column=Column(Integer, nullable=False))
     kind: str = Field(sa_column=Column(Text, nullable=False))
@@ -1367,6 +1411,7 @@ class HistoryWithdrawal(SQLModel, table=True):
 __all__ = [
     "Acquisition",
     "AmendmentEffect",
+    "Corpus",
     "CrossReference",
     "DatedExpression",
     "EventRow",

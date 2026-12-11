@@ -17,6 +17,7 @@ from typing import Any
 import pytest
 
 from codify.cli import main
+from codify.storage.corpora import configured_corpus
 from codify.storage.models import Law, Version
 
 pytest.importorskip("mcp")
@@ -60,6 +61,7 @@ class _GapLlm:
 
 def _version(law_id: uuid.UUID, xml: str = "<akomaNtoso/>") -> Version:
     return Version(
+        corpus_id=configured_corpus(),
         law_id=law_id,
         expression_uri=f"/akn/xa/act/1992/7/eng@1992-01-01/{uuid.uuid4().hex[:4]}",
         language="eng",
@@ -71,6 +73,7 @@ def _version(law_id: uuid.UUID, xml: str = "<akomaNtoso/>") -> Version:
 
 def _law() -> Law:
     return Law(
+        corpus_id=configured_corpus(),
         jurisdiction_id=uuid.uuid4(),
         title="Records Act",
         doctype="act",
@@ -258,7 +261,9 @@ async def test_get_law_carries_its_versions_without_xml(monkeypatch: pytest.Monk
     version = _version(law.id)
     asked: list[dict[str, Any]] = []
 
-    async def fake_get(session: Any, law_id: uuid.UUID) -> tuple[Law, str] | None:
+    async def fake_get(
+        session: Any, law_id: uuid.UUID, *, corpus_id: uuid.UUID
+    ) -> tuple[Law, str] | None:
         return (law, "xa") if law_id == law.id else None
 
     async def fake_versions(
@@ -301,7 +306,7 @@ async def test_get_law_follows_every_version_page(monkeypatch: pytest.MonkeyPatc
     asked: list[uuid.UUID | None] = []
     bodies: list[bool | None] = []
 
-    async def fake_get(session: Any, law_id: uuid.UUID) -> tuple[Law, str]:
+    async def fake_get(session: Any, law_id: uuid.UUID, *, corpus_id: uuid.UUID) -> tuple[Law, str]:
         return law, "xa"
 
     async def fake_versions(
@@ -338,7 +343,9 @@ async def test_get_version_respects_the_xml_cap(monkeypatch: pytest.MonkeyPatch)
         bodies.append(kw.get("with_akn"))
         return version if version_id == version.id else None
 
-    async def fake_length(session: Any, version_id: uuid.UUID) -> int | None:
+    async def fake_length(
+        session: Any, version_id: uuid.UUID, *, corpus_id: uuid.UUID
+    ) -> int | None:
         return 4321  # not len(xml): a metadata read measures in the database, not the row
 
     monkeypatch.setattr(codify.storage, "get_version", fake_get)
@@ -391,7 +398,9 @@ async def test_get_version_state_selects_stored_text_and_lists_later_effects(
         ),
     ]
 
-    async def fake_law(session: Any, law_id: uuid.UUID) -> tuple[Law, str] | None:
+    async def fake_law(
+        session: Any, law_id: uuid.UUID, *, corpus_id: uuid.UUID
+    ) -> tuple[Law, str] | None:
         return (law, "eu") if law_id == law.id else None
 
     async def fake_version_as_at(
@@ -449,7 +458,7 @@ async def test_get_version_state_requires_a_stored_expression_and_valid_date(
 
     law = _law()
 
-    async def fake_law(session: Any, law_id: uuid.UUID) -> tuple[Law, str]:
+    async def fake_law(session: Any, law_id: uuid.UUID, *, corpus_id: uuid.UUID) -> tuple[Law, str]:
         return law, "eu"
 
     async def no_version(
@@ -570,7 +579,9 @@ def _two_stored_fixtures(monkeypatch: pytest.MonkeyPatch) -> tuple[Version, Vers
     right = _version(uuid.uuid4(), OTHER_FIXTURE.read_text(encoding="utf-8"))
     rows = {left.id: left, right.id: right}
 
-    async def fake_get(session: Any, version_id: uuid.UUID) -> Version | None:
+    async def fake_get(
+        session: Any, version_id: uuid.UUID, *, corpus_id: uuid.UUID
+    ) -> Version | None:
         return rows.get(version_id)
 
     monkeypatch.setattr(codify.storage, "get_version", fake_get)
@@ -810,19 +821,28 @@ async def test_a_metadata_read_leaves_the_body_in_the_database() -> None:
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     async with sessions() as s:
         vid = await save_document(
-            s, parse_akn(xml), jurisdiction_code="xa", law_title="Deferred", akn_xml=xml
+            s,
+            parse_akn(xml),
+            corpus_id=configured_corpus(),
+            jurisdiction_code="xa",
+            law_title="Deferred",
+            akn_xml=xml,
         )
         law_id = (await s.execute(select(Version.law_id).where(Version.id == vid))).scalar_one()
         await s.commit()
     try:
         async with sessions() as s:
-            bare = await get_version(s, vid, with_akn=False)
+            bare = await get_version(s, vid, corpus_id=configured_corpus(), with_akn=False)
             assert bare is not None and "akn_xml" in inspect(bare).unloaded
-            length = await get_version_akn_length(s, vid)
-            whole = await get_version(s, vid)  # the same identity: this loads the body
+            length = await get_version_akn_length(s, vid, corpus_id=configured_corpus())
+            whole = await get_version(
+                s, vid, corpus_id=configured_corpus()
+            )  # the same identity: this loads the body
             assert whole is not None and "akn_xml" not in inspect(whole).unloaded
             assert length == len(whole.akn_xml) == len(xml)
-            assert await get_version_akn_length(s, uuid.uuid4()) is None
+            assert (
+                await get_version_akn_length(s, uuid.uuid4(), corpus_id=configured_corpus()) is None
+            )
     finally:
         async with sessions() as s:
             await s.execute(delete(Law).where(Law.id == law_id))

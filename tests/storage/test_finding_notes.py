@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
+from codify.storage.corpora import configured_corpus
 from codify.storage.finding_notes import (
     delete_notes_for_version,
     get_note,
@@ -60,6 +61,7 @@ async def _seed_version(session: AsyncSession) -> uuid.UUID:
     session.add(j)
     await session.flush()
     law = Law(
+        corpus_id=configured_corpus(),
         jurisdiction_id=j.id,
         title=f"Notes Act {suffix}",
         doctype="act",
@@ -68,6 +70,7 @@ async def _seed_version(session: AsyncSession) -> uuid.UUID:
     session.add(law)
     await session.flush()
     v = Version(
+        corpus_id=configured_corpus(),
         law_id=law.id,
         expression_uri=f"/akn/zz/{suffix}/2026/1/eng@2026-01-01",
         language="en",

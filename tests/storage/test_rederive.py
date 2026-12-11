@@ -23,6 +23,7 @@ from codify.pipeline.enrich.bluebell import parse_to_akn
 from codify.pipeline.enrich.validator import validate_akn
 from codify.repair.edit_ops import apply_op
 from codify.repair.ops import SetBody
+from codify.storage.corpora import configured_corpus
 from codify.storage.repository import rederive_version_rows, save_document
 from codify.storage.versions import update_repaired_akn
 
@@ -77,7 +78,12 @@ async def test_rederive_rebuilds_provisions_after_repair(session: AsyncSession) 
     empty = next(i for i in validate_akn(akn) if i["check"] == "empty_article")
 
     vid = await save_document(
-        session, parse_akn(akn), jurisdiction_code="xz", law_title=f"Rederive {suffix}", akn_xml=akn
+        session,
+        parse_akn(akn),
+        corpus_id=configured_corpus(),
+        jurisdiction_code="xz",
+        law_title=f"Rederive {suffix}",
+        akn_xml=akn,
     )
     await session.commit()
     before = await _provision_texts(session, vid)
@@ -115,7 +121,12 @@ async def test_rederive_identifies_units_the_stored_xml_left_unnamed(session: As
     suffix = uuid.uuid4().hex[:8]
     akn = parse_to_akn(bb, country="xz", doctype="act", number=suffix, date="2020-01-01")
     vid = await save_document(
-        session, parse_akn(akn), jurisdiction_code="xz", law_title=f"Unnamed {suffix}", akn_xml=akn
+        session,
+        parse_akn(akn),
+        corpus_id=configured_corpus(),
+        jurisdiction_code="xz",
+        law_title=f"Unnamed {suffix}",
+        akn_xml=akn,
     )
     await session.commit()
 

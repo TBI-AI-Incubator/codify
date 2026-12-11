@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from codify.akn.io import parse_akn
 from codify.pipeline.enrich.bluebell import parse_to_akn
+from codify.storage.corpora import configured_corpus
 from codify.storage.embeddings import embed_and_stamp
 from codify.storage.repository import save_document
 from codify.storage.versions import count_embedded_versions
@@ -46,7 +47,12 @@ async def _save(session: AsyncSession, code: str) -> uuid.UUID:
         language="eng",
     )
     return await save_document(
-        session, parse_akn(xml), jurisdiction_code=code, law_title=number, akn_xml=xml
+        session,
+        parse_akn(xml),
+        corpus_id=configured_corpus(),
+        jurisdiction_code=code,
+        law_title=number,
+        akn_xml=xml,
     )
 
 

@@ -1005,7 +1005,11 @@ def _amendment_markers(jurisdiction_code: str | None) -> list[str]:
 
 
 async def get_version_document(
-    session: AsyncSession, version_id: uuid.UUID, *, include_tables: bool = False
+    session: AsyncSession,
+    version_id: uuid.UUID,
+    *,
+    corpus_id: uuid.UUID,
+    include_tables: bool = False,
 ) -> VersionDocument | None:
     """Return the full body of `version_id` as a typed tree, or None if the
     version doesn't exist. `include_tables` adds the tables no provision
@@ -1015,7 +1019,7 @@ async def get_version_document(
             select(Version, Law, Jurisdiction.code)
             .join(Law, Law.id == Version.law_id)
             .join(Jurisdiction, Jurisdiction.id == Law.jurisdiction_id)
-            .where(Version.id == version_id)
+            .where(Version.id == version_id, Version.corpus_id == corpus_id)
         )
     ).first()
     if head is None:

@@ -11,6 +11,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from codify.storage import documents
+from codify.storage.corpora import configured_corpus
 from codify.storage.documents import get_version_document
 from codify.storage.models import Jurisdiction, Law, Version
 from codify.testing import postgres_url
@@ -34,11 +35,16 @@ async def _version(session: AsyncSession) -> uuid.UUID:
     session.add(juris)
     await session.flush()
     law = Law(
-        jurisdiction_id=juris.id, title="Widgets", doctype="act", frbr_work_uri=f"/akn/zz/{tag}"
+        corpus_id=configured_corpus(),
+        jurisdiction_id=juris.id,
+        title="Widgets",
+        doctype="act",
+        frbr_work_uri=f"/akn/zz/{tag}",
     )
     session.add(law)
     await session.flush()
     version = Version(
+        corpus_id=configured_corpus(),
         law_id=law.id,
         expression_uri=f"/akn/zz/{tag}/eng@2024-01-01",
         language="eng",
@@ -62,9 +68,11 @@ async def test_tables_are_projected_on_the_pool_only_when_asked_for(
 
     monkeypatch.setattr(documents, "on_the_cpu_pool", spy)
     version_id = await _version(session)
-    plain = await get_version_document(session, version_id)
+    plain = await get_version_document(session, version_id, corpus_id=configured_corpus())
     assert plain is not None and plain.tables == [] and pooled == []
-    full = await get_version_document(session, version_id, include_tables=True)
+    full = await get_version_document(
+        session, version_id, corpus_id=configured_corpus(), include_tables=True
+    )
     assert full is not None
     assert [t.table.akn_eid for t in full.tables] == ["art_1__tbl", "att_1__table_1__tbl"]
     assert pooled == ["_unrowed_tables"]

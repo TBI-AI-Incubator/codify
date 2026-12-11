@@ -106,8 +106,11 @@ uv run codify migrate
 ```
 
 ```text
-database is at 0029_official_sources
+database is at 0034_corpus_ownership
 ```
+
+Create a corpus and set `CODIFY_CORPUS_ID` before loading documents.
+[Core corpus ownership](../corpus-ownership.md) gives the SQL and Python interfaces.
 
 The service listens on `127.0.0.1:5432`; database, user and password are all `codify`.
 The migrations record their state in `alembic_version_core`, so the schema can share a
@@ -164,7 +167,7 @@ codify migrate
 ```
 
 ```text
-database is at 0029_official_sources
+database is at 0034_corpus_ownership
 ```
 
 The revision it prints is the newest the installed version knows.

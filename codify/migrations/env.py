@@ -41,6 +41,7 @@ _LOCK_TIMEOUT = "30s"
 CORE_TABLES = frozenset(
     {
         "jurisdictions",
+        "corpora",
         "source_documents",
         "laws",
         "versions",

@@ -130,7 +130,7 @@ A class with no pattern of its own takes the default shape even when the config 
 Decide the URI for every class before your first production ingest: [Model your legal system](../guide/model-your-legal-system.md) covers the design, [Write a jurisdiction config](../guide/write-a-jurisdiction-config.md) the fields.
 
 :::caution
-A work URI is a law's permanent name. Storage keeps one law per work URI, so changing a pattern after ingest creates new laws beside the old ones.
+A work URI is a law's permanent name. Storage keeps one law per work URI within each corpus, so changing a pattern after ingest creates new laws beside the old ones.
 :::
 
 ## Where the year and number come from
@@ -196,9 +196,9 @@ An empty segment raises `UncitableFrbrUri` and stops the ingest: a stored identi
 
 | Rule | Effect |
 | --- | --- |
-| `laws.frbr_work_uri` is unique | One law per work across the whole database. |
-| `versions.expression_uri` is unique | Loading the same expression twice returns the version already stored. |
-| A work URI already held by another jurisdiction | The write is refused with `ForeignJurisdictionCollision`. |
+| `laws.frbr_work_uri` is unique within a corpus | One law per work in each corpus. |
+| `versions.expression_uri` is unique within a corpus | Loading the same expression twice returns the version already stored. |
+| A work URI already held by another jurisdiction in that corpus | The write is refused with `ForeignJurisdictionCollision`. |
 | Provisions are unique on version and eId | A document that repeats an eId cannot be stored until the repeat is resolved. |
 
 Loading the worked example twice gives the same `version_id`. To store a corrected text of the same expression, see [Amendments and versions](../guide/amendments-and-versions.md).

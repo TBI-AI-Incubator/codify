@@ -42,7 +42,12 @@ async def dossier_inputs_for_version(
     src = None
     if source_sha:
         src = (
-            await session.execute(select(SourceDocument).where(SourceDocument.sha256 == source_sha))
+            await session.execute(
+                select(SourceDocument).where(
+                    SourceDocument.corpus_id == version.corpus_id,
+                    SourceDocument.sha256 == source_sha,
+                )
+            )
         ).scalar_one_or_none()
 
     reads = await get_page_reads(session, version_id)
@@ -53,7 +58,7 @@ async def dossier_inputs_for_version(
     # The same dispatch ingest itself uses: only these suffixes skip page
     # extraction, so anything else with a source sha is a scan.
     object_key = src.object_key if src else ""
-    is_textual = object_key.lower().endswith((".txt", ".html", ".htm"))
+    is_textual = bool(src and src.original_filename.lower().endswith((".txt", ".html", ".htm")))
 
     fallback_text: str = ""
     fallback_spans: list[dict[str, Any]] = []
@@ -128,7 +133,10 @@ async def _span_trim(session: AsyncSession, version_id: uuid.UUID) -> SpanTrim |
     rows = (
         await session.execute(
             select(SourceSpan)
-            .where(SourceSpan.source_sha256 == span.source_sha256)
+            .where(
+                SourceSpan.corpus_id == span.corpus_id,
+                SourceSpan.source_sha256 == span.source_sha256,
+            )
             .where(SourceSpan.generation == span.generation)
             .where(SourceSpan.first_page >= span.first_page)
             .where(SourceSpan.first_page <= span.last_page)

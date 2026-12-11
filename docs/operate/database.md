@@ -68,8 +68,11 @@ uv run codify migrate
 ```
 
 ```text
-database is at 0029_official_sources
+database is at 0034_corpus_ownership
 ```
+
+Configure the installation with its corpus UUID before storing documents.
+[Core corpus ownership](../corpus-ownership.md) explains allocation and the migration of existing holdings.
 
 From a package install, drop `uv run`. In a checkout, Alembic does the same and lists every step on an empty database:
 

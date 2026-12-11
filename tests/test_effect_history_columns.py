@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from codify.akn.io import parse_akn
 from codify.pipeline.enrich.bluebell import parse_to_akn
+from codify.storage.corpora import configured_corpus
 from codify.storage.graph import publisher_effects_on_date
 from codify.storage.models import AmendmentEffect
 from codify.storage.repository import save_document
@@ -42,7 +43,12 @@ async def test_date_lookup_uses_the_affected_work(legacy_target: str | None) -> 
                 date="2020-01-01",
             )
             version = await save_document(
-                session, parse_akn(xml), jurisdiction_code="xu", law_title="Source", akn_xml=xml
+                session,
+                parse_akn(xml),
+                corpus_id=configured_corpus(),
+                jurisdiction_code="xu",
+                law_title="Source",
+                akn_xml=xml,
             )
             row = AmendmentEffect(
                 version_id=version,

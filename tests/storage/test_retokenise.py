@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import (
 from codify.akn.io import parse_akn
 from codify.pipeline.enrich.bluebell import parse_to_akn
 from codify.search import TOKENISER_VERSION, tokenise_to_text
+from codify.storage.corpora import configured_corpus
 from codify.storage.repository import rederive_version_rows, save_document
 from codify.storage.search_tokens import retokenise_version_provisions
 from codify.storage.versions import update_repaired_akn
@@ -70,7 +71,12 @@ async def _seed(session: AsyncSession, language: str = "eng") -> uuid.UUID:
     doc = parse_akn(akn)
     doc.language = language
     vid = await save_document(
-        session, doc, jurisdiction_code="xz", law_title=f"Retokenise {suffix}", akn_xml=akn
+        session,
+        doc,
+        corpus_id=configured_corpus(),
+        jurisdiction_code="xz",
+        law_title=f"Retokenise {suffix}",
+        akn_xml=akn,
     )
     await session.commit()
     return vid
@@ -337,7 +343,12 @@ async def test_a_reflag_keeps_marked_units_out_of_the_pool(
     akn = parse_to_akn(bb, country="xz", doctype="act", number=suffix, date="2020-01-01")
     akn = akn.replace('<section eId="sec_2">', '<section eId="sec_2" refersTo="#elsewhere">')
     vid = await save_document(
-        session, parse_akn(akn), jurisdiction_code="xz", law_title=f"Mark {suffix}", akn_xml=akn
+        session,
+        parse_akn(akn),
+        corpus_id=configured_corpus(),
+        jurisdiction_code="xz",
+        law_title=f"Mark {suffix}",
+        akn_xml=akn,
     )
     await session.commit()
     select_flags = text(
