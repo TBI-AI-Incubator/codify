@@ -679,7 +679,10 @@ async def _lock_law_versions(
 ) -> uuid.UUID | None:
     key = Law.id == law_id if law_id is not None else Law.frbr_work_uri == work_uri
     lookup = select(Law.id).where(key)
-    while (found := await session.scalar(lookup.with_for_update())) is None:
+    while True:
+        found: uuid.UUID | None = await session.scalar(lookup.with_for_update())
+        if found is not None:
+            break
         # A blocked SELECT FOR UPDATE skips a deleted row. Its replacement at
         # the same work URI becomes visible to the next read-committed statement.
         if law_id is not None or await session.scalar(lookup) is None:
