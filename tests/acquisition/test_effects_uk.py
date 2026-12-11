@@ -494,3 +494,48 @@ async def test_atom_preserves_the_published_timing_entries_and_extent() -> None:
         "AppliedModified": "2024-03-01T09:15:00Z",
         "InForce": [{"Date": "2024-02-01"}, {"Date": "2024-01-01"}],
     }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("year", ["1809", "1810"])
+async def test_version_dates_regnal_redirect(year: str) -> None:
+    host = "https://www.legislation.gov.uk"
+    alias = "/ukpga/Geo3/49/14"
+    xml = f"""<Legislation DocumentURI="{host}{alias}"
+        xmlns:ukm="http://www.legislation.gov.uk/namespaces/metadata"
+        xmlns:atom="http://www.w3.org/2005/Atom">
+        <ukm:Metadata><ukm:PrimaryMetadata>
+        <ukm:Year Value="{year}"/><ukm:Number Value="14"/></ukm:PrimaryMetadata>
+        <atom:link rel="http://purl.org/dc/terms/hasVersion"
+            href="{host}{alias}/contents/1991-02-01"/></ukm:Metadata></Legislation>"""
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/ukpga/1809/14/contents/data.xml":
+            return httpx.Response(301, headers={"Location": f"{host}{alias}/contents/data.xml"})
+        assert request.url.path == f"{alias}/contents/data.xml"
+        return httpx.Response(200, text=xml)
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(handle), follow_redirects=True
+    ) as client:
+        work = "/akn/gb/act/ukpga/1809/14"
+        if year == "1809":
+            assert await version_dates(client, work) == [date(1991, 2, 1)]
+        else:
+            with pytest.raises(ValueError, match="did not identify"):
+                await version_dates(client, work)
+
+
+@pytest.mark.asyncio
+async def test_version_dates_refuses_ambiguous_short_citation() -> None:
+    choices = """<html xmlns="http://www.w3.org/1999/xhtml"><body>
+        <a href="/ukpga/Vict/22-23/19/contents">Act A</a>
+        <a href="/ukpga/Vict/22/19/contents">Act B</a></body></html>"""
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/ukpga/1859/19/contents/data.xml"
+        return httpx.Response(300, text=choices)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+        with pytest.raises(ValueError, match="ambiguous.*1859/19"):
+            await version_dates(client, "/akn/gb/act/ukpga/1859/19")
