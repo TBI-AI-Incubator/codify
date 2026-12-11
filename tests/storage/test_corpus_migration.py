@@ -106,3 +106,83 @@ def test_backfill_and_guarded_downgrade(temp_db):
             assert tuple(row) == (version, law, digest, "archive/reed.txt")
     finally:
         engine.dispose()
+
+
+@pytest.mark.parametrize("composite_first", [False, True], ids=["single-first", "composite-first"])
+def test_delete_referenced_span_and_parent(temp_db, composite_first):
+    from codify.storage.corpora import DEFAULT_CORPUS_ID
+
+    _migrate(temp_db, command.upgrade, "0034_corpus_ownership")
+    engine = create_engine(_sync(temp_db))
+    try:
+        with engine.begin() as conn:
+            for column in ("source_span_id", "parent_version_id"):
+                first = f"versions_{column}_fkey"
+                second = f"versions_{column}_corpus_id_fkey"
+                if composite_first:
+                    first, second = second, first
+                for name in (first, second):
+                    definition = conn.scalar(
+                        text("""
+                            SELECT pg_get_constraintdef(oid) FROM pg_constraint
+                            WHERE conrelid = 'versions'::regclass AND conname = :name
+                        """),
+                        {"name": name},
+                    )
+                    assert definition
+                    conn.execute(text(f"ALTER TABLE versions DROP CONSTRAINT {name}"))
+                    conn.execute(text(f"ALTER TABLE versions ADD CONSTRAINT {name} {definition}"))
+
+            jurisdiction = conn.scalar(
+                text("""
+                INSERT INTO jurisdictions (code, name) VALUES ('xb', 'Reed') RETURNING id
+            """)
+            )
+            digest = hashlib.sha256(b"the reed beds").hexdigest()
+            source_corpus = conn.scalar(
+                text("""
+                    INSERT INTO source_documents (sha256, original_filename, byte_size, object_key)
+                    VALUES (:digest, 'beds.txt', 13, 'archive/beds.txt') RETURNING corpus_id
+                """),
+                {"digest": digest},
+            )
+            assert source_corpus == DEFAULT_CORPUS_ID
+            span, span_corpus = conn.execute(
+                text("""
+                    INSERT INTO source_spans (id, source_sha256, generation, ordinal, kind,
+                                             first_page, last_page, start_offset)
+                    VALUES (gen_random_uuid(), :digest, 1, 1, 'act', 1, 1, 0)
+                    RETURNING id, corpus_id
+                """),
+                {"digest": digest},
+            ).one()
+            assert span_corpus == DEFAULT_CORPUS_ID
+            parent = None
+            for work in ("/akn/xb/act/2026/1", "/akn/xb/act/2026/2"):
+                law, law_corpus = conn.execute(
+                    text("""
+                        INSERT INTO laws (jurisdiction_id, title, doctype, frbr_work_uri)
+                        VALUES (:j, 'Reeds', 'act', :work) RETURNING id, corpus_id
+                    """),
+                    {"j": jurisdiction, "work": work},
+                ).one()
+                assert law_corpus == DEFAULT_CORPUS_ID
+                version, version_corpus = conn.execute(
+                    text("""
+                        INSERT INTO versions (law_id, expression_uri, expression_date, language,
+                                              akn_xml, parent_version_id, source_span_id)
+                        VALUES (:law, :uri, current_date, 'eng', '', :parent, :span)
+                        RETURNING id, corpus_id
+                    """),
+                    {"law": law, "uri": work + "/eng", "parent": parent, "span": span},
+                ).one()
+                assert version_corpus == DEFAULT_CORPUS_ID
+                if parent is None:
+                    parent, parent_law = version, law
+            conn.execute(text("DELETE FROM source_spans WHERE id = :id"), {"id": span})
+            conn.execute(text("DELETE FROM laws WHERE id = :id"), {"id": parent_law})
+            assert conn.execute(
+                text("SELECT parent_version_id, source_span_id, corpus_id FROM versions")
+            ).one() == (None, None, DEFAULT_CORPUS_ID)
+    finally:
+        engine.dispose()

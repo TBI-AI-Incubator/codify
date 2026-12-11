@@ -38,12 +38,14 @@ _CONSTRAINTS = (
     (
         "versions",
         "versions_parent_version_id_corpus_id_fkey",
-        "FOREIGN KEY (parent_version_id, corpus_id) REFERENCES versions(id, corpus_id)",
+        "FOREIGN KEY (parent_version_id, corpus_id) REFERENCES versions(id, corpus_id) "
+        "ON DELETE SET NULL (parent_version_id)",
     ),
     (
         "versions",
         "versions_source_span_id_corpus_id_fkey",
-        "FOREIGN KEY (source_span_id, corpus_id) REFERENCES source_spans(id, corpus_id)",
+        "FOREIGN KEY (source_span_id, corpus_id) REFERENCES source_spans(id, corpus_id) "
+        "ON DELETE SET NULL (source_span_id)",
     ),
     (
         "versions",
@@ -104,7 +106,6 @@ def upgrade() -> None:
             f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS corpus_id uuid "
             f"NOT NULL DEFAULT '{_DEFAULT}'"
         )
-        op.execute(f"ALTER TABLE {table} ALTER COLUMN corpus_id DROP DEFAULT")
     op.execute("ALTER TABLE source_documents ADD COLUMN IF NOT EXISTS id uuid")
     op.execute("ALTER TABLE source_documents ALTER COLUMN id SET DEFAULT gen_random_uuid()")
     op.execute("ALTER TABLE versions ADD COLUMN IF NOT EXISTS source_id uuid")

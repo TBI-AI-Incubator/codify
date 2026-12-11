@@ -27,6 +27,8 @@ from sqlalchemy.dialects.postgresql import REAL as PG_REAL
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlmodel import Field, SQLModel
 
+DEFAULT_CORPUS_ID = uuid.UUID("00000000-0000-4000-8000-000000000001")
+
 
 def utcnow() -> datetime:
     return datetime.now(UTC)
@@ -79,7 +81,11 @@ class SourceDocument(SQLModel, table=True):
         UniqueConstraint("id", "sha256"),
     )
 
-    corpus_id: uuid.UUID = Field(foreign_key="corpora.id", nullable=False)
+    corpus_id: uuid.UUID = Field(
+        foreign_key="corpora.id",
+        nullable=False,
+        sa_column_kwargs={"server_default": str(DEFAULT_CORPUS_ID)},
+    )
 
     id: uuid.UUID = uuid_pk()
     sha256: str = Field(sa_column=Column(Text, nullable=False))
@@ -105,7 +111,11 @@ class Law(SQLModel, table=True):
         UniqueConstraint("corpus_id", "frbr_work_uri"),
     )
 
-    corpus_id: uuid.UUID = Field(foreign_key="corpora.id", nullable=False)
+    corpus_id: uuid.UUID = Field(
+        foreign_key="corpora.id",
+        nullable=False,
+        sa_column_kwargs={"server_default": str(DEFAULT_CORPUS_ID)},
+    )
 
     id: uuid.UUID = uuid_pk()
     jurisdiction_id: uuid.UUID = Field(
@@ -157,10 +167,14 @@ class Version(SQLModel, table=True):
             ["law_id", "corpus_id"], ["laws.id", "laws.corpus_id"], ondelete="CASCADE"
         ),
         ForeignKeyConstraint(
-            ["parent_version_id", "corpus_id"], ["versions.id", "versions.corpus_id"]
+            ["parent_version_id", "corpus_id"],
+            ["versions.id", "versions.corpus_id"],
+            ondelete="SET NULL (parent_version_id)",
         ),
         ForeignKeyConstraint(
-            ["source_span_id", "corpus_id"], ["source_spans.id", "source_spans.corpus_id"]
+            ["source_span_id", "corpus_id"],
+            ["source_spans.id", "source_spans.corpus_id"],
+            ondelete="SET NULL (source_span_id)",
         ),
         ForeignKeyConstraint(
             ["source_id", "corpus_id"],
@@ -178,7 +192,11 @@ class Version(SQLModel, table=True):
         ),
     )
 
-    corpus_id: uuid.UUID = Field(foreign_key="corpora.id", nullable=False)
+    corpus_id: uuid.UUID = Field(
+        foreign_key="corpora.id",
+        nullable=False,
+        sa_column_kwargs={"server_default": str(DEFAULT_CORPUS_ID)},
+    )
 
     id: uuid.UUID = uuid_pk()
     law_id: uuid.UUID = Field(
@@ -304,7 +322,11 @@ class SourceSpan(SQLModel, table=True):
         ),
     )
 
-    corpus_id: uuid.UUID = Field(foreign_key="corpora.id", nullable=False)
+    corpus_id: uuid.UUID = Field(
+        foreign_key="corpora.id",
+        nullable=False,
+        sa_column_kwargs={"server_default": str(DEFAULT_CORPUS_ID)},
+    )
     id: uuid.UUID = uuid_pk()
     source_sha256: str = Field(sa_column=Column(Text, nullable=False))
     generation: int = Field(sa_column=Column(Integer, nullable=False))
