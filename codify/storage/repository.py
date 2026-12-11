@@ -678,11 +678,15 @@ async def _lock_law_versions(
     session: AsyncSession, work_uri: str | None, law_id: uuid.UUID | None = None
 ) -> uuid.UUID | None:
     key = Law.id == law_id if law_id is not None else Law.frbr_work_uri == work_uri
-    found = await session.scalar(select(Law.id).where(key).with_for_update())
-    if found is not None:
-        ids = await session.scalars(select(Version.id).where(Version.law_id == found))
-        # Freeze referencing inserts until the dependent count and cascade finish.
-        await lock_source_versions(session, ids.all(), exclude_dependents=True)
+    lookup = select(Law.id).where(key)
+    while (found := await session.scalar(lookup.with_for_update())) is None:
+        # A blocked SELECT FOR UPDATE skips a deleted row. Its replacement at
+        # the same work URI becomes visible to the next read-committed statement.
+        if law_id is not None or await session.scalar(lookup) is None:
+            return None
+    ids = await session.scalars(select(Version.id).where(Version.law_id == found))
+    # Freeze referencing inserts until the dependent count and cascade finish.
+    await lock_source_versions(session, ids.all(), exclude_dependents=True)
     return found
 
 
@@ -736,6 +740,8 @@ async def supersede_document(
     # nothing when another supersede replaced the law in between, and every
     # query after it would address a law id that no longer exists.
     locked_law_id = await _lock_law_versions(session, doc.frbr_work_uri)
+    if locked_law_id is None and selected_version_id is not None:
+        return SaveOutcome(None, stored=False, reason="superseded_elsewhere")
     existing = await session.get(Law, locked_law_id) if locked_law_id is not None else None
     if existing is not None and (source_sha256 is not None or ingest_run_id is not None):
         # Superseding with the source already held is a no-op, which is what
