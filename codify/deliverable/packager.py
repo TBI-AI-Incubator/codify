@@ -13,8 +13,40 @@ from dataclasses import dataclass, field
 
 from lxml import etree
 
-_TAG = re.compile(r"<[^>]+>")
-_WS = re.compile(r"\s+")
+from codify.akn import parse_xml
+from codify.akn.vocabulary import PROSE_ELEMENTS, PROVISION_ELEMENTS, is_lifted_note, local_name
+
+# Preserve non-breaking spaces and bidi controls. XML indentation is not layout.
+_XML_SPACE = re.compile(r"[ \t\r\n]+")
+_BLOCKS = (
+    PROVISION_ELEMENTS
+    | PROSE_ELEMENTS
+    | {
+        "attachment",
+        "block",
+        "body",
+        "br",
+        "caption",
+        "citation",
+        "conclusions",
+        "crossHeading",
+        "eol",
+        "formula",
+        "heading",
+        "intro",
+        "listWrapUp",
+        "longTitle",
+        "mainBody",
+        "num",
+        "preamble",
+        "preface",
+        "recital",
+        "signature",
+        "subheading",
+        "table",
+        "wrapUp",
+    }
+)
 # Grades whose body files ship. Mirror of the workflow's gate: an allow-list, so
 # an unexpected or unvalidated grade is excluded, not admitted by omission.
 _SHIPPABLE_GRADES = frozenset({"clean", "warning"})
@@ -43,16 +75,63 @@ def _slug(frbr_work_uri: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", body.lower()).strip("-")
 
 
+def _lines(root: etree._Element) -> list[str]:
+    """Flush a line at a block boundary, never just because inline markup ends."""
+    lines: list[str] = []
+    inline: list[str] = []
+
+    def flush() -> None:
+        line = _XML_SPACE.sub(" ", "".join(inline)).strip(" ")
+        if line:
+            lines.append(line)
+        inline.clear()
+
+    def visit(el: etree._Element) -> None:
+        if not isinstance(el.tag, str):
+            return  # Comments and processing instructions have no reader text.
+        tag = local_name(el.tag)
+        if tag == "meta":
+            return  # Includes the metadata of each embedded document.
+        if tag == "tr":
+            flush()
+            # One field per physical cell, including leading/trailing blanks.
+            # A paragraph break inside a cell must not start a new row.
+            cells = [
+                " / ".join(_lines(cell)).replace("\t", " | ")
+                for cell in el
+                if local_name(cell.tag) in {"td", "th"}
+            ]
+            lines.append("\t".join(cells))
+            return
+        block = tag in _BLOCKS or is_lifted_note(el)
+        if block:
+            flush()
+        if el.text:
+            inline.append(el.text)
+        for child in el:
+            visit(child)
+            if child.tail:
+                inline.append(child.tail)
+        if block:
+            flush()
+
+    visit(root)
+    flush()
+    return lines
+
+
 def _plain_text(akn_xml: str) -> str:
-    """Extract the AKN's text content. Parse it (it is valid by construction) and
-    join the text nodes so entities decode (`&amp;` → `&`) and no markup leaks;
-    fall back to a tag strip only if the fragment somehow will not parse."""
+    """Project the supplied AKN without changing its legal text or reading order."""
     try:
-        root = etree.fromstring(akn_xml.encode("utf-8"))
-        text = " ".join(root.itertext())
+        root = parse_xml(akn_xml)
     except etree.XMLSyntaxError:
-        text = _TAG.sub(" ", akn_xml)
-    return _WS.sub(" ", text).strip()
+        # Legacy exports can be plain text or a sequence of XML fragments.
+        # A regex strip could expose metadata or silently drop part of a clause.
+        try:
+            root = parse_xml(f"<fragment>{akn_xml}</fragment>")
+        except etree.XMLSyntaxError:
+            return "[Plain text unavailable. The supplied XML could not be parsed.]"
+    return "\n".join(_lines(root))
 
 
 def _quality_report(jurisdiction_code: str, laws: list[LawArtifacts], codify_version: str) -> str:
@@ -129,7 +208,9 @@ def _readme(
             if render_pdf
             else ["  (pdf/ omitted — PDF rendering was disabled for this run)"]
         ),
-        "  txt/   plain-text UTF-8 dump per law per language",
+        "  txt/   UTF-8 text per law and language, with one line per block or table row",
+        "         Tabs separate cells, including blank cells. A slash separates blocks",
+        "         within a cell. Refer to the XML for merged cells and nested tables.",
         "  quality-report.txt   per-law structural grade (YAML frontmatter + table)",
         "  manifest.txt         every law assessed (see quality-report.txt for which shipped)",
         "",

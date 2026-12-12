@@ -240,3 +240,78 @@ def test_packager_excludes_blocking_from_body_but_names_it() -> None:
     # still named in the report + manifest
     assert "/akn/xz/act/2027/9" in report
     assert "blocking: 1" in report and "failed: 1" in report
+
+
+def _packaged_pair(xml: str) -> tuple[bytes, str]:
+    archive, _ = build_deliverable(
+        jurisdiction_code="xz",
+        source_language="ara",
+        target_languages=[],
+        laws=[LawArtifacts("/akn/xz/act/2030/4", akn_by_lang={"ara": xml})],
+        codify_version="test",
+    )
+    with zipfile.ZipFile(io.BytesIO(archive)) as z:
+        return z.read("akn/xz-act-2030-4.ara.xml"), z.read("txt/xz-act-2030-4.ara.txt").decode()
+
+
+def test_text_boundaries_keep_inline_punctuation_and_original_xml() -> None:
+    xml = """<akomaNtoso xmlns="http://docs.oasis-open.org/legaldocml/ns/akn/3.0">
+      <act><meta><proprietary><p>operator only</p></proprietary></meta>
+      <preface><p>Example &amp; schedule</p></preface>
+      <body><article><num>7.</num><heading>الشروط</heading>
+        <content><p>وفقاً ل<ref>لمادة</ref> (<b>٣</b>)، يحدّد المبلغ.</p>
+        <p>See <ref>8</ref>(2), <ref>9</ref> <ref>10</ref>.<br/>Next.</p></content>
+        <point><num>(a)</num><content><p>re<i>use</i><!-- hidden -->d.</p></content></point>
+      </article><article><num>8.</num><content><p>Last.</p></content></article></body>
+      <attachments><attachment><doc><meta><p>internal note</p></meta>
+        <mainBody><p>Annex</p></mainBody></doc></attachment></attachments>
+      </act></akomaNtoso>"""
+    raw, txt = _packaged_pair(xml)
+    assert raw == xml.encode()
+    assert txt.splitlines() == [
+        "Example & schedule",
+        "7.",
+        "الشروط",
+        "وفقاً للمادة (٣)، يحدّد المبلغ.",
+        "See 8(2), 9 10.",
+        "Next.",
+        "(a)",
+        "reused.",
+        "8.",
+        "Last.",
+        "Annex",
+    ]
+
+
+def test_text_retains_empty_table_fields_and_does_not_split_rows() -> None:
+    xml = """<akn><table>
+        <tr><th/><th><p>الحقل</p></th><th/><th>Rate</th></tr>
+        <tr><td>1</td><td><p>two</p><p>lines</p></td><td/><td>٣<b>٬</b>٢١٠</td></tr>
+        <tr><td><p>2</p></td><td>tail</td><td> </td><td/></tr>
+    </table></akn>"""
+    raw, txt = _packaged_pair(xml)
+    assert raw == xml.encode()
+    assert [row.split("\t") for row in txt.split("\n")] == [
+        ["", "الحقل", "", "Rate"],
+        ["1", "two / lines", "", "٣٬٢١٠"],
+        ["2", "tail", "", ""],
+    ]
+
+
+def test_text_handles_legacy_fragments_without_disclosing_metadata() -> None:
+    _, txt = _packaged_pair("<meta>internal</meta><p>\u200fA\u00a0B</p><p>C &amp; D</p>")
+    assert txt == "\u200fA\u00a0B\nC & D"
+    assert _packaged_pair("Only text")[1] == "Only text"
+
+
+@pytest.mark.parametrize(
+    "xml",
+    [
+        "<act><meta>internal</meta><p>partial</act>",
+        '<!DOCTYPE act [<!ENTITY x "internal">]><act><p>&x;</p></act>',
+    ],
+)
+def test_text_cannot_silently_ship_partial_content(xml: str) -> None:
+    raw, txt = _packaged_pair(xml)
+    assert raw == xml.encode()
+    assert "unavailable" in txt and "internal" not in txt and "partial" not in txt
