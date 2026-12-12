@@ -244,3 +244,27 @@ def test_incomplete_second_amount_is_not_an_inversion(end: str) -> None:
 def test_equivalent_currency_qualifier_does_not_hide_inversion() -> None:
     bounds = "at least 23 euros and at most 12 euros"
     assert amount_conflicts(bounds + " or its equivalent in local currency.") == ([bounds], [])
+
+
+@pytest.mark.parametrize("writable", ["18", "8"])
+def test_read_only_cell_cannot_duplicate_or_replace_a_manifest_slot(writable: str) -> None:
+    xml = (
+        f'<akomaNtoso xmlns="{AKN_NS}"><act><body>'
+        '<article eId="art_2"><content><table eId="art_2__tbl"><tr>'
+        f"<td><p>{writable} dollars</p></td>"
+        "<td><p>At least <b>18</b> dollars and at most 5 dollars.</p></td>"
+        "</tr></table></content></article></body></act></akomaNtoso>"
+    )
+    audit = audit_translation(
+        "source",
+        "target",
+        {},
+        translated_akn_xml=xml,
+        target_language="eng",
+        source_money_surfaces_by_eid={"art_2": ["18"]},
+    )
+    assert not audit["money_duplicated_by_eid"]
+    assert audit["money_missing_by_eid"] == ({} if writable == "18" else {"art_2": ["18"]})
+    assert audit["money_inverted_by_eid"] == {
+        "art_2": ["at least 18 dollars and at most 5 dollars"]
+    }
