@@ -396,3 +396,17 @@ def test_lifted_note_nested_in_an_inline_note_retains_its_boundaries() -> None:
         "Second</p></authorialNote>End</p>"
     )
     assert _packaged_pair(xml)[1] == "Intro\nFirst\nSource\nSecond\nEnd"
+
+
+def test_note_with_explicit_break_and_list_is_not_folded_to_a_sentence() -> None:
+    xml = (
+        "<p>Start<authorialNote><p>Terms<br/>apply</p>"
+        "<blockList><item><p>One</p></item><item><p>Two</p></item></blockList>"
+        "</authorialNote>End</p>"
+    )
+    assert _packaged_pair(xml)[1] == "Start\nTerms\napply\nOne\nTwo\nEnd"
+
+
+def test_foreign_html_headings_keep_boundaries() -> None:
+    xml = '<foreign xmlns:h="http://www.w3.org/1999/xhtml"><h:h1>A</h:h1><h:h2>B</h:h2></foreign>'
+    assert _packaged_pair(xml)[1] == "A\nB"

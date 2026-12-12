@@ -37,6 +37,12 @@ _BLOCKS = (
         "eol",
         "foreign",
         "formula",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
         "heading",
         "intro",
         "li",
@@ -124,11 +130,13 @@ def _lines(root: etree._Element, *, inside_note: bool = False) -> list[str]:
                 local_name(child.tag) == "authorialNote"
                 and not is_lifted_note(child)
                 and child.find("{*}p") is not None
-                # A table needs physical rows. Never feed its delimiters
-                # back through the surrounding paragraph's space folding.
-                and child.find(".//{*}tr") is None
-                and child.find(".//{*}foreign") is None
-                and child.find(".//{*}authorialNote[@placement='bottom']") is None
+                # Fold only paragraph wrappers. Lists, line breaks, tables
+                # and nested footnotes retain their own block boundaries.
+                and not any(
+                    is_lifted_note(node)
+                    or (local_name(node.tag) in _BLOCKS and local_name(node.tag) != "p")
+                    for node in child.iterdescendants()
+                )
             ):
                 inline.append(" ".join(_lines(child, inside_note=True)))
             else:
