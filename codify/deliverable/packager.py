@@ -33,10 +33,13 @@ _BLOCKS = (
         "citation",
         "conclusions",
         "crossHeading",
+        "div",
         "eol",
+        "foreign",
         "formula",
         "heading",
         "intro",
+        "li",
         "listWrapUp",
         "longTitle",
         "mainBody",
@@ -122,6 +125,10 @@ def _lines(root: etree._Element, *, inside_note: bool = False) -> list[str]:
                 local_name(child.tag) == "authorialNote"
                 and not is_lifted_note(child)
                 and child.find("{*}p") is not None
+                # A table needs physical rows. Never feed its delimiters
+                # back through the surrounding paragraph's space folding.
+                and child.find(".//{*}tr") is None
+                and child.find(".//{*}foreign") is None
             ):
                 inline.append(" ".join(_lines(child, inside_note=True)))
             else:

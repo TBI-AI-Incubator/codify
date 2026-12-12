@@ -363,3 +363,22 @@ def test_inline_note_retains_spaces_on_either_side_of_a_paragraph() -> None:
         "<p>Text (<authorialNote>\n  <p>one</p>\n  <p>two</p>\n</authorialNote>).</p>"
     )
     assert _packaged_pair(xml)[1] == "Text in prose continues.\nA first second B.\nText (one two)."
+
+
+def test_foreign_blocks_and_their_html_paragraphs_stay_separate() -> None:
+    xml = (
+        '<content xmlns:h="http://www.w3.org/1999/xhtml">'
+        "Intro<foreign><h:div>Rate <h:i>A</h:i>.</h:div><h:div>Rate B.</h:div></foreign>"
+        "<foreign><h:span>Schedule</h:span></foreign>End</content>"
+    )
+    assert _packaged_pair(xml)[1] == "Intro\nRate A.\nRate B.\nSchedule\nEnd"
+
+
+def test_table_inside_a_paragraph_wrapped_note_keeps_rows_and_empty_cells() -> None:
+    xml = (
+        "<p>See<authorialNote><p>Rates</p><table>"
+        "<tr><th>A</th><th>B</th><th>C</th></tr>"
+        "<tr><td>1</td><td/><td>5</td></tr>"
+        "</table><p>per day</p></authorialNote>below.</p>"
+    )
+    assert _packaged_pair(xml)[1] == "See\nRates\nA\tB\tC\n1\t\t5\nper day\nbelow."
