@@ -28,7 +28,7 @@ class TestCleanA:
         r = translation_quality_grade(_clean_audit(), [])
         assert r.grade == "A"
         assert r.reason == ""
-        assert r.rubric_version == 1
+        assert r.rubric_version == 2
 
     def test_ungraded_on_none_audit(self) -> None:
         r = translation_quality_grade(None, [])
