@@ -19,6 +19,7 @@ from codify.lang import to_iso639_3
 from codify.pipeline.enrich.arabic_normalise import fold_arabic_for_match
 from codify.pipeline.enrich.validator import check_missing_container_titles
 from codify.translate.anchors import body_paragraphs
+from codify.translate.english_amounts import amount_conflicts
 from codify.translate.translate_bodies import _UNTRANSLATED_MARKER
 
 _logger = structlog.get_logger()
@@ -293,7 +294,7 @@ def _owning_eid(p_eid: str) -> str:
     return _P_SUFFIX_RE.sub("", p_eid)
 
 
-def _target_text_by_owning_eid(akn_xml: str) -> dict[str, str]:
+def _target_paragraphs_by_owning_eid(akn_xml: str) -> dict[str, list[str]]:
     """Group readable amounts by the translation unit that owns each paragraph."""
     buckets: dict[str, list[str]] = {}
     try:
@@ -316,7 +317,7 @@ def _target_text_by_owning_eid(akn_xml: str) -> dict[str, str]:
                 owner = _owning_eid(p.get("eId") or "")  # Legacy direct body paragraphs.
         if owner:
             buckets.setdefault(owner, []).append(provision_text(p))
-    return {eid: " ".join(parts) for eid, parts in buckets.items()}
+    return buckets
 
 
 def _money_multiset_deltas(
@@ -586,12 +587,31 @@ def audit_translation(
     # `1,000 / 3,000` vs target `1,000 / 1,000` reports the dropped `3,000`.
     money_missing_by_eid: dict[str, list[str]] = {}
     money_duplicated_by_eid: dict[str, list[str]] = {}
-    if source_money_surfaces_by_eid:
+    money_inverted_by_eid: dict[str, list[str]] = {}
+    money_word_conflicts_by_eid: dict[str, list[str]] = {}
+    try:
+        english = to_iso639_3(target_language) == "eng"
+    except ValueError:
+        english = False
+    paragraphs = {}
+    if english or source_money_surfaces_by_eid:
         xml_for_money = translated_akn_xml if translated_akn_xml is not None else translated
-        target_text_by_eid = _target_text_by_owning_eid(xml_for_money)
+        paragraphs = _target_paragraphs_by_owning_eid(xml_for_money)
+    if source_money_surfaces_by_eid:
         money_missing_by_eid, money_duplicated_by_eid = _money_multiset_deltas(
-            source_money_surfaces_by_eid, target_text_by_eid
+            source_money_surfaces_by_eid,
+            {eid: " ".join(parts) for eid, parts in paragraphs.items()},
         )
+    if english:
+        # A range cannot span unrelated paragraphs or table cells. Check even
+        # without a manifest: digit recall alone misses displaced amounts.
+        for eid, parts in paragraphs.items():
+            for part in parts:
+                inverted, conflicts = amount_conflicts(part)
+                if inverted:
+                    money_inverted_by_eid.setdefault(eid, []).extend(inverted)
+                if conflicts:
+                    money_word_conflicts_by_eid.setdefault(eid, []).extend(conflicts)
 
     # A container without <heading> may be the source AKN's own gap, so
     # persist treats this as advisory: a warning and this key, not a block.
@@ -664,6 +684,9 @@ def audit_translation(
         # compare, so a dropped amount is caught when aggregate counts match.
         "money_missing_by_eid": money_missing_by_eid,
         "money_duplicated_by_eid": money_duplicated_by_eid,
+        "english_amounts_checked": english and bool(paragraphs),
+        "money_inverted_by_eid": money_inverted_by_eid,
+        "money_word_conflicts_by_eid": money_word_conflicts_by_eid,
         # Containers with no descriptive heading (eid → container kind);
         # advisory in the persist step (warning, not a block). `_unparseable`
         # True means the check could not run on the translated XML.

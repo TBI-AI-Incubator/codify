@@ -15,6 +15,9 @@ Severity = Literal["review", "advisory"]
 _POLICY: dict[str, tuple[Severity, str]] = {
     "money_missing": ("review", "monetary amount dropped in translation"),
     "money_duplicated": ("review", "monetary amount double-emitted"),
+    "money_inverted": ("review", "monetary minimum exceeds maximum"),
+    "money_word_conflict": ("review", "monetary digits disagree with words"),
+    "numeric_recall_zero": ("review", "all expected numeric tokens were lost"),
     "stray_sentinel": ("review", "numeric token did not round-trip"),
     "structural_loss": ("review", "provision lost or re-nested"),
     "lost_correction": ("review", "an established correction was dropped"),
@@ -32,6 +35,8 @@ _POLICY: dict[str, tuple[Severity, str]] = {
 _EID_MAPS: dict[str, str] = {
     "money_missing_by_eid": "money_missing",
     "money_duplicated_by_eid": "money_duplicated",
+    "money_inverted_by_eid": "money_inverted",
+    "money_word_conflicts_by_eid": "money_word_conflict",
     "stray_sentinels_by_eid": "stray_sentinel",
     "missing_container_titles_by_eid": "missing_title",
 }
@@ -64,6 +69,9 @@ def delivery_findings(audit: dict[str, Any]) -> list[DeliveryFinding]:
     lost-correction findings arrive from the persist step's own gates (they are
     not in the audit dict); merge them via ``extra``-style appends there."""
     out: list[DeliveryFinding] = []
+    if audit.get("numeric_slot_recall") == 0:
+        for eid in sorted(audit.get("sentinels_missing_by_eid") or {}) or [""]:
+            out.append(review_finding("numeric_recall_zero", eid))
     for key, cat in _EID_MAPS.items():
         sev, label = _POLICY[cat]
         for eid in sorted(audit.get(key) or {}):

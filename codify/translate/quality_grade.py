@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Literal
 
-_GRADE_RUBRIC_VERSION = 1
+_GRADE_RUBRIC_VERSION = 2
 
 # Numeric-slot recall floor: a single dropped fine amount, date, or
 # article reference sits below this threshold.
@@ -171,7 +171,20 @@ def translation_quality_grade(
             reason=f"monetary amount(s) double-emitted in target under {', '.join(eids)}",
         )
 
-    recall = float(audit.get("numeric_slot_recall") or 1.0)
+    # Historic audits lack these optional maps. Regrading alone cannot
+    # establish whether their targets passed the new amount checks.
+    for key, reason in (
+        ("money_inverted_by_eid", "monetary minimum exceeds maximum"),
+        ("money_word_conflicts_by_eid", "monetary digits disagree with words"),
+    ):
+        if audit.get(key):
+            eids = sorted(audit[key])[:3]
+            return QualityGradeResult(grade="C", reason=f"{reason} under {', '.join(eids)}")
+
+    # No expected slots produces 1.0. Zero means all expected slots were lost.
+    if audit["numeric_slot_recall"] is None:
+        return QualityGradeResult(grade="ungraded", reason="numeric_slot_recall unavailable")
+    recall = float(audit["numeric_slot_recall"])
     if recall < _RECALL_FLOOR:
         return QualityGradeResult(
             grade="C",

@@ -1,0 +1,146 @@
+"""Conservative consistency checks on English monetary clauses.
+
+These are review signals, never edits. A contradiction in the English alone
+cannot tell us which amount, if either, agrees with the original.
+"""
+
+from __future__ import annotations
+
+import re
+
+_SMALL = {
+    word: n
+    for n, word in enumerate(
+        "zero one two three four five six seven eight nine ten eleven twelve "
+        "thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split()
+    )
+}
+_TENS = {
+    word: 10 * n
+    for n, word in enumerate("twenty thirty forty fifty sixty seventy eighty ninety".split(), 2)
+}
+_SCALES = {"thousand": 1000, "million": 10**6, "billion": 10**9}
+
+
+def _group(words: list[str]) -> int | None:
+    """One non-zero group of up to three digits."""
+    value = 0
+    if len(words) >= 2 and words[1] == "hundred":
+        hundreds = _SMALL.get(words[0], 0)
+        if not 1 <= hundreds <= 9:
+            return None
+        value = hundreds * 100
+        words = words[2:]
+        if not words:
+            return value
+        if words[0] == "and":
+            words = words[1:]
+    if len(words) == 1:
+        tail = _SMALL.get(words[0]) or _TENS.get(words[0])
+        if tail:
+            return value + tail
+    if len(words) == 2 and words[0] in _TENS:
+        ones = _SMALL.get(words[1], 0)
+        if 1 <= ones <= 9:
+            return value + _TENS[words[0]] + ones
+    return None
+
+
+def _cardinal(phrase: str) -> int | None:
+    if phrase == "zero":
+        return 0
+    words = phrase.replace("-", " ").split()
+    total = start = 0
+    previous = 10**12
+    for i, word in enumerate(words):
+        if word not in _SCALES:
+            continue
+        scale = _SCALES[word]
+        group = _group(words[start:i])
+        if group is None or scale >= previous:
+            return None
+        total += group * scale
+        previous = scale
+        start = i + 1
+    if start == len(words):
+        return total
+    if start and words[start] == "and":
+        start += 1
+    tail = _group(words[start:])
+    return None if tail is None else total + tail
+
+
+# Match a whole integer and an explicit currency, never a suffix of a decimal
+# or just the number in an unrelated duration. Spaces are normalised first.
+_INTEGER = r"(?:[0-9]{1,3}(?:[,٬][0-9]{3}){1,4}|[0-9]{1,15})"
+_WORD = "(?:" + "|".join((*_SMALL, *_TENS, *_SCALES, "hundred", "and")) + ")"
+_PHRASE = rf"{_WORD}(?:[ -]{_WORD}){{0,31}}"
+_UNIT = (
+    r"(?:(?:us |u\.s\. |american )?dollars?|(?:jordanian |iraqi |kuwaiti )?dinars?"
+    r"|(?:new israeli |israeli )?shekels?|(?:british |egyptian )?pounds?|euros?|usd|jod|ils|eur)"
+)
+_AMOUNT = re.compile(
+    r"(?<![\w.,٬(\-])"
+    rf"(?:\((?P<bracketed>{_INTEGER})\)(?: (?P<after>{_PHRASE}))? (?P<unit>{_UNIT})"
+    rf"|(?P<digits>{_INTEGER}) (?:\((?P<inside>{_PHRASE}) (?P<inner_unit>{_UNIT})\)"
+    rf"|(?:\((?P<words>{_PHRASE})\) )?(?P<outer_unit>{_UNIT})))"
+    r"(?!\w| per |/)"
+)
+_LOWER = r"(?:not (?:be )?less than|at least|a minimum of)"
+_UPPER = r"(?:not (?:be )?more than|not exceeding|at most|a maximum of)"
+_BOUND = re.compile(rf"\b(?:(?P<minimum>{_LOWER})|{_UPPER}) $")
+_CONNECTOR = re.compile(rf",? (?:and|but) {_UPPER} ")
+
+# Leave unqualified dollars and dinars distinct from specific currencies.
+_ALIASES = {
+    "us dollar": "usd",
+    "u.s. dollar": "usd",
+    "american dollar": "usd",
+    "jordanian dinar": "jod",
+    "new israeli shekel": "ils",
+    "euro": "eur",
+}
+
+
+def _currency(name: str) -> str:
+    if name == "ils":
+        return name
+    singular = name.removesuffix("s")
+    return _ALIASES.get(singular, singular)
+
+
+def amount_conflicts(paragraph: str) -> tuple[list[str], list[str]]:
+    """Return inverted ranges and numeral/word conflicts in one paragraph."""
+    text = " ".join(paragraph.lower().split())
+    inverted: list[str] = []
+    mismatched: list[str] = []
+    lower: tuple[int, str, int, int] | None = None
+    for match in _AMOUNT.finditer(text):
+        digits = match["bracketed"] or match["digits"]
+        value = int(digits.replace(",", "").replace("٬", ""))
+        unit = _currency(match["unit"] or match["inner_unit"] or match["outer_unit"])
+        phrase = match["after"] or match["inside"] or match["words"]
+        bound = _BOUND.search(text, max(0, match.start() - 32), match.start())
+        if phrase:
+            # "(2) Five dollars" can start a numbered list. Only pair a
+            # bracketed numeral with bare words in an explicit bound.
+            if match["after"] and not bound:
+                continue
+            spelled = _cardinal(phrase)
+            if spelled is None:
+                continue
+            if spelled != value:
+                mismatched.append(match[0])
+        if lower:
+            minimum, currency, start, end = lower
+            if (
+                currency == unit
+                and minimum > value
+                and _CONNECTOR.fullmatch(text, end, match.start())
+            ):
+                inverted.append(text[start : match.end()])
+        if bound and bound["minimum"]:
+            lower = (value, unit, bound.start(), match.end())
+        else:
+            lower = None
+    return inverted, mismatched

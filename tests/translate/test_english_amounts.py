@@ -1,0 +1,142 @@
+"""Invented clauses exercise a contradiction even when every number survives."""
+
+from typing import Any
+
+import pytest
+
+from codify.akn import AKN_NS
+from codify.translate.audit import audit_translation
+from codify.translate.delivery import delivery_findings, has_review
+from codify.translate.english_amounts import amount_conflicts
+from codify.translate.quality_grade import translation_quality_grade
+
+
+def _audit(*paragraphs: str, language: str = "eng", **kwargs: Any) -> dict[str, Any]:
+    content = "".join(f"<p>{p}</p>" for p in paragraphs)
+    xml = (
+        f'<akomaNtoso xmlns="{AKN_NS}"><act><body>'
+        '<article eId="art_9"><paragraph eId="art_9__para_2">'
+        f"<content>{content}</content></paragraph></article></body></act></akomaNtoso>"
+    )
+    audit = audit_translation(
+        "source", "target", {}, translated_akn_xml=xml, target_language=language, **kwargs
+    )
+    audit.update(notes_status="complete", units_total=1)
+    return audit
+
+
+def test_inverted_range_preserves_every_token_but_needs_review() -> None:
+    audit = _audit(
+        "Grant of not less than (9,500) US dollars and not more than (2,000) US dollars.",
+        language="English",
+        source_money_surfaces_by_eid={"art_9__para_2": ["2,000", "9,500"]},
+        sentinels_expected=2,
+    )
+    assert audit["numeric_slot_recall"] == 1
+    assert not audit["money_missing_by_eid"] and not audit["money_duplicated_by_eid"]
+    assert audit["english_amounts_checked"]
+    assert list(audit["money_inverted_by_eid"]) == ["art_9__para_2"]
+    grade = translation_quality_grade(audit)
+    assert grade.grade == "C" and "art_9__para_2" in grade.reason
+    findings = delivery_findings(audit)
+    assert has_review(findings)
+    assert [(f.eid, f.category) for f in findings] == [("art_9__para_2", "money_inverted")]
+
+
+def test_digit_word_conflict_without_any_manifest_or_range() -> None:
+    audit = _audit("Deposit of 610 (sixteen euros).", language="en-GB")
+    assert translation_quality_grade(audit).grade == "C"
+    assert audit["money_word_conflicts_by_eid"] == {"art_9__para_2": ["610 (sixteen euros)"]}
+    findings = delivery_findings(audit)
+    assert has_review(findings)
+    assert [(f.category, f.eid) for f in findings] == [("money_word_conflict", "art_9__para_2")]
+
+
+@pytest.mark.parametrize(
+    "clause",
+    [
+        "Not less than 925 (six euros) and not exceeding 6 (nine hundred and twenty-five euros)",
+        "Not less than (925) six dollars and not exceeding (6) nine hundred twenty five dollars",
+        "Not less than 925 (six) dinars and not more than 6 (nine hundred and twenty-five) dinars",
+    ],
+)
+def test_displaced_numbers_report_both_conflicts_and_the_range(clause: str) -> None:
+    inverted, conflicts = amount_conflicts(clause)
+    assert len(inverted) == 1 and len(conflicts) == 2
+
+
+@pytest.mark.parametrize(
+    "clause",
+    [
+        "Not less than 12 Jordanian dinars and not exceeding 3 Jordanian dinars",
+        "At least 20 USD but at most 8 U.S. dollars",
+        "At least 2٬325 euros, but at most 1 euro",
+    ],
+)
+def test_explicit_same_currency_bounds(clause: str) -> None:
+    assert amount_conflicts(clause) == ([clause.lower()], [])
+
+
+@pytest.mark.parametrize(
+    "clause",
+    [
+        "Not less than 12 Jordanian dinars and not exceeding 3 Kuwaiti dinars",
+        "Not less than 12 dollars and not exceeding 3 euros",
+        "Not less than six months and not exceeding 3 years",
+        "Not less than 6 months and not exceeding 3 years",
+        "Not less than 18 dollars and not exceeding 7 dollars per hour",
+        "Not less than 8 dollars per year and not more than 2 dollars per week",
+        "Not less than 8 dollars and not more than 8 dollars",
+        "Not less than 7 dinars. A second fee not exceeding 3 dinars.",
+        "Not less than 0.65 euros and not exceeding 1 euro",
+        "Not less than 3 euros and not exceeding 1.5 million euros",
+        "Not less than (3) thousand dollars and not exceeding (5) thousand dollars",
+        "2,001,056 (two million one thousand and fifty-six) US dollars",
+        "7 (seven seven dollars)",
+        "17.02 (seventeen euros)",
+        "(3) Twenty euros per person.",
+        "9" * 5000 + " (five dollars)",
+    ],
+)
+def test_do_not_infer_equivalence_or_pair_unrelated_amounts(clause: str) -> None:
+    assert amount_conflicts(clause) == ([], [])
+
+
+def test_never_join_adjacent_paragraphs_to_infer_a_range() -> None:
+    audit = _audit("Not less than 15 euros", "and not more than 2 euros")
+    assert audit["english_amounts_checked"]
+    assert not delivery_findings(audit)
+
+
+def test_other_languages_and_unparsed_targets_are_unchecked() -> None:
+    for audit in (
+        _audit("Not less than 15 euros and not more than 2 euros", language="fr"),
+        audit_translation("source", "plain text", {}, target_language="en"),
+    ):
+        assert audit["english_amounts_checked"] is False
+        assert not audit["money_inverted_by_eid"]
+
+
+def test_zero_recall_is_a_failure_even_when_the_grade_has_no_other_signals() -> None:
+    audit = _audit(
+        "A levy.",
+        sentinels_expected=1,
+        sentinels_missing=1,
+        sentinels_missing_by_eid={"art_9__para_2": ["slot"]},
+    )
+    assert audit["numeric_slot_recall"] == 0.0
+    graded = translation_quality_grade(audit)
+    assert graded.grade == "C" and "0.0%" in graded.reason
+    assert [(f.eid, f.category) for f in delivery_findings(audit)] == [
+        ("art_9__para_2", "numeric_recall_zero")
+    ]
+    del audit["sentinels_missing_by_eid"]
+    assert delivery_findings(audit)[0].eid == ""
+
+
+def test_missing_recall_evidence_differs_from_no_expected_slots() -> None:
+    audit = _audit("No deposit.")
+    assert audit["numeric_slot_recall"] == 1.0
+    assert translation_quality_grade(audit).grade == "A"
+    audit["numeric_slot_recall"] = None
+    assert translation_quality_grade(audit).grade == "ungraded"
