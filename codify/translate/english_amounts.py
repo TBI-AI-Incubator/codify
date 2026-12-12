@@ -82,7 +82,7 @@ _UNIT = (
     r"|(?:british |egyptian )?pounds?|euros?|usd|jod|ils|eur)"
 )
 _AMOUNT = re.compile(
-    r"(?<![\w.,٫٬(\-])(?<!\d )"
+    r"(?<![\w.,٫٬\-])(?<!\d )"
     rf"(?:\((?P<bracketed>{_INTEGER})\)(?: (?P<after>{_PHRASE}))? (?P<unit>{_UNIT})"
     rf"|(?P<digits>{_INTEGER}) (?:\((?P<inside>{_PHRASE}) (?P<inner_unit>{_UNIT})\)"
     rf"|(?:\((?P<words>{_PHRASE})\) )?(?P<outer_unit>{_UNIT})))"
