@@ -410,3 +410,13 @@ def test_note_with_explicit_break_and_list_is_not_folded_to_a_sentence() -> None
 def test_foreign_html_headings_keep_boundaries() -> None:
     xml = '<foreign xmlns:h="http://www.w3.org/1999/xhtml"><h:h1>A</h:h1><h:h2>B</h:h2></foreign>'
     assert _packaged_pair(xml)[1] == "A\nB"
+
+
+def test_html_block_boundaries_inside_foreign_content() -> None:
+    xml = (
+        '<foreign xmlns:h="http://www.w3.org/1999/xhtml">'
+        "<h:blockquote>Quoted</h:blockquote><h:dl>"
+        "<h:dt>Item <h:b>A</h:b></h:dt><h:dd>First amount</h:dd>"
+        "<h:dt>Item B</h:dt><h:dd>Second amount</h:dd></h:dl></foreign>"
+    )
+    assert _packaged_pair(xml)[1] == "Quoted\nItem A\nFirst amount\nItem B\nSecond amount"

@@ -21,8 +21,16 @@ _XML_SPACE = re.compile(r"[ \t\r\n]+")
 # A literal comparison ("A < B", "rate <5%") cannot open an XML tag.
 # Treat names, declarations, closing tags and processing instructions as XML.
 _XML_OPENER = re.compile(r"<(?:[!?/:]|[^\W\d])")
+# Foreign HTML commonly appears inside AKN foreign blocks. Preserve
+# paragraph-level boundaries even when there is no whitespace between tags.
+_HTML_BLOCKS = frozenset(
+    "address article aside blockquote br caption center dd details dialog dir div dl dt fieldset "
+    "figcaption figure footer form h1 h2 h3 h4 h5 h6 header hgroup hr legend li main menu nav "
+    "ol p pre section summary table ul".split()
+)
 _BLOCKS = (
-    PROVISION_ELEMENTS
+    _HTML_BLOCKS
+    | PROVISION_ELEMENTS
     | PROSE_ELEMENTS
     | {
         "attachment",
@@ -33,19 +41,11 @@ _BLOCKS = (
         "citation",
         "conclusions",
         "crossHeading",
-        "div",
         "eol",
         "foreign",
         "formula",
-        "h1",
-        "h2",
-        "h3",
-        "h4",
-        "h5",
-        "h6",
         "heading",
         "intro",
-        "li",
         "listWrapUp",
         "longTitle",
         "mainBody",
