@@ -102,12 +102,11 @@ _AMOUNT_CONTEXT = re.compile(
 )
 _CITATION = re.compile(r"\b(?:section|article|paragraph|item|chapter|schedule|part|annex) $")
 _CONNECTOR = re.compile(r",? (?:and|but) ")
-# A second rate must end the clause. Extra words can change the basis,
-# e.g. "per hour per employee" or "per hour worked".
-# Without a clause boundary the second amount may be a partial
-# amount ("and fifty cents") or have a different basis ("each day").
+# A continuation can qualify the basis of only the last amount. Accept
+# only an explicit equivalent-currency alternative after a comma.
 _BOUND_END = re.compile(
-    r"(?:[.;:!?)](?: |$)|, (?!per |for |each |every |a |an )| or (?:its |the )?equivalent\b|$)"
+    r"(?:[.;:!?)](?: |$)|,? or (?:its |the )?equivalent(?: thereof)? in "
+    r"(?:(?:the |a )?(?:legally |lawful )?(?:circulating |local )?currency)\b|$)"
 )
 _RATE_END = re.compile(r"(?:[.;:!?)](?: |$)|$)")
 

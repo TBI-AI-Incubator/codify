@@ -282,3 +282,27 @@ def test_currency_aliases_and_delayed_rate_qualifiers() -> None:
     for unit in ("NIS", "Israeli new shekels", "new Israeli shekels"):
         assert amount_conflicts(f"At least 20 {unit} and at most 5 ILS.")[0]
     assert not amount_conflicts("A minimum of 50 USD and a maximum of 1 USD, per parcel.")[0]
+
+
+@pytest.mark.parametrize(
+    "continuation",
+    [
+        "the maximum being per parcel",
+        "daily",
+        "in any year",
+        "times the number of employees",
+        "or the equivalent number of shares",
+    ],
+)
+def test_a_comma_can_introduce_a_delayed_qualifier(continuation: str) -> None:
+    audit = _audit(f"A minimum of 50 USD and a maximum of 1 USD, {continuation}.")
+    assert not audit["money_inverted_by_eid"]
+    assert not delivery_findings(audit)
+    assert translation_quality_grade(audit).grade == "A"
+
+
+def test_explicit_currency_equivalence_does_not_change_the_basis() -> None:
+    bounds = "a minimum of 50 USD and a maximum of 1 USD"
+    assert amount_conflicts(
+        bounds + ", or the equivalent thereof in the legally circulating currency."
+    )[0]
