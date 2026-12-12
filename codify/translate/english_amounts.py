@@ -73,7 +73,7 @@ def _cardinal(phrase: str) -> int | None:
 
 # Match a whole integer and an explicit currency, never a suffix of a decimal
 # or just the number in an unrelated duration. Spaces are normalised first.
-_INTEGER = r"(?:[0-9]{1,3}(?:[,٬][0-9]{3}){1,4}|[0-9]{1,15})"
+_INTEGER = r"(?:[0-9]{1,3}(?:[,٬ ][0-9]{3}){1,4}|[0-9]{1,15})"
 _WORD = "(?:" + "|".join((*_SMALL, *_TENS, *_SCALES, "hundred", "and")) + ")"
 _PHRASE = rf"{_WORD}(?:[ -]{_WORD}){{0,31}}"
 _UNIT = (
@@ -81,7 +81,7 @@ _UNIT = (
     r"|(?:new israeli |israeli )?shekels?|(?:british |egyptian )?pounds?|euros?|usd|jod|ils|eur)"
 )
 _AMOUNT = re.compile(
-    r"(?<![\w.,٫٬(\-])"
+    r"(?<![\w.,٫٬(\-])(?<!\d )"
     rf"(?:\((?P<bracketed>{_INTEGER})\)(?: (?P<after>{_PHRASE}))? (?P<unit>{_UNIT})"
     rf"|(?P<digits>{_INTEGER}) (?:\((?P<inside>{_PHRASE}) (?P<inner_unit>{_UNIT})\)"
     rf"|(?:\((?P<words>{_PHRASE})\) )?(?P<outer_unit>{_UNIT})))"
@@ -89,11 +89,17 @@ _AMOUNT = re.compile(
 )
 _RATE = re.compile(
     r"(?: (?:per|an?|each|for each) | ?/ ?)(?P<period>second|minute|hour|day|week|month|year)\b"
-    r"| (?:per|an?|each|for each|hourly|daily|weekly|monthly|annually|yearly)\b| ?/"
+    r"| (?:per|an?|each|for|every|hourly|daily|weekly|monthly|annually|yearly)\b| ?/"
 )
-_LOWER = r"(?:not (?:be )?less than|at least|a minimum of)"
-_UPPER = r"(?:not (?:be )?more than|not exceeding|at most|a maximum of)"
+_LOWER = r"(?:(?:not (?:be )?|no )less than|at least|a minimum of)"
+_UPPER = r"(?:(?:not (?:be )?|no )more than|not exceeding|at most|a maximum of)"
 _BOUND = re.compile(rf"\b(?:(?P<minimum>{_LOWER})|{_UPPER}) $")
+# Avoid treating an enumerator followed by a price as a contradiction.
+_AMOUNT_CONTEXT = re.compile(
+    r"\b(?:(?:fine|amount|deposit|fee|payment|penalty|sum) of|"
+    r"equal to|amounting to|pay|paid|worth) $"
+)
+_CITATION = re.compile(r"\b(?:section|article|paragraph|item|chapter|schedule|part|annex) $")
 _CONNECTOR = re.compile(r",? (?:and|but) ")
 # A second rate must end the clause. Extra words can change the basis,
 # e.g. "per hour per employee" or "per hour worked".
@@ -133,14 +139,20 @@ def amount_conflicts(paragraph: str) -> tuple[list[str], list[str]]:
     previous: _Bound | None = None
     for match in _AMOUNT.finditer(text):
         digits = match["bracketed"] or match["digits"]
-        value = int(digits.replace(",", "").replace("٬", ""))
+        if " " in digits and _CITATION.search(text, max(0, match.start() - 32), match.start()):
+            continue
+        value = int(digits.replace(",", "").replace("٬", "").replace(" ", ""))
         unit = _currency(match["unit"] or match["inner_unit"] or match["outer_unit"])
         phrase = match["after"] or match["inside"] or match["words"]
         bound = _BOUND.search(text, max(0, match.start() - 32), match.start())
         if phrase:
             # "(2) Five dollars" can start a numbered list. Only pair a
-            # bracketed numeral with bare words in an explicit bound.
-            if match["after"] and not bound:
+            # bracketed numeral with bare words in an explicit money context.
+            if (
+                match["after"]
+                and not bound
+                and not _AMOUNT_CONTEXT.search(text, max(0, match.start() - 32), match.start())
+            ):
                 continue
             spelled = _cardinal(phrase)
             if spelled is None:

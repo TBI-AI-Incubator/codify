@@ -203,3 +203,22 @@ def test_compound_rate_does_not_hide_an_explicit_digit_word_conflict() -> None:
     )
     assert not inverted
     assert conflicts == ["10 (eleven euros)"]
+
+
+@pytest.mark.parametrize("separator", [" ", "\u00a0", "\u202f"])
+def test_spaced_thousands_are_never_read_as_an_isolated_suffix(separator: str) -> None:
+    text = f"1{separator}200 (one thousand two hundred euros)"
+    assert amount_conflicts(text) == ([], [])
+    assert amount_conflicts("No less than " + text + " and no more than 300 euros.")[0]
+    assert amount_conflicts("20 45 (forty euros)") == ([], [])
+
+
+@pytest.mark.parametrize("basis", ["for every day", "for a child", "every month"])
+def test_different_bases_on_the_second_amount_are_ambiguous(basis: str) -> None:
+    assert amount_conflicts(f"At least 20 euros and at most 15 euros {basis}.") == ([], [])
+
+
+def test_bracketed_number_with_an_explicit_amount_context_is_not_a_list_marker() -> None:
+    assert amount_conflicts("A fine of (610) sixteen euros.") == ([], ["(610) sixteen euros"])
+    assert amount_conflicts("(610) Sixteen euros.") == ([], [])
+    assert amount_conflicts("Article 2 100 (one hundred euros)") == ([], [])
