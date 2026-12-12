@@ -315,3 +315,22 @@ def test_text_cannot_silently_ship_partial_content(xml: str) -> None:
     raw, txt = _packaged_pair(xml)
     assert raw == xml.encode()
     assert "unavailable" in txt and "internal" not in txt and "partial" not in txt
+
+
+def test_adjacent_contents_entries_keep_their_boundaries_and_inline_spacing() -> None:
+    xml = (
+        "<akn>Contents<toc><tocItem>I General</tocItem>"
+        "<tocItem>II <ref>Scope</ref>.</tocItem></toc>Start</akn>"
+    )
+    assert _packaged_pair(xml)[1] == "Contents\nI General\nII Scope.\nStart"
+
+
+@pytest.mark.parametrize("text", ["Research & Development", "A < B", "A < B\nC & D", "Rate <5%"])
+def test_legacy_literal_text_is_not_parsed_as_markup(text: str) -> None:
+    assert _packaged_pair(text)[1] == text
+
+
+@pytest.mark.parametrize("text", ["Intro <meta>internal", "Title & <x:meta>internal</x:meta>"])
+def test_literal_fallback_cannot_expose_malformed_metadata(text: str) -> None:
+    txt = _packaged_pair(text)[1]
+    assert "unavailable" in txt and "internal" not in txt

@@ -18,6 +18,9 @@ from codify.akn.vocabulary import PROSE_ELEMENTS, PROVISION_ELEMENTS, is_lifted_
 
 # Preserve non-breaking spaces and bidi controls. XML indentation is not layout.
 _XML_SPACE = re.compile(r"[ \t\r\n]+")
+# A literal comparison ("A < B", "rate <5%") cannot open an XML tag.
+# Treat names, declarations, closing tags and processing instructions as XML.
+_XML_OPENER = re.compile(r"<(?:[!?/:]|[^\W\d])")
 _BLOCKS = (
     PROVISION_ELEMENTS
     | PROSE_ELEMENTS
@@ -44,6 +47,8 @@ _BLOCKS = (
         "signature",
         "subheading",
         "table",
+        "toc",
+        "tocItem",
         "wrapUp",
     }
 )
@@ -125,7 +130,10 @@ def _plain_text(akn_xml: str) -> str:
     try:
         root = parse_xml(akn_xml)
     except etree.XMLSyntaxError:
-        # Legacy exports can be plain text or a sequence of XML fragments.
+        # Keep literal legacy prose, including unescaped ampersands and line breaks.
+        if not _XML_OPENER.search(akn_xml):
+            return akn_xml
+        # Legacy exports can also be a sequence of XML fragments.
         # A regex strip could expose metadata or silently drop part of a clause.
         try:
             root = parse_xml(f"<fragment>{akn_xml}</fragment>")
