@@ -114,7 +114,16 @@ def _lines(root: etree._Element) -> list[str]:
         if el.text:
             inline.append(el.text)
         for child in el:
-            visit(child)
+            # FORMEX wraps an inline note in paragraphs. Their boundaries
+            # separate words inside the note, not lines in the sentence.
+            if (
+                local_name(child.tag) == "authorialNote"
+                and not is_lifted_note(child)
+                and child.find("{*}p") is not None
+            ):
+                inline.append(" ".join(_lines(child)))
+            else:
+                visit(child)
             if child.tail:
                 inline.append(child.tail)
         if block:

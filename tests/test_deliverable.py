@@ -334,3 +334,23 @@ def test_legacy_literal_text_is_not_parsed_as_markup(text: str) -> None:
 def test_literal_fallback_cannot_expose_malformed_metadata(text: str) -> None:
     txt = _packaged_pair(text)[1]
     assert "unavailable" in txt and "internal" not in txt
+
+
+def test_inline_note_paragraphs_remain_in_the_sentence() -> None:
+    xml = (
+        '<akn xmlns="http://docs.oasis-open.org/legaldocml/ns/akn/3.0">'
+        "<p>Recital (<authorialNote><p>see <ref>OJ L 1</ref></p></authorialNote>) applies.</p>"
+        "<p>Note (<authorialNote><p>one</p><p>two</p></authorialNote>).</p>"
+        "<p>Text<authorialNote> in prose </authorialNote>continues.</p></akn>"
+    )
+    raw, txt = _packaged_pair(xml)
+    assert raw == xml.encode()
+    assert txt == "Recital (see OJ L 1) applies.\nNote (one two).\nText in prose continues."
+
+
+def test_fragment_fallback_keeps_lifted_notes_separate_and_other_notes_inline() -> None:
+    xml = (
+        "<p>First (<authorialNote><p>in prose</p></authorialNote>).</p>"
+        '<p>Second.<authorialNote placement="bottom"><p>Footnote.</p></authorialNote>Tail.</p>'
+    )
+    assert _packaged_pair(xml)[1] == "First (in prose).\nSecond.\nFootnote.\nTail."
