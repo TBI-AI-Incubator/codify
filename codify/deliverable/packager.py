@@ -47,7 +47,6 @@ _BLOCKS = (
         "preamble",
         "preface",
         "recital",
-        "signature",
         "subheading",
         "table",
         "toc",
@@ -129,6 +128,7 @@ def _lines(root: etree._Element, *, inside_note: bool = False) -> list[str]:
                 # back through the surrounding paragraph's space folding.
                 and child.find(".//{*}tr") is None
                 and child.find(".//{*}foreign") is None
+                and child.find(".//{*}authorialNote[@placement='bottom']") is None
             ):
                 inline.append(" ".join(_lines(child, inside_note=True)))
             else:

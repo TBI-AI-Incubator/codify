@@ -382,3 +382,17 @@ def test_table_inside_a_paragraph_wrapped_note_keeps_rows_and_empty_cells() -> N
         "</table><p>per day</p></authorialNote>below.</p>"
     )
     assert _packaged_pair(xml)[1] == "See\nRates\nA\tB\tC\n1\t\t5\nper day\nbelow."
+
+
+def test_in_sentence_signatures_keep_their_punctuation() -> None:
+    xml = "<conclusions><p>Signed by <signature>J. Doe</signature>, President.</p></conclusions>"
+    assert _packaged_pair(xml)[1] == "Signed by J. Doe, President."
+
+
+def test_lifted_note_nested_in_an_inline_note_retains_its_boundaries() -> None:
+    xml = (
+        "<p>Intro<authorialNote><p>First"
+        '<authorialNote placement="bottom"><p>Source</p></authorialNote>'
+        "Second</p></authorialNote>End</p>"
+    )
+    assert _packaged_pair(xml)[1] == "Intro\nFirst\nSource\nSecond\nEnd"
