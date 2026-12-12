@@ -14,7 +14,7 @@ import structlog
 from lxml import etree
 
 from codify.akn import AKN_NS
-from codify.akn.vocabulary import provision_text
+from codify.akn.vocabulary import PROVISION_ELEMENTS, is_lifted_note, local_name, provision_text
 from codify.lang import to_iso639_3
 from codify.pipeline.enrich.arabic_normalise import fold_arabic_for_match
 from codify.pipeline.enrich.validator import check_missing_container_titles
@@ -313,7 +313,26 @@ def _target_paragraphs_by_owning_eid(akn_xml: str) -> dict[str, list[str]]:
         if owner is None:
             if p.getparent().tag == main_tag:
                 owner = p.get("eId")  # A bare annex paragraph is its own unit.
-            elif next(p.iterancestors(f"{{{AKN_NS}}}table"), None) is None:
+            elif (table := next(p.iterancestors(f"{{{AKN_NS}}}table"), None)) is not None:
+                # Inline markup can exclude a cell from writable translation
+                # slots. Its visible text still needs an independent audit.
+                if any(is_lifted_note(a) for a in p.iterancestors()):
+                    continue
+                if local_name(p.getparent().tag) not in {"th", "td"}:
+                    continue
+                owner = next(
+                    (
+                        a.get("eId")
+                        for a in table.iterancestors()
+                        if a.get("eId")
+                        and (
+                            local_name(a.tag) in PROVISION_ELEMENTS
+                            or local_name(a.tag) == "attachment"
+                        )
+                    ),
+                    table.get("eId") or p.get("eId"),
+                )
+            else:
                 owner = _owning_eid(p.get("eId") or "")  # Legacy direct body paragraphs.
         if owner:
             buckets.setdefault(owner, []).append(provision_text(p))

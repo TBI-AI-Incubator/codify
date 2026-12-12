@@ -103,6 +103,9 @@ _CITATION = re.compile(r"\b(?:section|article|paragraph|item|chapter|schedule|pa
 _CONNECTOR = re.compile(r",? (?:and|but) ")
 # A second rate must end the clause. Extra words can change the basis,
 # e.g. "per hour per employee" or "per hour worked".
+# Without a clause boundary the second amount may be a partial
+# amount ("and fifty cents") or have a different basis ("each day").
+_BOUND_END = re.compile(r"(?:[.,;:!?)](?: |$)| or (?:its |the )?equivalent\b|$)")
 _RATE_END = re.compile(r"(?:[.;:!?)](?: |$)|$)")
 
 # Leave unqualified dollars and dinars distinct from specific currencies.
@@ -176,7 +179,7 @@ def amount_conflicts(paragraph: str) -> tuple[list[str], list[str]]:
             and current.minimum != previous.minimum
             and current.unit == previous.unit
             and _CONNECTOR.fullmatch(text, previous.end, current.start)
-            and (rate is None or _RATE_END.match(text, current.end))
+            and (_BOUND_END if rate is None else _RATE_END).match(text, current.end)
         ):
             minimum, maximum = (current, previous) if current.minimum else (previous, current)
             if minimum.value > maximum.value:

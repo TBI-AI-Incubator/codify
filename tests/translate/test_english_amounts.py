@@ -222,3 +222,25 @@ def test_bracketed_number_with_an_explicit_amount_context_is_not_a_list_marker()
     assert amount_conflicts("A fine of (610) sixteen euros.") == ([], ["(610) sixteen euros"])
     assert amount_conflicts("(610) Sixteen euros.") == ([], [])
     assert amount_conflicts("Article 2 100 (one hundred euros)") == ([], [])
+
+
+def test_read_only_inline_table_cell_still_has_an_amount_audit() -> None:
+    xml = (
+        f'<akomaNtoso xmlns="{AKN_NS}"><act><body>'
+        '<article eId="art_2"><content><table eId="art_2__tbl"><tr>'
+        "<td><p>At least <b>80</b> euros and at most 15 euros.</p></td>"
+        "<td><p>At least <b>80</b> euros</p></td><td><p>and at most 15 euros.</p></td>"
+        "</tr></table></content></article></body></act></akomaNtoso>"
+    )
+    audit = audit_translation("source", "target", {}, translated_akn_xml=xml, target_language="eng")
+    assert audit["money_inverted_by_eid"] == {"art_2": ["at least 80 euros and at most 15 euros"]}
+
+
+@pytest.mark.parametrize("end", ["and fifty cents", "in any year", "times the number of employees"])
+def test_incomplete_second_amount_is_not_an_inversion(end: str) -> None:
+    assert amount_conflicts(f"At least 25 euros and at most 5 euros {end}.") == ([], [])
+
+
+def test_equivalent_currency_qualifier_does_not_hide_inversion() -> None:
+    bounds = "at least 23 euros and at most 12 euros"
+    assert amount_conflicts(bounds + " or its equivalent in local currency.") == ([bounds], [])
