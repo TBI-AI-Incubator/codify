@@ -327,3 +327,31 @@ def test_inline_note_table_keeps_amount_ranges_local_to_cells(wrap: bool) -> Non
     assert translation_quality_grade(separate).grade == "A"
     assert _audit(note("Rate", inverted))["money_inverted_by_eid"]
     assert _audit(note("Rate", "Amount") + inverted)["money_inverted_by_eid"]
+
+
+def test_inline_note_paragraph_inherits_its_host_for_contradictions() -> None:
+    audit = _audit("<authorialNote><p>At least 80 euros and at most 15 euros.</p></authorialNote>")
+    assert audit["money_inverted_by_eid"] == {
+        "art_9__para_2": ["at least 80 euros and at most 15 euros"]
+    }
+
+
+def test_inline_note_table_still_counts_once_in_the_host_manifest() -> None:
+    audit = _audit(
+        "<authorialNote><table><tr><td><p>At least 80 euros </p></td>"
+        "<td><p>and at most 15 euros.</p></td></tr></table></authorialNote>",
+        source_money_surfaces_by_eid={"art_9__para_2": ["80", "15"]},
+    )
+    assert not audit["money_missing_by_eid"] and not audit["money_duplicated_by_eid"]
+    assert not audit["money_inverted_by_eid"]
+
+
+def test_non_prose_xml_nodes_are_ignored_but_their_tails_survive() -> None:
+    markup = "<!-- 610 (sixteen euros) --><?note 610 (sixteen euros)?>"
+    assert not _audit("Fee is 50 euros." + markup)["money_word_conflicts_by_eid"]
+    assert _audit("Fee is " + markup + "610 (sixteen euros).")["money_word_conflicts_by_eid"]
+
+
+def test_enclosing_parenthesis_is_distinct_from_a_list_marker() -> None:
+    assert amount_conflicts("Fee (610 (sixteen euros)).")[1] == ["610 (sixteen euros)"]
+    assert not amount_conflicts("(1) sixteen euros.")[1]

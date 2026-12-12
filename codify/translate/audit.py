@@ -14,7 +14,7 @@ import structlog
 from lxml import etree
 
 from codify.akn import AKN_NS
-from codify.akn.vocabulary import PROVISION_ELEMENTS, is_lifted_note, local_name
+from codify.akn.vocabulary import PROVISION_ELEMENTS, is_lifted_note, local_name, provision_text
 from codify.lang import to_iso639_3
 from codify.pipeline.enrich.arabic_normalise import fold_arabic_for_match
 from codify.pipeline.enrich.validator import check_missing_container_titles
@@ -303,7 +303,7 @@ def _amount_parts(element: etree._Element) -> list[str]:
     """Keep inline text together but never construct a range across a block."""
     parts = [element.text or ""]
     for child in element:
-        if not is_lifted_note(child):
+        if isinstance(child.tag, str) and not is_lifted_note(child):
             if local_name(child.tag) in {"table", "p"}:
                 # Nested paragraphs and cells have their own pass below.
                 parts.append("")
@@ -328,6 +328,7 @@ def _target_paragraphs_by_owning_eid(akn_xml: str) -> _AmountParagraphs:
     body_tag = f"{{{AKN_NS}}}body"
     main_tag = f"{{{AKN_NS}}}mainBody"
     tags = [f"{{{AKN_NS}}}{name}" for name in ("p", "td", "th")]
+    readable_owners: dict[etree._Element, str] = {}
     for p in root.iter(*tags):
         if next(p.iterancestors(body_tag, main_tag), None) is None:
             continue
@@ -340,6 +341,12 @@ def _target_paragraphs_by_owning_eid(akn_xml: str) -> _AmountParagraphs:
         if owner is None:
             if p.getparent().tag == main_tag:
                 owner = p.get("eId")  # A bare annex paragraph is its own unit.
+            elif host := next(
+                (readable_owners[a] for a in p.iterancestors() if a in readable_owners), None
+            ):
+                # Inline notes may contain paragraphs without identifiers.
+                owner = host
+                writable = False
             elif (table := next(p.iterancestors(f"{{{AKN_NS}}}table"), None)) is not None:
                 writable = False
                 # Inline markup can exclude a cell from writable translation
@@ -364,10 +371,12 @@ def _target_paragraphs_by_owning_eid(akn_xml: str) -> _AmountParagraphs:
             else:
                 owner = _owning_eid(p.get("eId") or "")  # Legacy direct body paragraphs.
         if owner:
+            readable_owners[p] = owner
             parts = [part for part in _amount_parts(p) if part.strip()]
             buckets.readable.setdefault(owner, []).extend(parts)
             if writable:
-                buckets.writable.setdefault(owner, []).extend(parts)
+                # Match the source manifest's projection, including inline notes.
+                buckets.writable.setdefault(owner, []).append(provision_text(p))
     return buckets
 
 
