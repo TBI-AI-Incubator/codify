@@ -354,3 +354,12 @@ def test_fragment_fallback_keeps_lifted_notes_separate_and_other_notes_inline() 
         '<p>Second.<authorialNote placement="bottom"><p>Footnote.</p></authorialNote>Tail.</p>'
     )
     assert _packaged_pair(xml)[1] == "First (in prose).\nSecond.\nFootnote.\nTail."
+
+
+def test_inline_note_retains_spaces_on_either_side_of_a_paragraph() -> None:
+    xml = (
+        "<p>Text<authorialNote><p> in prose </p></authorialNote>continues.</p>"
+        "<p>A<authorialNote><p><i> first</i></p><p>second </p></authorialNote>B.</p>"
+        "<p>Text (<authorialNote>\n  <p>one</p>\n  <p>two</p>\n</authorialNote>).</p>"
+    )
+    assert _packaged_pair(xml)[1] == "Text in prose continues.\nA first second B.\nText (one two)."

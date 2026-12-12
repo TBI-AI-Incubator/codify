@@ -80,15 +80,17 @@ def _slug(frbr_work_uri: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", body.lower()).strip("-")
 
 
-def _lines(root: etree._Element) -> list[str]:
+def _lines(root: etree._Element, *, inside_note: bool = False) -> list[str]:
     """Flush a line at a block boundary, never just because inline markup ends."""
     lines: list[str] = []
     inline: list[str] = []
 
     def flush() -> None:
-        line = _XML_SPACE.sub(" ", "".join(inline)).strip(" ")
-        if line:
-            lines.append(line)
+        line = _XML_SPACE.sub(" ", "".join(inline))
+        if line.strip(" "):
+            # Keep the outer word separators until the hosting sentence
+            # flushes. Standalone indentation between blocks is not prose.
+            lines.append(line if inside_note else line.strip(" "))
         inline.clear()
 
     def visit(el: etree._Element) -> None:
@@ -121,7 +123,7 @@ def _lines(root: etree._Element) -> list[str]:
                 and not is_lifted_note(child)
                 and child.find("{*}p") is not None
             ):
-                inline.append(" ".join(_lines(child)))
+                inline.append(" ".join(_lines(child, inside_note=True)))
             else:
                 visit(child)
             if child.tail:
