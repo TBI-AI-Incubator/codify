@@ -78,7 +78,8 @@ _WORD = "(?:" + "|".join((*_SMALL, *_TENS, *_SCALES, "hundred", "and")) + ")"
 _PHRASE = rf"{_WORD}(?:[ -]{_WORD}){{0,31}}"
 _UNIT = (
     r"(?:(?:us |u\.s\. |american )?dollars?|(?:jordanian |iraqi |kuwaiti )?dinars?"
-    r"|(?:new israeli |israeli )?shekels?|(?:british |egyptian )?pounds?|euros?|usd|jod|ils|eur)"
+    r"|(?:(?:new israeli |israeli new |israeli )?shekels?|nis)"
+    r"|(?:british |egyptian )?pounds?|euros?|usd|jod|ils|eur)"
 )
 _AMOUNT = re.compile(
     r"(?<![\w.,٫٬(\-])(?<!\d )"
@@ -105,7 +106,9 @@ _CONNECTOR = re.compile(r",? (?:and|but) ")
 # e.g. "per hour per employee" or "per hour worked".
 # Without a clause boundary the second amount may be a partial
 # amount ("and fifty cents") or have a different basis ("each day").
-_BOUND_END = re.compile(r"(?:[.,;:!?)](?: |$)| or (?:its |the )?equivalent\b|$)")
+_BOUND_END = re.compile(
+    r"(?:[.;:!?)](?: |$)|, (?!per |for |each |every |a |an )| or (?:its |the )?equivalent\b|$)"
+)
 _RATE_END = re.compile(r"(?:[.;:!?)](?: |$)|$)")
 
 # Leave unqualified dollars and dinars distinct from specific currencies.
@@ -115,11 +118,14 @@ _ALIASES = {
     "american dollar": "usd",
     "jordanian dinar": "jod",
     "new israeli shekel": "ils",
+    "israeli new shekel": "ils",
     "euro": "eur",
 }
 
 
 def _currency(name: str) -> str:
+    if name == "nis":
+        return "ils"
     if name == "ils":
         return name
     singular = name.removesuffix("s")

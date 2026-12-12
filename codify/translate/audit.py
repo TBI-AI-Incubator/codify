@@ -314,6 +314,10 @@ def _target_paragraphs_by_owning_eid(akn_xml: str) -> _AmountParagraphs:
     for p in root.iter(f"{{{AKN_NS}}}p"):
         if next(p.iterancestors(body_tag, main_tag), None) is None:
             continue
+        # A lifted note can have its own paragraphs. Exclude those just
+        # as provision_text excludes the note from its host paragraph.
+        if any(is_lifted_note(a) for a in p.iterancestors()):
+            continue
         owner = owners.get(p)
         writable = True
         if owner is None:
@@ -323,8 +327,6 @@ def _target_paragraphs_by_owning_eid(akn_xml: str) -> _AmountParagraphs:
                 writable = False
                 # Inline markup can exclude a cell from writable translation
                 # slots. Its visible text still needs an independent audit.
-                if any(is_lifted_note(a) for a in p.iterancestors()):
-                    continue
                 if local_name(p.getparent().tag) not in {"th", "td"}:
                     continue
                 owner = next(

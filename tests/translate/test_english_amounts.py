@@ -268,3 +268,17 @@ def test_read_only_cell_cannot_duplicate_or_replace_a_manifest_slot(writable: st
     assert audit["money_inverted_by_eid"] == {
         "art_2": ["at least 18 dollars and at most 5 dollars"]
     }
+
+
+def test_lifted_note_paragraphs_are_not_the_body_of_a_translation() -> None:
+    audit = _audit(
+        'Fee.<authorialNote placement="bottom"><p eId="note_1__p_1">'
+        "At least 40 dollars and at most 15 dollars.</p></authorialNote>"
+    )
+    assert not audit["money_inverted_by_eid"]
+
+
+def test_currency_aliases_and_delayed_rate_qualifiers() -> None:
+    for unit in ("NIS", "Israeli new shekels", "new Israeli shekels"):
+        assert amount_conflicts(f"At least 20 {unit} and at most 5 ILS.")[0]
+    assert not amount_conflicts("A minimum of 50 USD and a maximum of 1 USD, per parcel.")[0]
