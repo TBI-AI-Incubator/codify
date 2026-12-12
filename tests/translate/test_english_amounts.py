@@ -70,6 +70,8 @@ def test_displaced_numbers_report_both_conflicts_and_the_range(clause: str) -> N
     [
         "Not less than 12 Jordanian dinars and not exceeding 3 Jordanian dinars",
         "At least 20 USD but at most 8 U.S. dollars",
+        "At least 24 euros per hour but at most 10 euros an hour",
+        "At least 24 euros/day but at most 10 euros a day",
         "At least 2٬325 euros, but at most 1 euro",
     ],
 )
@@ -85,6 +87,11 @@ def test_explicit_same_currency_bounds(clause: str) -> None:
         "Not less than six months and not exceeding 3 years",
         "Not less than 6 months and not exceeding 3 years",
         "Not less than 18 dollars and not exceeding 7 dollars per hour",
+        "Not less than 18 dollars and not exceeding 7 dollars an hour",
+        "Not less than 18 dollars and not exceeding 7 dollars a day",
+        "Not less than 18 dollars and not exceeding 7 dollars per parcel",
+        "Not less than 18 dollars a day and not exceeding 7 dollars",
+        "Not less than 18 dollars an hour and not exceeding 7 dollars a day",
         "Not less than 8 dollars per year and not more than 2 dollars per week",
         "Not less than 8 dollars and not more than 8 dollars",
         "Not less than 7 dinars. A second fee not exceeding 3 dinars.",
@@ -100,6 +107,15 @@ def test_explicit_same_currency_bounds(clause: str) -> None:
 )
 def test_do_not_infer_equivalence_or_pair_unrelated_amounts(clause: str) -> None:
     assert amount_conflicts(clause) == ([], [])
+
+
+@pytest.mark.parametrize("rate", [" per hour", " an hour", " a day", "/day", " per parcel"])
+def test_rate_does_not_hide_an_explicit_digit_word_conflict(rate: str) -> None:
+    audit = _audit(f"Charge of 610 (sixteen euros){rate}.")
+    assert translation_quality_grade(audit).grade == "C"
+    assert [(f.category, f.severity) for f in delivery_findings(audit)] == [
+        ("money_word_conflict", "review")
+    ]
 
 
 def test_never_join_adjacent_paragraphs_to_infer_a_range() -> None:

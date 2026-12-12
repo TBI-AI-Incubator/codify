@@ -84,7 +84,11 @@ _AMOUNT = re.compile(
     rf"(?:\((?P<bracketed>{_INTEGER})\)(?: (?P<after>{_PHRASE}))? (?P<unit>{_UNIT})"
     rf"|(?P<digits>{_INTEGER}) (?:\((?P<inside>{_PHRASE}) (?P<inner_unit>{_UNIT})\)"
     rf"|(?:\((?P<words>{_PHRASE})\) )?(?P<outer_unit>{_UNIT})))"
-    r"(?!\w| per |/)"
+    r"(?!\w)"
+)
+_RATE = re.compile(
+    r"(?: (?:per|an?|each|for each) | ?/ ?)(?P<period>second|minute|hour|day|week|month|year)\b"
+    r"| (?:per|an?|each|for each|hourly|daily|weekly|monthly|annually|yearly)\b| ?/"
 )
 _LOWER = r"(?:not (?:be )?less than|at least|a minimum of)"
 _UPPER = r"(?:not (?:be )?more than|not exceeding|at most|a maximum of)"
@@ -131,6 +135,15 @@ def amount_conflicts(paragraph: str) -> tuple[list[str], list[str]]:
                 continue
             if spelled != value:
                 mismatched.append(match[0])
+        # Rate qualifiers affect comparisons, never digit/word agreement.
+        # Only pair explicit matching periods. Other rates are ambiguous.
+        end_of_amount = match.end()
+        rate = _RATE.match(text, end_of_amount)
+        if rate:
+            if not rate["period"]:
+                continue
+            unit += "/" + rate["period"]
+            end_of_amount = rate.end()
         if lower:
             minimum, currency, start, end = lower
             if (
@@ -138,9 +151,9 @@ def amount_conflicts(paragraph: str) -> tuple[list[str], list[str]]:
                 and minimum > value
                 and _CONNECTOR.fullmatch(text, end, match.start())
             ):
-                inverted.append(text[start : match.end()])
+                inverted.append(text[start:end_of_amount])
         if bound and bound["minimum"]:
-            lower = (value, unit, bound.start(), match.end())
+            lower = (value, unit, bound.start(), end_of_amount)
         else:
             lower = None
     return inverted, mismatched
