@@ -306,3 +306,24 @@ def test_explicit_currency_equivalence_does_not_change_the_basis() -> None:
     assert amount_conflicts(
         bounds + ", or the equivalent thereof in the legally circulating currency."
     )[0]
+
+
+@pytest.mark.parametrize("wrap", [True, False])
+def test_inline_note_table_keeps_amount_ranges_local_to_cells(wrap: bool) -> None:
+    def cell(text: str) -> str:
+        return f"<td><p>{text}</p></td>" if wrap else f"<td>{text}</td>"
+
+    def note(first: str, second: str) -> str:
+        return (
+            "<authorialNote><table><tr>"
+            + cell(first)
+            + cell(second)
+            + "</tr></table></authorialNote>"
+        )
+
+    inverted = "At least 80 euros and at most 15 euros."
+    separate = _audit(note("At least 80 euros ", "and at most 15 euros."))
+    assert not separate["money_inverted_by_eid"]
+    assert translation_quality_grade(separate).grade == "A"
+    assert _audit(note("Rate", inverted))["money_inverted_by_eid"]
+    assert _audit(note("Rate", "Amount") + inverted)["money_inverted_by_eid"]
