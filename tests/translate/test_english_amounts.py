@@ -156,3 +156,50 @@ def test_missing_recall_evidence_differs_from_no_expected_slots() -> None:
     assert translation_quality_grade(audit).grade == "A"
     audit["numeric_slot_recall"] = None
     assert translation_quality_grade(audit).grade == "ungraded"
+
+
+@pytest.mark.parametrize(
+    "clause",
+    [
+        "Not more than 2,000 euros and not less than 9,500 euros",
+        "At most 15 USD, but at least 17 US dollars",
+        "Not exceeding (8) euros a day and not less than (16) euros per day",
+    ],
+)
+def test_maximum_first_can_still_be_an_inverted_range(clause: str) -> None:
+    audit = _audit(clause + ".")
+    assert translation_quality_grade(audit).grade == "C"
+    assert audit["money_inverted_by_eid"] == {"art_9__para_2": [clause.lower()]}
+    assert [(f.category, f.severity) for f in delivery_findings(audit)] == [
+        ("money_inverted", "review")
+    ]
+
+
+@pytest.mark.parametrize(
+    "clause",
+    [
+        "Not more than 9,500 euros and not less than 2,000 euros",
+        "At most 2 euros and at most 14 euros",
+        "At least 14 euros and at least 2 euros",
+        "At most 2 euros and at least 14 dollars",
+        "At most 2 euros and a deposit of at least 14 euros",
+        "Deposit of 17٫00 (seventeen euros)",
+        "Deposit of 1٬017٫50 (one thousand and seventeen euros)",
+        "At least 24 euros per hour but at most 10 euros per hour per employee",
+        "At most 10 euros per hour per employee but at least 24 euros per hour",
+        "At most 10 euros per hour but at least 24 euros per hour worked",
+        "At most 10 euros per hour but at least 24 euros per hour/employee",
+    ],
+)
+def test_no_inference_from_same_roles_decimals_or_qualified_rates(clause: str) -> None:
+    audit = _audit(clause + ".")
+    assert translation_quality_grade(audit).grade == "A"
+    assert not delivery_findings(audit)
+
+
+def test_compound_rate_does_not_hide_an_explicit_digit_word_conflict() -> None:
+    inverted, conflicts = amount_conflicts(
+        "At least 24 euros per hour but at most 10 (eleven euros) per hour per employee"
+    )
+    assert not inverted
+    assert conflicts == ["10 (eleven euros)"]

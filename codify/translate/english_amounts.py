@@ -7,6 +7,7 @@ cannot tell us which amount, if either, agrees with the original.
 from __future__ import annotations
 
 import re
+from typing import NamedTuple
 
 _SMALL = {
     word: n
@@ -80,7 +81,7 @@ _UNIT = (
     r"|(?:new israeli |israeli )?shekels?|(?:british |egyptian )?pounds?|euros?|usd|jod|ils|eur)"
 )
 _AMOUNT = re.compile(
-    r"(?<![\w.,٬(\-])"
+    r"(?<![\w.,٫٬(\-])"
     rf"(?:\((?P<bracketed>{_INTEGER})\)(?: (?P<after>{_PHRASE}))? (?P<unit>{_UNIT})"
     rf"|(?P<digits>{_INTEGER}) (?:\((?P<inside>{_PHRASE}) (?P<inner_unit>{_UNIT})\)"
     rf"|(?:\((?P<words>{_PHRASE})\) )?(?P<outer_unit>{_UNIT})))"
@@ -93,7 +94,10 @@ _RATE = re.compile(
 _LOWER = r"(?:not (?:be )?less than|at least|a minimum of)"
 _UPPER = r"(?:not (?:be )?more than|not exceeding|at most|a maximum of)"
 _BOUND = re.compile(rf"\b(?:(?P<minimum>{_LOWER})|{_UPPER}) $")
-_CONNECTOR = re.compile(rf",? (?:and|but) {_UPPER} ")
+_CONNECTOR = re.compile(r",? (?:and|but) ")
+# A second rate must end the clause. Extra words can change the basis,
+# e.g. "per hour per employee" or "per hour worked".
+_RATE_END = re.compile(r"(?:[.;:!?)](?: |$)|$)")
 
 # Leave unqualified dollars and dinars distinct from specific currencies.
 _ALIASES = {
@@ -113,12 +117,20 @@ def _currency(name: str) -> str:
     return _ALIASES.get(singular, singular)
 
 
+class _Bound(NamedTuple):
+    minimum: bool
+    value: int
+    unit: str
+    start: int
+    end: int
+
+
 def amount_conflicts(paragraph: str) -> tuple[list[str], list[str]]:
     """Return inverted ranges and numeral/word conflicts in one paragraph."""
     text = " ".join(paragraph.lower().split())
     inverted: list[str] = []
     mismatched: list[str] = []
-    lower: tuple[int, str, int, int] | None = None
+    previous: _Bound | None = None
     for match in _AMOUNT.finditer(text):
         digits = match["bracketed"] or match["digits"]
         value = int(digits.replace(",", "").replace("٬", ""))
@@ -135,6 +147,8 @@ def amount_conflicts(paragraph: str) -> tuple[list[str], list[str]]:
                 continue
             if spelled != value:
                 mismatched.append(match[0])
+        if not bound:
+            continue
         # Rate qualifiers affect comparisons, never digit/word agreement.
         # Only pair explicit matching periods. Other rates are ambiguous.
         end_of_amount = match.end()
@@ -144,16 +158,16 @@ def amount_conflicts(paragraph: str) -> tuple[list[str], list[str]]:
                 continue
             unit += "/" + rate["period"]
             end_of_amount = rate.end()
-        if lower:
-            minimum, currency, start, end = lower
-            if (
-                currency == unit
-                and minimum > value
-                and _CONNECTOR.fullmatch(text, end, match.start())
-            ):
-                inverted.append(text[start:end_of_amount])
-        if bound and bound["minimum"]:
-            lower = (value, unit, bound.start(), end_of_amount)
-        else:
-            lower = None
+        current = _Bound(bool(bound["minimum"]), value, unit, bound.start(), end_of_amount)
+        if (
+            previous
+            and current.minimum != previous.minimum
+            and current.unit == previous.unit
+            and _CONNECTOR.fullmatch(text, previous.end, current.start)
+            and (rate is None or _RATE_END.match(text, current.end))
+        ):
+            minimum, maximum = (current, previous) if current.minimum else (previous, current)
+            if minimum.value > maximum.value:
+                inverted.append(text[previous.start : current.end])
+        previous = current
     return inverted, mismatched
