@@ -240,3 +240,183 @@ def test_packager_excludes_blocking_from_body_but_names_it() -> None:
     # still named in the report + manifest
     assert "/akn/xz/act/2027/9" in report
     assert "blocking: 1" in report and "failed: 1" in report
+
+
+def _packaged_pair(xml: str) -> tuple[bytes, str]:
+    archive, _ = build_deliverable(
+        jurisdiction_code="xz",
+        source_language="ara",
+        target_languages=[],
+        laws=[LawArtifacts("/akn/xz/act/2030/4", akn_by_lang={"ara": xml})],
+        codify_version="test",
+    )
+    with zipfile.ZipFile(io.BytesIO(archive)) as z:
+        return z.read("akn/xz-act-2030-4.ara.xml"), z.read("txt/xz-act-2030-4.ara.txt").decode()
+
+
+def test_text_boundaries_keep_inline_punctuation_and_original_xml() -> None:
+    xml = """<akomaNtoso xmlns="http://docs.oasis-open.org/legaldocml/ns/akn/3.0">
+      <act><meta><proprietary><p>operator only</p></proprietary></meta>
+      <preface><p>Example &amp; schedule</p></preface>
+      <body><article><num>7.</num><heading>الشروط</heading>
+        <content><p>وفقاً ل<ref>لمادة</ref> (<b>٣</b>)، يحدّد المبلغ.</p>
+        <p>See <ref>8</ref>(2), <ref>9</ref> <ref>10</ref>.<br/>Next.</p></content>
+        <point><num>(a)</num><content><p>re<i>use</i><!-- hidden -->d.</p></content></point>
+      </article><article><num>8.</num><content><p>Last.</p></content></article></body>
+      <attachments><attachment><doc><meta><p>internal note</p></meta>
+        <mainBody><p>Annex</p></mainBody></doc></attachment></attachments>
+      </act></akomaNtoso>"""
+    raw, txt = _packaged_pair(xml)
+    assert raw == xml.encode()
+    assert txt.splitlines() == [
+        "Example & schedule",
+        "7.",
+        "الشروط",
+        "وفقاً للمادة (٣)، يحدّد المبلغ.",
+        "See 8(2), 9 10.",
+        "Next.",
+        "(a)",
+        "reused.",
+        "8.",
+        "Last.",
+        "Annex",
+    ]
+
+
+def test_text_retains_empty_table_fields_and_does_not_split_rows() -> None:
+    xml = """<akn><table>
+        <tr><th/><th><p>الحقل</p></th><th/><th>Rate</th></tr>
+        <tr><td>1</td><td><p>two</p><p>lines</p></td><td/><td>٣<b>٬</b>٢١٠</td></tr>
+        <tr><td><p>2</p></td><td>tail</td><td> </td><td/></tr>
+    </table></akn>"""
+    raw, txt = _packaged_pair(xml)
+    assert raw == xml.encode()
+    assert [row.split("\t") for row in txt.split("\n")] == [
+        ["", "الحقل", "", "Rate"],
+        ["1", "two / lines", "", "٣٬٢١٠"],
+        ["2", "tail", "", ""],
+    ]
+
+
+def test_text_handles_legacy_fragments_without_disclosing_metadata() -> None:
+    _, txt = _packaged_pair("<meta>internal</meta><p>\u200fA\u00a0B</p><p>C &amp; D</p>")
+    assert txt == "\u200fA\u00a0B\nC & D"
+    assert _packaged_pair("Only text")[1] == "Only text"
+
+
+@pytest.mark.parametrize(
+    "xml",
+    [
+        "<act><meta>internal</meta><p>partial</act>",
+        '<!DOCTYPE act [<!ENTITY x "internal">]><act><p>&x;</p></act>',
+    ],
+)
+def test_text_cannot_silently_ship_partial_content(xml: str) -> None:
+    raw, txt = _packaged_pair(xml)
+    assert raw == xml.encode()
+    assert "unavailable" in txt and "internal" not in txt and "partial" not in txt
+
+
+def test_adjacent_contents_entries_keep_their_boundaries_and_inline_spacing() -> None:
+    xml = (
+        "<akn>Contents<toc><tocItem>I General</tocItem>"
+        "<tocItem>II <ref>Scope</ref>.</tocItem></toc>Start</akn>"
+    )
+    assert _packaged_pair(xml)[1] == "Contents\nI General\nII Scope.\nStart"
+
+
+@pytest.mark.parametrize("text", ["Research & Development", "A < B", "A < B\nC & D", "Rate <5%"])
+def test_legacy_literal_text_is_not_parsed_as_markup(text: str) -> None:
+    assert _packaged_pair(text)[1] == text
+
+
+@pytest.mark.parametrize("text", ["Intro <meta>internal", "Title & <x:meta>internal</x:meta>"])
+def test_literal_fallback_cannot_expose_malformed_metadata(text: str) -> None:
+    txt = _packaged_pair(text)[1]
+    assert "unavailable" in txt and "internal" not in txt
+
+
+def test_inline_note_paragraphs_remain_in_the_sentence() -> None:
+    xml = (
+        '<akn xmlns="http://docs.oasis-open.org/legaldocml/ns/akn/3.0">'
+        "<p>Recital (<authorialNote><p>see <ref>OJ L 1</ref></p></authorialNote>) applies.</p>"
+        "<p>Note (<authorialNote><p>one</p><p>two</p></authorialNote>).</p>"
+        "<p>Text<authorialNote> in prose </authorialNote>continues.</p></akn>"
+    )
+    raw, txt = _packaged_pair(xml)
+    assert raw == xml.encode()
+    assert txt == "Recital (see OJ L 1) applies.\nNote (one two).\nText in prose continues."
+
+
+def test_fragment_fallback_keeps_lifted_notes_separate_and_other_notes_inline() -> None:
+    xml = (
+        "<p>First (<authorialNote><p>in prose</p></authorialNote>).</p>"
+        '<p>Second.<authorialNote placement="bottom"><p>Footnote.</p></authorialNote>Tail.</p>'
+    )
+    assert _packaged_pair(xml)[1] == "First (in prose).\nSecond.\nFootnote.\nTail."
+
+
+def test_inline_note_retains_spaces_on_either_side_of_a_paragraph() -> None:
+    xml = (
+        "<p>Text<authorialNote><p> in prose </p></authorialNote>continues.</p>"
+        "<p>A<authorialNote><p><i> first</i></p><p>second </p></authorialNote>B.</p>"
+        "<p>Text (<authorialNote>\n  <p>one</p>\n  <p>two</p>\n</authorialNote>).</p>"
+    )
+    assert _packaged_pair(xml)[1] == "Text in prose continues.\nA first second B.\nText (one two)."
+
+
+def test_foreign_blocks_and_their_html_paragraphs_stay_separate() -> None:
+    xml = (
+        '<content xmlns:h="http://www.w3.org/1999/xhtml">'
+        "Intro<foreign><h:div>Rate <h:i>A</h:i>.</h:div><h:div>Rate B.</h:div></foreign>"
+        "<foreign><h:span>Schedule</h:span></foreign>End</content>"
+    )
+    assert _packaged_pair(xml)[1] == "Intro\nRate A.\nRate B.\nSchedule\nEnd"
+
+
+def test_table_inside_a_paragraph_wrapped_note_keeps_rows_and_empty_cells() -> None:
+    xml = (
+        "<p>See<authorialNote><p>Rates</p><table>"
+        "<tr><th>A</th><th>B</th><th>C</th></tr>"
+        "<tr><td>1</td><td/><td>5</td></tr>"
+        "</table><p>per day</p></authorialNote>below.</p>"
+    )
+    assert _packaged_pair(xml)[1] == "See\nRates\nA\tB\tC\n1\t\t5\nper day\nbelow."
+
+
+def test_in_sentence_signatures_keep_their_punctuation() -> None:
+    xml = "<conclusions><p>Signed by <signature>J. Doe</signature>, President.</p></conclusions>"
+    assert _packaged_pair(xml)[1] == "Signed by J. Doe, President."
+
+
+def test_lifted_note_nested_in_an_inline_note_retains_its_boundaries() -> None:
+    xml = (
+        "<p>Intro<authorialNote><p>First"
+        '<authorialNote placement="bottom"><p>Source</p></authorialNote>'
+        "Second</p></authorialNote>End</p>"
+    )
+    assert _packaged_pair(xml)[1] == "Intro\nFirst\nSource\nSecond\nEnd"
+
+
+def test_note_with_explicit_break_and_list_is_not_folded_to_a_sentence() -> None:
+    xml = (
+        "<p>Start<authorialNote><p>Terms<br/>apply</p>"
+        "<blockList><item><p>One</p></item><item><p>Two</p></item></blockList>"
+        "</authorialNote>End</p>"
+    )
+    assert _packaged_pair(xml)[1] == "Start\nTerms\napply\nOne\nTwo\nEnd"
+
+
+def test_foreign_html_headings_keep_boundaries() -> None:
+    xml = '<foreign xmlns:h="http://www.w3.org/1999/xhtml"><h:h1>A</h:h1><h:h2>B</h:h2></foreign>'
+    assert _packaged_pair(xml)[1] == "A\nB"
+
+
+def test_html_block_boundaries_inside_foreign_content() -> None:
+    xml = (
+        '<foreign xmlns:h="http://www.w3.org/1999/xhtml">'
+        "<h:blockquote>Quoted</h:blockquote><h:dl>"
+        "<h:dt>Item <h:b>A</h:b></h:dt><h:dd>First amount</h:dd>"
+        "<h:dt>Item B</h:dt><h:dd>Second amount</h:dd></h:dl></foreign>"
+    )
+    assert _packaged_pair(xml)[1] == "Quoted\nItem A\nFirst amount\nItem B\nSecond amount"

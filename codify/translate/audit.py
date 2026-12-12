@@ -14,11 +14,12 @@ import structlog
 from lxml import etree
 
 from codify.akn import AKN_NS
-from codify.akn.vocabulary import provision_text
+from codify.akn.vocabulary import PROVISION_ELEMENTS, is_lifted_note, local_name, provision_text
 from codify.lang import to_iso639_3
 from codify.pipeline.enrich.arabic_normalise import fold_arabic_for_match
 from codify.pipeline.enrich.validator import check_missing_container_titles
 from codify.translate.anchors import body_paragraphs
+from codify.translate.english_amounts import amount_conflicts
 from codify.translate.translate_bodies import _UNTRANSLATED_MARKER
 
 _logger = structlog.get_logger()
@@ -293,30 +294,90 @@ def _owning_eid(p_eid: str) -> str:
     return _P_SUFFIX_RE.sub("", p_eid)
 
 
-def _target_text_by_owning_eid(akn_xml: str) -> dict[str, str]:
+class _AmountParagraphs(NamedTuple):
+    readable: dict[str, list[str]]
+    writable: dict[str, list[str]]
+
+
+def _amount_parts(element: etree._Element) -> list[str]:
+    """Keep inline text together but never construct a range across a block."""
+    parts = [element.text or ""]
+    for child in element:
+        if isinstance(child.tag, str) and not is_lifted_note(child):
+            if local_name(child.tag) in {"table", "p"}:
+                # Nested paragraphs and cells have their own pass below.
+                parts.append("")
+            else:
+                inline = _amount_parts(child)
+                parts[-1] += inline[0]
+                parts.extend(inline[1:])
+        parts[-1] += child.tail or ""
+    return parts
+
+
+def _target_paragraphs_by_owning_eid(akn_xml: str) -> _AmountParagraphs:
     """Group readable amounts by the translation unit that owns each paragraph."""
-    buckets: dict[str, list[str]] = {}
+    buckets = _AmountParagraphs({}, {})
     try:
         root = etree.fromstring(akn_xml.encode())
     except etree.XMLSyntaxError:
-        return {}
+        return buckets
     # A cell can have its own eId or none at all. The manifest belongs to
     # the provision or attachment whose translation block included the cell.
     owners = {p: eid for el in root.iter() if (eid := el.get("eId")) for p in body_paragraphs(el)}
     body_tag = f"{{{AKN_NS}}}body"
     main_tag = f"{{{AKN_NS}}}mainBody"
-    for p in root.iter(f"{{{AKN_NS}}}p"):
+    tags = [f"{{{AKN_NS}}}{name}" for name in ("p", "td", "th")]
+    readable_owners: dict[etree._Element, str] = {}
+    for p in root.iter(*tags):
         if next(p.iterancestors(body_tag, main_tag), None) is None:
             continue
+        # A lifted note can have its own paragraphs. Exclude those just
+        # as provision_text excludes the note from its host paragraph.
+        if any(is_lifted_note(a) for a in p.iterancestors()):
+            continue
         owner = owners.get(p)
+        writable = True
         if owner is None:
             if p.getparent().tag == main_tag:
                 owner = p.get("eId")  # A bare annex paragraph is its own unit.
-            elif next(p.iterancestors(f"{{{AKN_NS}}}table"), None) is None:
+            elif host := next(
+                (readable_owners[a] for a in p.iterancestors() if a in readable_owners), None
+            ):
+                # Inline notes may contain paragraphs without identifiers.
+                owner = host
+                writable = False
+            elif (table := next(p.iterancestors(f"{{{AKN_NS}}}table"), None)) is not None:
+                writable = False
+                # Inline markup can exclude a cell from writable translation
+                # slots. Its visible text still needs an independent audit.
+                if local_name(p.tag) == "p" and local_name(p.getparent().tag) not in {
+                    "th",
+                    "td",
+                }:
+                    continue
+                owner = next(
+                    (
+                        a.get("eId")
+                        for a in table.iterancestors()
+                        if a.get("eId")
+                        and (
+                            local_name(a.tag) in PROVISION_ELEMENTS
+                            or local_name(a.tag) == "attachment"
+                        )
+                    ),
+                    table.get("eId") or p.get("eId"),
+                )
+            else:
                 owner = _owning_eid(p.get("eId") or "")  # Legacy direct body paragraphs.
         if owner:
-            buckets.setdefault(owner, []).append(provision_text(p))
-    return {eid: " ".join(parts) for eid, parts in buckets.items()}
+            readable_owners[p] = owner
+            parts = [part for part in _amount_parts(p) if part.strip()]
+            buckets.readable.setdefault(owner, []).extend(parts)
+            if writable:
+                # Match the source manifest's projection, including inline notes.
+                buckets.writable.setdefault(owner, []).append(provision_text(p))
+    return buckets
 
 
 def _money_multiset_deltas(
@@ -586,12 +647,31 @@ def audit_translation(
     # `1,000 / 3,000` vs target `1,000 / 1,000` reports the dropped `3,000`.
     money_missing_by_eid: dict[str, list[str]] = {}
     money_duplicated_by_eid: dict[str, list[str]] = {}
-    if source_money_surfaces_by_eid:
+    money_inverted_by_eid: dict[str, list[str]] = {}
+    money_word_conflicts_by_eid: dict[str, list[str]] = {}
+    try:
+        english = to_iso639_3(target_language) == "eng"
+    except ValueError:
+        english = False
+    paragraphs = _AmountParagraphs({}, {})
+    if english or source_money_surfaces_by_eid:
         xml_for_money = translated_akn_xml if translated_akn_xml is not None else translated
-        target_text_by_eid = _target_text_by_owning_eid(xml_for_money)
+        paragraphs = _target_paragraphs_by_owning_eid(xml_for_money)
+    if source_money_surfaces_by_eid:
         money_missing_by_eid, money_duplicated_by_eid = _money_multiset_deltas(
-            source_money_surfaces_by_eid, target_text_by_eid
+            source_money_surfaces_by_eid,
+            {eid: " ".join(parts) for eid, parts in paragraphs.writable.items()},
         )
+    if english:
+        # A range cannot span unrelated paragraphs or table cells. Check even
+        # without a manifest: digit recall alone misses displaced amounts.
+        for eid, parts in paragraphs.readable.items():
+            for part in parts:
+                inverted, conflicts = amount_conflicts(part)
+                if inverted:
+                    money_inverted_by_eid.setdefault(eid, []).extend(inverted)
+                if conflicts:
+                    money_word_conflicts_by_eid.setdefault(eid, []).extend(conflicts)
 
     # A container without <heading> may be the source AKN's own gap, so
     # persist treats this as advisory: a warning and this key, not a block.
@@ -664,6 +744,9 @@ def audit_translation(
         # compare, so a dropped amount is caught when aggregate counts match.
         "money_missing_by_eid": money_missing_by_eid,
         "money_duplicated_by_eid": money_duplicated_by_eid,
+        "english_amounts_checked": english and bool(paragraphs.readable),
+        "money_inverted_by_eid": money_inverted_by_eid,
+        "money_word_conflicts_by_eid": money_word_conflicts_by_eid,
         # Containers with no descriptive heading (eid → container kind);
         # advisory in the persist step (warning, not a block). `_unparseable`
         # True means the check could not run on the translated XML.
