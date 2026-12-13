@@ -11,6 +11,8 @@ from __future__ import annotations
 import re
 import uuid
 from collections import defaultdict
+from collections.abc import Iterator
+from copy import deepcopy
 from datetime import date
 from typing import Literal, Union
 
@@ -997,15 +999,28 @@ def _build_section(
 
 # The row mapper indexes structural children. Loose blocks (and an attached
 # act's front and back matter) can have no row, even for the attachment itself.
-def _loose_blocks(attachment: etree._Element) -> list[etree._Element]:
-    return [
-        child
-        for doc in attachment
-        for part in doc
-        if _local_name(part) in {"preface", "preamble", "body", "mainBody", "conclusions"}
-        for child in part
-        if _local_name(child) in {"p", "table", "blockContainer"}
-    ]
+_LOOSE_BLOCKS = {"p", "table", "blockContainer"}
+
+
+def _attachment_nodes(attachment: etree._Element) -> Iterator[etree._Element]:
+    """Open front and back matter wrappers, leaving indexed body subtrees intact."""
+
+    def matter(parent: etree._Element) -> Iterator[etree._Element]:
+        for child in parent:
+            kind = _local_name(child)
+            if kind == "block" and child.get("name") == "translation-notes":
+                continue
+            if kind in _LOOSE_BLOCKS:
+                yield child
+            else:
+                yield from matter(child)
+
+    for doc in attachment:
+        for part in doc:
+            if _local_name(part) in {"preface", "preamble", "conclusions"}:
+                yield from matter(part)
+            elif _local_name(part) in {"body", "mainBody"}:
+                yield from part
 
 
 def _display_provision(
@@ -1033,8 +1048,14 @@ def _display_provision(
             ],
         )
     else:
+        # Exclude indexed descendants from the plain-text shadow and fallback too.
+        if any(c.get("eId") in persisted for c in el.iterdescendants()):
+            el = deepcopy(el)
+            for child in list(el.iterdescendants()):
+                if child.get("eId") in persisted:
+                    child.getparent().remove(child)
         try:
-            block = _walk_block(el, persisted, keep_unknown=True)
+            block = _walk_block(el, persisted, _QUOTED_BLOCK_TAGS, keep_unknown=True)
         except ValueError:
             # An uncitable nested table must not prevent reading the document.
             block = DocumentProvisionBlock(akn_eid=eid, akn_type=kind, intro=_walk_text_block(el))
@@ -1072,13 +1093,22 @@ def _merge_attachment_blocks(
     ordered: list[DocumentSection] = []
     for index, attachment in enumerate(attachments):
         eid = attachment.get("eId") or f"att_{index + 1}"
-        anonymous_collision = not attachment.get("eId") and eid in xml_index
-        section = None if anonymous_collision else existing.pop(eid, None)
-        blocks = [
+        section = existing.pop(eid, None)
+        if not attachment.get("eId") and eid in xml_index:
+            # The mapper's positional fallback can collide with a real source
+            # anchor. Keep its row and children, moving only the display anchor.
+            eid = display_id(eid)
+            if section is not None:
+                section.akn_eid = eid
+                section.num = _direct_child_text(attachment, "num")
+        nodes = list(_attachment_nodes(attachment))
+        blocks = {
             el
-            for el in _loose_blocks(attachment)
-            if el.get("eId") not in persisted and (_local_name(el) != "table" or el.get("eId"))
-        ]
+            for el in nodes
+            if _local_name(el) in _LOOSE_BLOCKS
+            and el.get("eId") not in persisted
+            and (_local_name(el) != "table" or el.get("eId"))
+        }
         if section is not None:
             section.position = body_end + index + 1
         if not blocks:
@@ -1086,8 +1116,6 @@ def _merge_attachment_blocks(
                 ordered.append(section)
             continue
         if section is None:
-            if not attachment.get("eId"):
-                eid = display_id(eid)
             section = DocumentSection(
                 id=uuid.uuid5(version_id, eid),
                 akn_eid=eid,
@@ -1098,23 +1126,17 @@ def _merge_attachment_blocks(
             )
         ordered.append(section)
         order: dict[str, int] = {}
-        loose = set(blocks)
+        loose: list[DocumentProvision] = []
         # Share one position among a direct child's descendants. The stable sort
         # keeps a split wrap-up after its children, as the mapper emitted it.
-        pos = 0
-        for doc in attachment:
-            for part in doc:
-                for node in part:
-                    pos += 1
-                    if node in loose:
-                        key = node.get("eId") or display_id(f"{eid}__display_{pos}")
-                        section.provisions.append(
-                            _display_provision(version_id, node, key, persisted)
-                        )
-                        order[key] = pos
-                    for sub in node.iter():
-                        if key := sub.get("eId"):
-                            order[key] = pos
+        for pos, node in enumerate(nodes, start=1):
+            if node in blocks:
+                key = node.get("eId") or display_id(f"{eid}__display_{pos}")
+                loose.append(_display_provision(version_id, node, key, persisted))
+                order[key] = pos
+            for sub in node.iter():
+                if key := sub.get("eId"):
+                    order[key] = pos
 
         def position(item: DocumentProvision | DocumentSection) -> int:
             key = item.akn_eid
@@ -1123,7 +1145,8 @@ def _merge_attachment_blocks(
 
         # The reader renders all provisions before all child sections. A run
         # after a section therefore needs a transparent container in that slot.
-        children = sorted([*section.provisions, *section.sections], key=position)
+        # Place each loose container before its separately indexed descendants.
+        children = sorted([*loose, *section.provisions, *section.sections], key=position)
         section.provisions = []
         section.sections = []
         target = section
@@ -1254,7 +1277,11 @@ async def get_version_document(
 
     if doc_root is not None:
         attachments = doc_root.findall(f"{{{AKN_NS}}}attachments/{{{AKN_NS}}}attachment")
-        if any(_loose_blocks(a) for a in attachments):
+        if any(
+            not a.get("eId")
+            or any(_local_name(node) in _LOOSE_BLOCKS for node in _attachment_nodes(a))
+            for a in attachments
+        ):
             await on_the_cpu_pool(
                 _merge_attachment_blocks,
                 version.id,

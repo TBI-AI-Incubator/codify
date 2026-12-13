@@ -245,8 +245,10 @@ def _emit_frontmatter(container: etree._Element, *, depth: int, out: list[str]) 
         if name == "p":
             text = _inline_text(child)
             if text:
-                out.append(f"{indent}{text}")
+                out.append(f"{indent}P {text}")
                 out.append("")
+        elif name == "blockContainer":
+            _emit_text_run(child, depth=depth, out=out)
         elif name == "table":
             # Recursing here would emit each cell as a line and lose the table.
             _emit_table(child, depth=depth, out=out)
@@ -324,6 +326,9 @@ def _emit_text_run(container: etree._Element, *, depth: int, out: list[str]) -> 
     """Emit `<p>` children of an intro/content/wrapUp wrapper at `depth*2`
     indent. Nested `<blockList>` recurses; unknown elements flatten to text."""
     indent = "  " * depth
+    # On the second pass an attachment's preface and conclusions are
+    # ordinary mainBody paragraphs. Keep their literal markers then too.
+    literal = _local(container) in ("blockContainer", "mainBody", "body")
     if _local(container) == "blockContainer":
         out.append(f"{indent}BLOCKS")
         depth += 1
@@ -345,7 +350,7 @@ def _emit_text_run(container: etree._Element, *, depth: int, out: list[str]) -> 
         if cname == "p":
             text = _inline_text(child)
             if text:
-                out.append(f"{indent}{text}")
+                out.append(f"{indent}P {text}" if literal else f"{indent}{text}")
                 out.append("")
         elif cname == "blockList":
             _emit_blocklist(child, depth=depth, out=out)
@@ -360,7 +365,7 @@ def _emit_text_run(container: etree._Element, *, depth: int, out: list[str]) -> 
         else:
             text = _inline_text(child)
             if text:
-                out.append(f"{indent}{text}")
+                out.append(f"{indent}P {text}" if literal else f"{indent}{text}")
                 out.append("")
 
 

@@ -102,3 +102,56 @@ async def test_display_group_cannot_mask_a_source_identifier() -> None:
     middle = plain.sections[2].sections[1]
     assert middle.akn_eid != middle.provisions[0].akn_eid
     assert middle.provisions[0].akn_eid == "rules__display_group_3"
+
+
+async def test_wrapped_front_and_back_matter_keeps_its_order() -> None:
+    xml = (
+        _XML.replace(
+            '<p eId="title">Rules for boats</p>',
+            '<longTitle><p eId="title">Rules for boats</p></longTitle>'
+            '<block name="translation-notes"><p>Private glossary</p></block>',
+        )
+        .replace(
+            '<p eId="purpose">For safe navigation</p>',
+            '<formula><p eId="purpose">For safe navigation</p></formula>'
+            '<recitals><recital><p eId="basis">By agreement</p></recital></recitals>',
+        )
+        .replace(
+            '<p eId="signature">Signed</p>', '<formula><p eId="signature">Signed</p></formula>'
+        )
+    )
+    plain, full = await _read(xml)
+    assert plain == full
+    rules = plain.sections[2]
+    assert [p.akn_eid for p in rules.provisions] == ["title", "purpose", "basis"]
+    assert [p.akn_eid for p in rules.sections[-1].provisions] == ["signature", "signatories"]
+    assert rules.sections[0].provisions[0].text == "Carry a chart"
+
+
+async def test_loose_block_does_not_repeat_indexed_containers() -> None:
+    xml = _XML.replace(
+        '</blockContainer>\n    <blockContainer eId="indexed">',
+        '<hcontainer eId="hours" name="hours"><content><p>Night</p></content></hcontainer>'
+        '<blockContainer eId="fee"><content><p>Extra charge</p></content></blockContainer>'
+        '</blockContainer>\n    <blockContainer eId="indexed">',
+    )
+    plain, full = await _read(xml)
+    assert plain == full
+    terms, hours, fee = plain.sections[3].provisions[2:5]
+    assert [p.text for p in (terms, hours, fee)] == ["a) After sunset", "Night", "Extra charge"]
+    assert "Night" not in terms.model_dump_json() and "Extra charge" not in terms.model_dump_json()
+
+
+async def test_anonymous_attachment_keeps_indexed_children_when_its_fallback_id_is_taken() -> None:
+    xml = _XML.replace('eId="main"', 'eId="att_2"').replace(
+        '<attachment eId="rules">', "<attachment>"
+    )
+    plain, full = await _read(xml)
+    assert plain == full
+    main, rates, rules, notes = plain.sections
+    assert main.akn_eid == "att_2"
+    assert rules.akn_eid != main.akn_eid
+    assert rules.title == "Rules"
+    assert rules.provisions[0].akn_eid == "title"
+    assert rules.sections[0].akn_eid == "first"
+    assert rules.sections[-1].provisions[0].akn_eid == "signature"

@@ -96,3 +96,33 @@ def test_editor_retains_latin_prefixes_and_joiners_in_arabic_cells() -> None:
     assert not errors
     tree = etree.fromstring(xml.encode())
     assert [p.text for p in tree.findall(".//{*}td/{*}p")] == ["N- رمز الشمال", "الفئة (هـ)"]
+
+
+def test_wrapped_attachment_paragraphs_stay_literal_on_reopen() -> None:
+    source = f"""<akomaNtoso xmlns="{_NS}"><act name="act">
+    <meta/><body><article><num>1</num><content><p>Adopted.</p></content></article></body>
+    <attachments><attachment><act name="act"><meta/>
+    <preface><longTitle><p>ARTICLE 1</p></longTitle></preface>
+    <preamble><recitals><recital><p>TABLE</p></recital></recitals></preamble>
+    <body><article><num>2</num><content><p>Scope.</p></content></article></body>
+    <conclusions><formula><p>SCHEDULE 4</p></formula>
+    <blockContainer><p>ARTICLE 3</p><table><tr><td><p>TABLE</p></td></tr></table>
+    <p>P End</p></blockContainer></conclusions>
+    </act></attachment></attachments></act></akomaNtoso>"""
+    for _ in range(2):
+        source, _, errors = bluebell_to_akn(akn_xml_to_bluebell(source), country="xa")
+        assert not errors
+        tree = etree.fromstring(source.encode())
+        assert len(tree.findall(".//{*}attachment")) == 1
+        assert [a.text for a in tree.findall(".//{*}attachment//{*}article/{*}num")] == ["2"]
+        assert [p.text for p in tree.findall(".//{*}attachment//{*}p")] == [
+            "ARTICLE 1",
+            "TABLE",
+            "Scope.",
+            "SCHEDULE 4",
+            "ARTICLE 3",
+            "TABLE",
+            "P End",
+        ]
+        assert [p.text for p in tree.findall(".//{*}blockContainer/{*}p")] == ["ARTICLE 3", "P End"]
+        assert [p.text for p in tree.findall(".//{*}td/{*}p")] == ["TABLE"]
