@@ -1,0 +1,154 @@
+"""Prose the structurer was given has to reach the document it writes.
+
+A body-fill that answers with part of a unit's text reports success: the unit is not
+empty, so neither recovery nor the verbatim fallback sees it. These tests pin the
+measurement, the per-unit re-fill it drives, and the document-level gate behind it.
+Synthetic jurisdiction throughout.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from codify.pipeline.enrich import structure as structure_mod
+from codify.pipeline.enrich.retention import missing_share
+from codify.pipeline.enrich.scaffold import BodyBlock
+
+COUNTRY = "xz"
+DOCTYPE = "act"
+
+
+_WORDS = (
+    "river harbour tariff vessel cargo pilot customs berth anchor quay crane depot ledger "
+    "permit inspector convoy beacon channel dredge levy freight manifest wharf"
+).split()
+
+
+def _para(tag: str) -> str:
+    """A paragraph sharing no five-word run with any other tag's."""
+    seed = sum(map(ord, tag))
+    words = " ".join(_WORDS[(seed * 7 + i * (seed % 5 + 1)) % len(_WORDS)] for i in range(10))
+    return f"Under clause {tag} the {words} binds each party."
+
+
+def _document(paragraphs: int) -> str:
+    out = []
+    for article in (1, 2):
+        out.append(f"Article {article}.")
+        out += [_para(f"{article}-{i}") for i in range(paragraphs)]
+    return "\n\n".join(out) + "\n"
+
+
+def test_a_carried_paragraph_counts_however_it_is_wrapped() -> None:
+    source = _para("a") + "\n\n" + _para("b")
+    assert missing_share(source, _para("a").replace(" that ", "\nthat ") + "\n" + _para("b")) == 0
+
+
+def test_a_dropped_paragraph_is_measured_by_its_words() -> None:
+    source = _para("a") + "\n\n" + _para("b")
+    assert missing_share(source, _para("a")) == pytest.approx(0.5)
+
+
+def test_short_lines_are_furniture_not_prose() -> None:
+    assert missing_share("Page 4\n\n" + _para("a"), _para("a")) == 0
+
+
+class _Dropping:
+    """Answers each window with every paragraph but the ones named."""
+
+    def __init__(self, text: str, drop: set[str], *, until: int = 10**6) -> None:
+        self.text, self.drop, self.until, self.calls = text, drop, until, 0
+
+    async def chat_schema(self, prompt, schema, system=None, model=None):  # type: ignore[no-untyped-def]
+        self.calls += 1
+        bodies = []
+        for eid in ("art_1", "art_2"):
+            if f'eId="{eid}"' not in prompt and f"{eid}" not in prompt:
+                continue
+            number = eid[-1]
+            lines = [
+                line
+                for line in self.text.split("\n\n")
+                if f"clause {number}-" in line
+                and not (self.calls <= self.until and any(d in line for d in self.drop))
+            ]
+            bodies.append(BodyBlock(eid=eid, lines=lines))
+        return schema(bodies=bodies)
+
+
+def _armed(monkeypatch: pytest.MonkeyPatch, limit: float = 0.025) -> None:
+    from codify.jurisdictions import load_config
+
+    config = load_config(COUNTRY)
+    assert config is not None
+    armed = config.model_copy(update={"max_text_loss": limit})
+    monkeypatch.setattr(structure_mod, "load_config", lambda country: armed)
+
+
+@pytest.mark.asyncio
+async def test_a_unit_missing_a_paragraph_is_filled_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    _armed(monkeypatch)
+    text = _document(3)
+    client = _Dropping(text, {"clause 1-1 "}, until=1)
+    out = await structure_mod.text_to_bluebell_scaffolded(
+        text, client=client, country=COUNTRY, doctype=DOCTYPE
+    )
+    assert "Under clause 1-1 " in out
+    assert client.calls > 1
+
+
+@pytest.mark.asyncio
+async def test_a_unit_the_model_keeps_shortening_is_copied_in(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _armed(monkeypatch)
+    text = _document(3)
+    traces: list = []
+    out = await structure_mod.text_to_bluebell_scaffolded(
+        text,
+        client=_Dropping(text, {"clause 1-1 "}),
+        country=COUNTRY,
+        doctype=DOCTYPE,
+        on_scan=traces.append,
+    )
+    assert "Under clause 1-1 " in out
+    assert "art_1" in traces[0].body_fill.verbatim
+
+
+@pytest.mark.asyncio
+async def test_loss_under_the_unit_limit_still_halts_the_document(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One paragraph in six per unit stays under the re-fill limit, so only the
+    document-level gate sees it."""
+    _armed(monkeypatch)
+    text = _document(6)
+    client = _Dropping(text, {"clause 1-0 ", "clause 2-0 "})
+    with pytest.raises(structure_mod.TextLossError):
+        await structure_mod.text_to_bluebell_scaffolded(
+            text, client=client, country=COUNTRY, doctype=DOCTYPE
+        )
+    traces: list = []
+    await structure_mod.text_to_bluebell_scaffolded(
+        text,
+        client=client,
+        country=COUNTRY,
+        doctype=DOCTYPE,
+        halt_policy="land",
+        on_scan=traces.append,
+    )
+    [halt] = [h for h in traces[0].halts if h.gate == "text_lost"]
+    assert halt.ratio and halt.ratio > 0.025
+
+
+@pytest.mark.asyncio
+async def test_off_where_no_limit_is_declared() -> None:
+    text = _document(6)
+    client = _Dropping(text, {"clause 1-0 ", "clause 2-0 "})
+    traces: list = []
+    out = await structure_mod.text_to_bluebell_scaffolded(
+        text, client=client, country=COUNTRY, doctype=DOCTYPE, on_scan=traces.append
+    )
+    assert "Under clause 1-0 " not in out
+    assert client.calls == 1
+    assert not traces[0].halts

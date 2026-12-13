@@ -32,6 +32,7 @@ from codify.pipeline.enrich.arabic_normalise import JOINER_STRIP_TABLE
 from codify.pipeline.enrich.container_coverage import container_coverage_probe
 from codify.pipeline.enrich.kinds import CONTAINER_KINDS, kind_to_kw
 from codify.pipeline.enrich.ocr import DEGRADED_MARKER_RE, UNREADABLE_REMARK
+from codify.pipeline.enrich.retention import missing_share
 from codify.pipeline.enrich.scaffold import (
     BodyBlock,
     BodyFillResponse,
@@ -159,9 +160,17 @@ _STRAY_PAREN_MADDA_RE = re.compile(
 )
 
 
+# A unit's body missing more of its own source than this is re-filled, then copied in.
+_UNIT_TEXT_LOSS = 0.2
+
 # Balanced markdown bold only, mirroring translate/write.py's sanitiser:
 # an unpaired `**` may be literal source content and is preserved.
 _MD_BOLD_RE = re.compile(r"\*\*(.+?)\*\*")
+# Emphasis wrapping a whole line, as a transcription marks a heading.
+_MD_LINE_EMPHASIS_RE = re.compile(r"(?m)^([^\S\n]*)(\*|__?)(?=\S)([^\n*_]*?\S)\2[^\S\n]*$")
+_HTML_LINE_EMPHASIS_RE = re.compile(
+    r"(?m)^([^\S\n]*)(?:<p\b[^>\n]*>)?<(u|b|i|em|strong)>([^\n<]*?)</\2>(?:</p>)?[^\S\n]*$"
+)
 
 
 def normalise_rtl_extract(text: str) -> str:
@@ -169,8 +178,11 @@ def normalise_rtl_extract(text: str) -> str:
     extraction leaves in the wrong logical order. Balanced markdown bold fences are
     unwrapped: `**` glued to a keyword (`# **مادة (٤٨)**`) defeats the anchor regex's
     column boundary. Unpaired `**` is left alone, being possibly literal source.
+    Italic or underline wrapping a whole line is unwrapped for the same reason.
     """
     text = _MD_BOLD_RE.sub(r"\1", text)
+    text = _MD_LINE_EMPHASIS_RE.sub(r"\1\3", text)
+    text = _HTML_LINE_EMPHASIS_RE.sub(r"\1\3", text)
     text = text.translate(_BIDI_CONTROLS)
     text = text.translate(JOINER_STRIP_TABLE)
     text = _EMPTY_PARENS_DIGIT_RE.sub(r"(\1)", text)
@@ -431,6 +443,18 @@ class SourceTruncationError(RuntimeError):
         self.listed = listed
         self.bodied = bodied
         self.ratio = ratio
+        self.threshold = threshold
+
+
+class TextLossError(RuntimeError):
+    """The structured document lacks more of the source's prose than the series allows."""
+
+    def __init__(self, *, share: float, threshold: float):
+        super().__init__(
+            f"text lost: {share:.1%} of the source's paragraph text is not in the "
+            f"structured document, against a {threshold:.1%} limit"
+        )
+        self.share = share
         self.threshold = threshold
 
 
@@ -991,6 +1015,22 @@ async def text_to_bluebell_scaffolded(
         # rest re-fill in progressively smaller windows.
         has_body_source = anchors_with_body_source(text, anchors)
         basic = basic_unit_kind(config, doctype)
+        loss_floor = config.max_text_loss if config is not None else 0.0
+        ordered = sorted(anchors, key=lambda a: a.char_offset)
+        source_of = {
+            a.akn_eid: text[
+                a.char_offset : ordered[i + 1].char_offset if i + 1 < len(ordered) else None
+            ]
+            for i, a in enumerate(ordered)
+        }
+
+        def lacking(eid: str) -> bool:
+            block = by_eid.get(eid, _EMPTY_BLOCK)
+            if not block.lines:
+                return True
+            written = "\n".join([block.heading or "", *block.lines])
+            return loss_floor > 0 and missing_share(source_of[eid], written) > _UNIT_TEXT_LOSS
+
         with_body = [
             a.akn_eid
             for a in anchors
@@ -1002,7 +1042,7 @@ async def text_to_bluebell_scaffolded(
                 for a in anchors
                 if _expects_body(a.kind, basic)
                 and a.akn_eid in has_body_source
-                and not by_eid.get(a.akn_eid, _EMPTY_BLOCK).lines
+                and lacking(a.akn_eid)
             }
             if not targets:
                 break
@@ -1030,9 +1070,7 @@ async def text_to_bluebell_scaffolded(
         still_empty = {
             a.akn_eid
             for a in anchors
-            if _expects_body(a.kind, basic)
-            and a.akn_eid in has_body_source
-            and not by_eid.get(a.akn_eid, _EMPTY_BLOCK).lines
+            if _expects_body(a.kind, basic) and a.akn_eid in has_body_source and lacking(a.akn_eid)
         }
         fallback: list[BodyBlock] = []
         if still_empty:
@@ -1092,12 +1130,32 @@ async def text_to_bluebell_scaffolded(
             )
 
         _place_unreadable_remarks(unreadable, anchors, by_eid, basic, text)
-        return assemble_filled_scaffold(
+        filled = assemble_filled_scaffold(
             scaffold,
             eid_to_anchor,
             BodyFillResponse(bodies=list(by_eid.values())),
             literal_body_eids=literal_eids,
         )
+        share = missing_share(text, filled) if loss_floor > 0 else 0.0
+        if share > loss_floor:
+            logger.warning(
+                "text_loss_above_floor", country=country, share=round(share, 4), limit=loss_floor
+            )
+            if halt_policy != "land":
+                raise TextLossError(share=share, threshold=loss_floor)
+            halts.append(
+                StructureHalt(
+                    gate="text_lost",
+                    kind=basic or "",
+                    spans=1,
+                    detail=(
+                        f"{share:.1%} of the source's paragraph text is not in the "
+                        f"structured document, against a {loss_floor:.1%} limit"
+                    ),
+                    ratio=share,
+                )
+            )
+        return filled
     finally:
         _trace(scaffold=scaffold, body_fill=fill_trace[0] if fill_trace else None)
 
