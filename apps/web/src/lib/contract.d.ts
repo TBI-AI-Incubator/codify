@@ -1561,6 +1561,12 @@ export interface components {
              */
             lexicon_words?: string[];
             /**
+             * Max Text Loss
+             * @description Share of the source's prose words a structured document may lack before it is refused. Also re-fills any unit missing more than a fifth of its own text. Off by default (0.0), since a threshold has to be set from a series' own documents.
+             * @default 0
+             */
+            max_text_loss: number;
+            /**
              * Members
              * @description For a supranational jurisdiction, the codes of its members. Recorded for reference; the pipeline does not read it.
              */
