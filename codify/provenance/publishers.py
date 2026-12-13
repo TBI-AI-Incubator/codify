@@ -275,7 +275,9 @@ def _oecd_parse(u: SplitResult) -> ParsedUrl | None:
 # UN official documents
 
 _UN_DOCS = "https://docs.un.org"
-_UN_DOCS_PATH = re.compile(r"^/(ar|zh|en|fr|ru|es)/(A/RES/.+)$", re.I)
+# Links in UN documents also write `ch` and `sp`, or no language at all.
+_UN_DOCS_PATH = re.compile(r"^/(?:(ar|zh|en|fr|ru|es|ch|sp)/)?(A/RES/.+)$", re.I)
+_UN_DOCS_LANGUAGE = {"ch": "zh", "sp": "es"}
 
 
 def _un_docs_url(work_id: str, language: str) -> str:
@@ -288,7 +290,10 @@ def _un_docs_parse(u: SplitResult) -> ParsedUrl | None:
         return None
     # `A/RES/75/290b` names the part the acquirer files as `A/RES/75/290 B`.
     work = re.sub(r"(\d)\s*([A-Z])$", r"\1 \2", m[2].upper())
-    return ParsedUrl("un-documents", work, m[1].lower(), None, (work,))
+    language = (m[1] or "").lower()
+    return ParsedUrl(
+        "un-documents", work, _UN_DOCS_LANGUAGE.get(language, language) or None, None, (work,)
+    )
 
 
 # UN Treaty Collection
