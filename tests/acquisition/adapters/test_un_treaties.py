@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import io
-import sys
 import time
 
 import httpx
@@ -187,10 +186,13 @@ def test_a_garbled_scan_after_the_text_stays_out_despite_stray_english_words() -
     assert english_pages([_EN, _EN, _EN, scan, _FR]) == [0, 1, 2]
 
 
-def test_facing_pages_keep_pages_inside_an_english_run_for_the_blank_page_check() -> None:
-    with pytest.raises(UnconfirmedEnglishPages):
+def test_facing_pages_must_alternate_single_english_and_foreign_pages() -> None:
+    with pytest.raises(EnglishBlockError):
         english_pages([_EN, _FR, _EN, "", "", _EN, _FR, _EN, _FR])
-    assert english_pages([_EN, _FR, _EN, "", _EN, _FR, _EN, _FR]) == [0, 2, 3, 4, 6]
+    with pytest.raises(EnglishBlockError):
+        english_pages([_EN, _FR, _EN, "", _EN, _FR, _EN, _FR])
+    with pytest.raises(EnglishBlockError):
+        english_pages([_EN, _FR, _ES] * 4)
 
 
 def test_a_page_without_text_between_facing_pages_of_another_language_raises() -> None:
@@ -284,45 +286,83 @@ def test_a_final_act_reciting_the_title_does_not_beat_a_larger_convention() -> N
         )
 
 
-_PAGES = {
-    "en": _EN,
-    "fr": _FR,
-    "es": _ES,
-    "ru": _RU,
-    "blank": "",
-    "table": _TABLE,
-    "weak": _TABLE + " UN 1203",
-    "title": "VIENNA CONVENTION",
-    "en_title": "CONVENTION ON THE HARBOUR",
-    "names": "FOR PERU: José Pérez FOR SPAIN: Ramón Núñez FOR CHILE: Andrés",
-    "closing": "IN WITNESS WHEREOF",
-    "bilingual": " ".join([_EN, _FR, _EN, _FR]),
+_CHINESE = "本公约缔约国同意港口的灯笼应予点亮。各缔约国应保存登记册，并向公众开放。"
+# Each generated page carries its true language: E (English), F (another language),
+# B (both on one page) or blank. The oracle reads only these labels, never the code's.
+_TRUTH = {
+    "E": [
+        _EN,
+        "CONVENTION ON THE HARBOUR",
+        "VIENNA CONVENTION",
+        "(Signed) J. Smith",
+        _TABLE,
+        _TABLE + " UN 1203",
+        "IN WITNESS WHEREOF",
+        "FOR PERU: José Pérez FOR SPAIN: Ramón Núñez FOR CHILE: Andrés",
+        f"{_EN} The Secretary-General shall transmit certified true copies to all States.",
+        f"{_EN} The English and French texts being equally authentic.",
+        "Schedule 1 12.5 33.1 47.0 18.2 9.9 61.4 22.7 30.3 44.8 15.6 12.1 70.2 81.9 26.4 33.3",
+    ],
+    "F": [_FR, _ES, _RU, _CHINESE, "CONVENTION SUR LES LANTERNES DU PORT ET DE LA RADE"],
+    "B": [" ".join([_EN, _FR, _EN, _FR]), f"IN WITNESS WHEREOF the Parties. {_FR} {_FR}"],
+    "blank": [""],
 }
+_BLANKS_END_TEXT = 5
 
 
-@given(st.lists(st.sampled_from(sorted(_PAGES)), min_size=1, max_size=24))
-@settings(max_examples=400, deadline=None)
-def test_no_page_beside_the_cut_is_dropped_unless_plainly_foreign(kinds: list[str]) -> None:
-    texts = [_PAGES[k] for k in kinds]
+@st.composite
+def _copies(draw: st.DrawFn) -> list[tuple[str, str]]:
+    kinds = draw(
+        st.lists(st.sampled_from(["E", "E", "F", "F", "B", "blank"]), min_size=1, max_size=24)
+    )
+    return [(k, draw(st.sampled_from(_TRUTH[k]))) for k in kinds]
+
+
+@given(_copies())
+@settings(max_examples=600, deadline=None)
+def test_no_english_page_beside_the_cut_is_dropped_without_a_raise(
+    copy: list[tuple[str, str]],
+) -> None:
+    truth = [k for k, _ in copy]
     try:
-        pages = english_pages(texts)
+        pages = english_pages([t for _, t in copy])
     except EnglishBlockError:
         return
-    ep = sys.modules["codify.acquisition.adapters.un.english_pages"]
-    assert not any(ep._strongly_other(texts[i]) for i in pages)
+    assert all(truth[i] in ("E", "blank") for i in pages), (copy, pages)
     contiguous = pages == list(range(pages[0], pages[-1] + 1))
+    # Pages a cut leaves out between kept pages must be another language.
+    assert all(truth[i] == "F" for i in range(pages[0], pages[-1]) if i not in pages)
     for step, edge in ((-1, pages[0]), (1, pages[-1])):
-        seen, blank, i = 0, 0, edge + step
-        while 0 <= i < len(texts) and seen < (1 if contiguous else 2) and blank <= ep._BLANK_RUN:
-            if ep._furniture(texts[i]):
-                blank += 1
+        seen, blanks, i = 0, 0, edge + step
+        while 0 <= i < len(truth) and seen < (1 if contiguous else 2):
+            if truth[i] == "blank":
+                blanks += 1
+                if blanks >= _BLANKS_END_TEXT:
+                    break
             else:
-                assert ep._strongly_other(texts[i]), (kinds, pages, i)
-                seen, blank = seen + 1, 0
+                assert truth[i] == "F", (copy, pages, i)
+                seen, blanks = seen + 1, 0
             i += step
-    for i in range(pages[0], pages[-1] + 1):
-        if i not in pages:
-            assert ep._strongly_other(texts[i]) or ep._furniture(texts[i]), (kinds, pages, i)
+
+
+def test_a_bilingual_page_at_either_end_raises() -> None:
+    bilingual = " ".join([_EN, _FR, _EN, _FR])
+    with pytest.raises(MixedLanguagePages):
+        english_pages([*[_EN] * 4, bilingual, _FR])
+    with pytest.raises(MixedLanguagePages):
+        english_pages([_FR, bilingual, *[_EN] * 4, _FR])
+    testimonium = f"IN WITNESS WHEREOF the undersigned have signed this Convention. {_FR} {_FR}"
+    with pytest.raises(UnclassifiedPageAfterEnglish):
+        english_pages([*[_EN, _FR] * 5, testimonium, _FR])
+
+
+def test_final_clause_pages_are_not_taken_for_sheets_or_foreign_pages() -> None:
+    copies = f"{_EN} The Secretary-General shall transmit certified true copies to all States."
+    authentic = f"{_EN} The English and French texts being equally authentic."
+    assert english_pages([_FR, *[_EN] * 4, copies, authentic, _FR]) == list(range(1, 7))
+    schedule = "Schedule 1 12.5 33.1 47.0 18.2 9.9 61.4 22.7 30.3 44.8 15.6 12.1 70.2 81.9 26.4"
+    with pytest.raises(UnclassifiedPageAfterEnglish):
+        english_pages([*[_EN, _FR] * 5, schedule, _FR])
 
 
 def test_title_scoring_stays_fast_on_a_long_facing_copy() -> None:

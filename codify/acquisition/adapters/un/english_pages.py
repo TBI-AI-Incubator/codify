@@ -19,6 +19,7 @@ _OTHER = frozenset(
         "el los las del para por una se en su sus al lo sobre como esta este dicho dicha "
         "der das und von zu im mit nicht ist "
         "il gli di che nel della "
+        "dos das uma pelo pela "
     ).split()
 )
 # Words that title pages print in one language only, as "UNITED NATIONS" or "NATIONS UNIES".
@@ -32,13 +33,14 @@ _GARBLED = re.compile(r"[a-z][A-HJ-Z]")
 _GARBLED_SHARE = 0.5
 # Sheets the depositary adds to a copy, opening with a file note, certificate or notification.
 _BOILERPLATE = re.compile(
-    r"document information\W+file name|\bvol-[12li]\b|hereby certify|certified true cop"
-    r"|copie certifi|\(\s*depositary\s+notifi",
+    r"document\s+information\W+file\s+name|\bvol-[12li]\b|hereby\s+certify"
+    r"|\(\s*depositary\s+notifi",
     re.I,
 )
+_CERTIFIED = re.compile(r"\W*(certified\s+true\s+copy\b|copie\s+certifi)", re.I)
 _BOILERPLATE_LEAD = 400
 _CJK_PER_WORD = 2
-_COVER_LETTER = re.compile(r"attention: ?treaty services", re.I)
+_COVER_LETTER = re.compile(r"attention:\s*treaty\s+services", re.I)
 _BOILERPLATE_CHARS = 1500
 _CLOSING = re.compile(r"in witness whereof|in faith whereof|done at|done in|hereby certify", re.I)
 _WORD = re.compile(r"[^\W\d_]+", re.UNICODE)
@@ -54,8 +56,10 @@ _ROMAN = re.compile(r"[IVXLC]+")
 _FURNITURE_WORD = re.compile(r"[^\W\d_]{3,}")
 _REFERENCE = re.compile(r"\W*C\.\s?N\.\s?\d")
 _LANGUAGE_LABEL = re.compile(
-    r"\b(arabic|chinese|french|russian|spanish)\W+(authentic\W+)?text\b|texte\W+authentique", re.I
+    r"\b(arabic|chinese|french|russian|spanish)\W+authentic\W+text\b|texte\W+authentique", re.I
 )
+_SIGNATORY_EN = re.compile(r"\bFOR\b")
+_SIGNATORY_FR = re.compile(r"\bPO[UR]+\b")
 _ANNEX = re.compile(r"\W*(annex|appendix|schedule)\b", re.I)
 _MIN_EVIDENCE = 4
 _MIXED_EVIDENCE = 20
@@ -68,7 +72,6 @@ _BLANK_CHARS = 3
 DOMINANCE = 3
 _TITLE_PAGES = 2
 _MAX_UNCLASSIFIED = 2
-_MAX_FACING_RUN = 2
 _MIN_FACING_RUNS = 3
 _TITLE_SLACK = 6
 _TITLE_MATCH = 0.8
@@ -80,7 +83,7 @@ _MIN_GAP = 10
 _BLANK_RUN = 4
 _STRONG_OTHER = 3
 _FOREIGN_HITS = 2
-_NOISE_LETTERS = 0.5
+_NOISE_SYMBOLS = 0.3
 _HEADING_WORDS = 16
 _TITLE_SPLIT = 0.3
 _HEADING_LEAD = 3
@@ -165,8 +168,8 @@ def _other_script(text: str) -> bool:
 
 def _sheet(text: str) -> bool:
     """A depositary's file note, certificate, notification or cover letter."""
-    lead = _BOILERPLATE.search(text[:_BOILERPLATE_LEAD]) and _chars(text) < _BOILERPLATE_CHARS
-    return bool(_COVER_LETTER.search(text) or lead)
+    lead = _BOILERPLATE.search(text[:_BOILERPLATE_LEAD]) or _CERTIFIED.match(text)
+    return bool(_COVER_LETTER.search(text) or (lead and _chars(text) < _BOILERPLATE_CHARS))
 
 
 def _strongly_other(text: str) -> bool:
@@ -176,7 +179,7 @@ def _strongly_other(text: str) -> bool:
     if _sheet(text) or _other_script(text) or _LANGUAGE_LABEL.search(text):
         return True
     visible = "".join(text.split())
-    if visible and sum(c.isalpha() for c in visible) < _NOISE_LETTERS * len(visible):
+    if visible and sum(not c.isalnum() for c in visible) > _NOISE_SYMBOLS * len(visible):
         return True
     words = _WORD.findall(text)
     lower = [w.lower() for w in words]
@@ -243,19 +246,19 @@ def _runs(labels: Sequence[Label]) -> list[range]:
 
 
 def _facing(texts: Sequence[str], labels: Sequence[Label], runs: list[range]) -> list[list[range]]:
-    """Runs grouped where English alternates page by page with another language.
+    """Runs grouped where single English pages alternate with single plainly foreign pages.
 
-    The gap must hold only plainly foreign pages: a page without text there may be English.
+    Anything looser, such as three languages in rotation or a page without text, is not.
     """
     groups: list[list[range]] = [[runs[0]]] if runs else []
     for run in runs[1:]:
         prev = groups[-1][-1]
         gap = range(prev.stop, run.start)
         alternating = (
-            1 <= len(gap) <= _MAX_FACING_RUN
+            len(gap) == 1
             and all(labels[i] == "other" and _strongly_other(texts[i]) for i in gap)
-            and sum(labels[i] == "en" for i in prev) <= _MAX_FACING_RUN
-            and sum(labels[i] == "en" for i in run) <= _MAX_FACING_RUN
+            and len(prev) == 1
+            and len(run) == 1
         )
         if alternating:
             groups[-1].append(run)
@@ -385,7 +388,12 @@ def _settle_edges(
                 i += step
                 continue
             blank = 0
-            if _strongly_other(texts[i]):
+            english_side = facing and foreign == 1
+            english = _evidence(texts[i])[0] >= _MIN_EVIDENCE or _CLOSING.search(texts[i])
+            # An English closing formula beside another language is the treaty's own end.
+            bilingual = bool(english) and not _sheet(texts[i])
+            closing = bool(_CLOSING.search(texts[i])) and not _sheet(texts[i])
+            if _strongly_other(texts[i]) and not (english_side and bilingual) and not closing:
                 foreign += 1
             elif (
                 labels[i] != "en"
@@ -529,19 +537,29 @@ def _closing_stop(texts: Sequence[str], labels: Sequence[Label], stop: int) -> i
     return keep
 
 
+def _signature_list(text: str) -> bool:
+    """Signatory headings in two languages, as "FOR FRANCE: POUR LA FRANCE:"."""
+    return len(_SIGNATORY_EN.findall(text)) >= 2 and bool(_SIGNATORY_FR.search(text))
+
+
 def _mixed_beside(texts: Sequence[str], labels: Sequence[Label], pages: list[int]) -> list[int]:
-    """Mixed pages within the English text or bridging it to more English, or two in a row."""
-    found = [i for i in range(pages[0], pages[-1] + 1) if labels[i] == "mixed"]
+    """Mixed pages next to the English text, past pages without text, and mixed running
+    text (not a certificate or signature list) within a few pages, which may continue it."""
+    found = {i for i in range(pages[0], pages[-1] + 1) if labels[i] == "mixed"}
     for step, edge in ((-1, pages[0]), (1, pages[-1])):
-        run: list[int] = []
         i = edge + step
         while 0 <= i < len(labels) and labels[i] in ("mixed", "filler", "unknown"):
             if labels[i] == "mixed":
-                run.append(i)
+                found.add(i)
             i += step
-        bridges = 0 <= i < len(labels) and labels[i] == "en" and _chars(texts[i]) >= _MIN_TEXT_CHARS
-        if len(run) >= 2 or (run and bridges):
-            found += run
+    lo, hi = max(0, pages[0] - _MIN_GAP), min(len(labels), pages[-1] + 1 + _MIN_GAP)
+    found |= {
+        i
+        for i in range(lo, hi)
+        if labels[i] == "mixed"
+        and not _BOILERPLATE.search(texts[i][:_BOILERPLATE_LEAD])
+        and not _signature_list(texts[i])
+    }
     return sorted(found)
 
 
@@ -563,9 +581,7 @@ def english_pages(page_texts: Sequence[str], *, title: str = "") -> list[int]:
     facing: list[list[int]] = []
     candidates: list[list[int]] = []
     for group in _facing(page_texts, labels, runs):
-        single = sum(sum(labels[i] == "en" for i in run) == 1 for run in group)
-        # Mostly single English pages: short instruments in a row print two or more each.
-        if len(group) >= _MIN_FACING_RUNS and 3 * single >= 2 * len(group):
+        if len(group) >= _MIN_FACING_RUNS:
             en_pages = [i for run in group for i in run]
             for part in _split(en_pages, page_texts, labels, title, strict=True):
                 facing.append(part)
