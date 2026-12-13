@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 import uuid
-from collections import defaultdict
+from collections import defaultdict, deque
 from collections.abc import Iterator
 from copy import deepcopy
 from datetime import date
@@ -1188,6 +1188,13 @@ def _merge_attachment_blocks(
             )
         ordered.append(section)
         order: dict[str, int] = {}
+        # An attached article may have no eId. Pair unlabelled rows of each
+        # kind in source order without changing their stored identifiers.
+        unlabelled: dict[str, deque[uuid.UUID]] = defaultdict(deque)
+        for row in [*section.sections, *section.provisions]:
+            if not row.akn_eid:
+                unlabelled[row.akn_type].append(row.id)
+        unlabelled_order: dict[uuid.UUID, int] = {}
         loose: list[DocumentProvision] = []
         # Share one position among a direct child's descendants. The stable sort
         # keeps a split wrap-up after its children, as the mapper emitted it.
@@ -1196,12 +1203,16 @@ def _merge_attachment_blocks(
                 key = node.get("eId") or display_id(f"{eid}__display_{pos}")
                 loose.append(_display_provision(version_id, node, key, persisted))
                 order[key] = pos
+            elif not node.get("eId") and (waiting := unlabelled.get(_local_name(node))):
+                unlabelled_order[waiting.popleft()] = pos
             for sub in node.iter():
                 if key := sub.get("eId"):
                     order[key] = pos
 
         def position(item: DocumentProvision | DocumentSection) -> int:
             key = item.akn_eid
+            if not key:
+                return unlabelled_order.get(item.id, -1)
             # Synthetic lead-ins and closing rows belong with their owner.
             return order.get(key, order.get(key.rpartition("__")[0], -1))
 

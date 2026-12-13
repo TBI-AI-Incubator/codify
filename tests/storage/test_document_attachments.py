@@ -226,3 +226,16 @@ async def test_anonymous_indexed_attachment_keeps_its_row_ahead_of_explicit_pros
     assert rates.sections[0].akn_eid == "charge_rule"
     assert rules.akn_eid == "att_1" and rules.title == "Rules" and not rules.sections
     assert rules.provisions[0].akn_eid == "title"
+
+
+async def test_unlabelled_articles_keep_their_slot_between_loose_paragraphs() -> None:
+    xml = _XML.replace(' eId="first"', "").replace(' eId="second"', "")
+    plain, full = await _read(xml)
+    assert plain == full
+    rules = plain.sections[2]
+    assert [p.text for p in rules.provisions] == ["Rules for boats", "For safe navigation"]
+    first, middle, second, end = rules.sections
+    assert first.provisions[0].text == "Carry a chart"
+    assert middle.provisions[0].text == "Chart key"
+    assert second.provisions[0].text == "Show a light"
+    assert end.provisions[0].text == "Signed"
