@@ -200,9 +200,21 @@ def test_the_title_picks_one_instrument_from_a_copy_holding_several() -> None:
 
 def test_a_brief_instrument_named_by_the_title_is_not_passed_over() -> None:
     protocol = "PROTOCOL ON LANTERN OIL The Parties shall keep the oil in the store of the harbour."
-    texts = [*[_EN] * 9, *[_FR] * 12, protocol, *[_FR] * 12]
+    texts = [*_instrument("CONVENTION ON HARBOUR LANTERNS"), *[_FR] * 12, protocol, *[_FR] * 12]
     with pytest.raises(AmbiguousEnglishBlocks):
         english_pages(texts, title="Protocol on Lantern Oil")
+    with pytest.raises(AmbiguousEnglishBlocks):
+        english_pages(
+            [*[_EN] * 9, *[_FR] * 12, protocol, *[_FR] * 12], title="Protocol on Lantern Oil"
+        )
+
+
+def test_one_page_instruments_each_with_a_translation_are_not_merged_as_facing_pages() -> None:
+    texts: list[str] = []
+    for part in ("OIL", "WICKS", "GLASS"):
+        texts += [f"PROTOCOL ON LANTERN {part} {_EN}", _FR]
+    with pytest.raises(AmbiguousEnglishBlocks):
+        english_pages(texts, title="Protocol on Lantern Wicks")
 
 
 def test_an_annex_after_the_chosen_text_raises_rather_than_being_dropped() -> None:
@@ -226,6 +238,7 @@ def test_classify_reads_other_scripts_and_their_latin_ocr_as_not_english() -> No
     assert classify(_FR) == "other"
     assert classify(_RU) == "other"
     assert classify(f"{_EN} {_RU}") != "en"
+    assert classify(" ".join([_EN] * 4 + [_FR])) != "en"
     cyrillic_as_latin = " ".join(["HacToaiunH npOTOKOji CTaTbH KoHBeHuHH"] * 6)
     assert classify(cyrillic_as_latin) == "other"
     scatter = " ".join(["~ f t! r~ l c ;:. i e ~ f t t E r ~ l t i j k ~ c a b d g h the"] * 12)

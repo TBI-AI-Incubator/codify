@@ -38,6 +38,9 @@ _WORD = re.compile(r"[^\W\d_]+", re.UNICODE)
 _LATIN = re.compile(r"[A-Za-zÀ-ɏ]")
 _OTHER_SCRIPT = re.compile(r"[\u0400-\u04ff\u0600-\u06ff\u3040-\u30ff\u4e00-\u9fff]")
 _TITLE_WORD = re.compile(r"[a-z]{3,}")
+_INSTRUMENT = re.compile(
+    r"\b(CONVENTION|PROTOCOL|AGREEMENT|AMENDMENTS?|ARRANGEMENT|DECLARATION|FINAL ACT)\b"
+)
 _MARKUP = re.compile(r"<[^>]*>")
 _ANNEX = re.compile(r"\W*(annex|appendix|schedule)\b", re.I)
 _MIN_EVIDENCE = 4
@@ -45,6 +48,7 @@ _MIXED_EVIDENCE = 20
 _LEAD = 3
 _OTHER_LEAD = 2
 _EN_SHARE = 0.05
+_OTHER_PARAGRAPH = 15
 _SHORT_CHARS = 120
 _BLANK_CHARS = 3
 DOMINANCE = 3
@@ -60,6 +64,7 @@ _STEM = 5
 _MIN_TEXT_CHARS = 400
 _MIN_GAP = 10
 _TITLE_CAPS = 0.7
+_HEADING_WORDS = 8
 
 
 class EnglishBlockError(ValueError):
@@ -141,7 +146,7 @@ def classify(text: str) -> Label:
     en, other, words = _evidence(text)
     if en + other >= _MIN_EVIDENCE:
         # OCR of another script yields a scatter of short English-looking tokens.
-        if en >= _LEAD * other and en >= _EN_SHARE * words:
+        if en >= _LEAD * other and en >= _EN_SHARE * words and other < _OTHER_PARAGRAPH:
             return "en"
         if other >= _OTHER_LEAD * en:
             return "other"
@@ -302,6 +307,13 @@ def _is_title(text: str) -> bool:
     ) >= _TITLE_CAPS * len(letters)
 
 
+def _opens_instrument(text: str) -> bool:
+    """A page opening on a capitalised heading that names an instrument."""
+    words = _WORD.findall(text)[:_HEADING_WORDS]
+    caps = next((k for k, w in enumerate(words) if not w.isupper()), len(words))
+    return caps >= 2 and bool(_INSTRUMENT.search(" ".join(words[:caps])))
+
+
 def _english_only(text: str) -> bool:
     en, other, _ = _evidence(text)
     return en > 0 and other == 0
@@ -370,8 +382,14 @@ def english_pages(page_texts: Sequence[str], *, title: str = "") -> list[int]:
         single = sum(sum(labels[i] == "en" for i in run) == 1 for run in group)
         # Mostly single English pages: short instruments in a row print two or more each.
         if len(group) >= _MIN_FACING_RUNS and 3 * single >= 2 * len(group):
-            facing.append([i for run in group for i in run if labels[i] == "en"])
-            candidates.append(facing[-1])
+            en_pages = [i for run in group for i in run if labels[i] == "en"]
+            starts = [
+                0,
+                *(k for k, i in enumerate(en_pages) if k and _opens_instrument(page_texts[i])),
+            ]
+            for a, b in zip(starts, [*starts[1:], len(en_pages)]):
+                facing.append(en_pages[a:b])
+                candidates.append(facing[-1])
         else:
             candidates += [list(run) for run in group]
     pages = _choose(candidates, page_texts, labels, title)
