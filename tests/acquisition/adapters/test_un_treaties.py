@@ -196,6 +196,12 @@ def test_facing_pages_must_alternate_single_english_and_foreign_pages() -> None:
         english_pages([_EN, _FR, _ES] * 4)
 
 
+def test_an_english_closing_between_facing_pages_is_not_dropped() -> None:
+    testimonium = f"IN WITNESS WHEREOF the Parties. {_FR} {_FR}"
+    with pytest.raises(AmbiguousEnglishBlocks):
+        english_pages([_EN, testimonium, _EN, _FR, _EN])
+
+
 def test_a_page_without_text_between_facing_pages_of_another_language_raises() -> None:
     texts = [_EN, _FR, "", _FR, _EN, _FR, "", _FR, _EN, _FR, "", _FR, _EN, _FR]
     with pytest.raises(AmbiguousEnglishBlocks):
@@ -303,9 +309,22 @@ _TRUTH = {
         f"{_EN} The Secretary-General shall transmit certified true copies to all States.",
         f"{_EN} The English and French texts being equally authentic.",
         "Schedule 1 12.5 33.1 47.0 18.2 9.9 61.4 22.7 30.3 44.8 15.6 12.1 70.2 81.9 26.4 33.3",
+        "Schedule 1 " + "0.1 " * 60,
+        f"CERTIFIED TRUE COPY INTERNATIONAL CONVENTION ON HARBOUR LANTERNS {_EN}",
     ],
-    "F": [_FR, _ES, _RU, _CHINESE, "CONVENTION SUR LES LANTERNES DU PORT ET DE LA RADE"],
-    "B": [" ".join([_EN, _FR, _EN, _FR]), f"IN WITNESS WHEREOF the Parties. {_FR} {_FR}"],
+    "F": [
+        _FR,
+        _ES,
+        _RU,
+        _CHINESE,
+        "CONVENTION SUR LES LANTERNES DU PORT ET DE LA RADE",
+        "PROTOCOLE DE LA",
+    ],
+    "B": [
+        " ".join([_EN, _FR, _EN, _FR]),
+        f"IN WITNESS WHEREOF the Parties. {_FR} {_FR}",
+        "The Parties shall maintain the register. Les Parties tiennent le registre.",
+    ],
     "blank": [""],
 }
 _BLANKS_END_TEXT = 5
@@ -383,6 +402,67 @@ def test_two_blocks_opening_with_the_title_raise() -> None:
             [*block, *[_FR] * 12, *block, *[_FR] * 12],
             title="International Convention on Harbour Lanterns",
         )
+
+
+@pytest.mark.parametrize("heading", ["PROTOCOLE DE LA", "ACCORD RELATIF"])
+def test_a_short_foreign_heading_inside_the_english_raises(heading: str) -> None:
+    with pytest.raises(MixedLanguagePages):
+        english_pages([*[_EN] * 3, heading, *[_EN] * 3, _FR])
+
+
+def test_a_short_bilingual_page_inside_the_english_raises() -> None:
+    bilingual = "The Parties shall maintain the register. Les Parties tiennent le registre."
+    with pytest.raises(MixedLanguagePages):
+        english_pages([_EN, bilingual, _EN, _FR])
+
+
+def test_a_decimal_schedule_beside_facing_pages_raises_rather_than_being_dropped() -> None:
+    with pytest.raises(UnclassifiedPageAfterEnglish):
+        english_pages([*[_EN, _FR] * 5, "Schedule 1 " + "0.1 " * 60, _FR])
+
+
+def test_certified_true_copy_above_the_heading_is_not_a_depositary_sheet() -> None:
+    first = f"CERTIFIED TRUE COPY INTERNATIONAL CONVENTION ON HARBOUR LANTERNS {_EN}"
+    texts = [_FR, first, _EN, _EN, _EN, _FR]
+    assert english_pages(texts, title="International Convention on Harbour Lanterns") == [
+        1,
+        2,
+        3,
+        4,
+    ]
+
+
+def test_a_one_page_block_opening_with_the_title_beside_a_longer_one_raises() -> None:
+    heading = "INTERNATIONAL CONVENTION ON HARBOUR LANTERNS"
+    texts = [f"{heading} {_EN}", _EN, _EN, *[_FR] * 12, f"{heading} {_EN}"[:150], *[_FR] * 12]
+    with pytest.raises(AmbiguousEnglishBlocks):
+        english_pages(texts, title="International Convention on Harbour Lanterns")
+
+
+@pytest.mark.parametrize("prefix", ["TITLE:", "ENGLISH"])
+def test_two_blocks_opening_with_a_prefixed_title_raise(prefix: str) -> None:
+    block = [f"{prefix} INTERNATIONAL CONVENTION ON HARBOUR LANTERNS {_EN}", _EN, _EN]
+    with pytest.raises(AmbiguousEnglishBlocks):
+        english_pages(
+            [*block, *[_FR] * 12, *block, *[_FR] * 12],
+            title="International Convention on Harbour Lanterns",
+        )
+
+
+def test_letterhead_does_not_hide_a_change_of_instrument() -> None:
+    letterhead = "UNITED NATIONS 1961 Certified true copy XXVII-7 TREATY SERIES 1961 No. 12"
+    run = [
+        *_instrument(f"{letterhead} CONVENTION ON HARBOUR LANTERNS"),
+        *_instrument(f"{letterhead} PROTOCOL ON LANTERN OIL"),
+        *[_FR] * 12,
+    ]
+    facing: list[str] = []
+    for part in ("OIL", "WICKS", "GLASS"):
+        facing += [f"{letterhead} PROTOCOL ON LANTERN {part} {_EN}", _FR]
+    with pytest.raises(AmbiguousEnglishBlocks):
+        english_pages(run, title="Protocol on Lantern Oil")
+    with pytest.raises(AmbiguousEnglishBlocks):
+        english_pages(facing, title="Protocol on Lantern Wicks")
 
 
 @pytest.mark.parametrize(

@@ -57,6 +57,7 @@ _MARKUP = re.compile(r"<[^<>]*>")
 _ROMAN = re.compile(r"[IVXLC]+")
 _FURNITURE_WORD = re.compile(r"[^\W\d_]{3,}")
 _LEADER = re.compile(r"[._\-…]{3,}")
+_NUMERIC_MARK = re.compile(r"(?<=\d)[.,]|[.,](?=\d)")
 _REFERENCE = re.compile(r"\W*C\.\s?N\.\s?\d")
 _LANGUAGE_LABEL = re.compile(
     r"\b(arabic|chinese|french|russian|spanish)\W+authentic\W+text\b|texte\W+authentique", re.I
@@ -83,7 +84,8 @@ _LETTERHEAD = frozenset(
 )
 _RAW_WORD = re.compile(r"[a-z]+")
 _LETTERHEAD_WORDS = frozenset(
-    "united nations unies treaty series certified true copy copie certifiee conforme no".split()
+    "united nations unies treaty series certified true copy copie certifiee certifiée conforme "
+    "no".split()
 )
 _OTHER_INSTRUMENT = (
     ("protocol",),
@@ -190,7 +192,9 @@ def _other_script(text: str) -> bool:
 
 def _sheet(text: str) -> bool:
     """A depositary's file note, certificate, notification or cover letter."""
-    lead = _BOILERPLATE.search(text[:_BOILERPLATE_LEAD]) or _CERTIFIED.match(text)
+    lead = _BOILERPLATE.search(text[:_BOILERPLATE_LEAD]) or (
+        _CERTIFIED.match(text) and _heading(text) is None
+    )
     return bool(_COVER_LETTER.search(text) or (lead and _chars(text) < _BOILERPLATE_CHARS))
 
 
@@ -200,7 +204,7 @@ def _strongly_other(text: str) -> bool:
     """
     if _sheet(text) or _other_script(text) or _LANGUAGE_LABEL.search(text):
         return True
-    visible = "".join(_LEADER.sub("", text).split())
+    visible = "".join(_NUMERIC_MARK.sub("", _LEADER.sub("", text)).split())
     if visible and sum(not c.isalnum() for c in visible) > _NOISE_SYMBOLS * len(visible):
         return True
     words = _WORD.findall(text)
@@ -208,7 +212,7 @@ def _strongly_other(text: str) -> bool:
     script = sum(1 for w in lower if len(w) > 1 and _OTHER_SCRIPT.search(w))
     script += len(_CJK.findall(text)) // _CJK_PER_WORD
     script += sum(1 for w in words if len(w) >= 4 and _GARBLED.search(w) and not _SURNAME.match(w))
-    stops = [w for k, w in enumerate(lower) if w in _OTHER and not _in_name(words, k)]
+    stops = _stops(text)
     foreign = len(stops) + sum(1 for w in lower if _ACCENTED.search(w) or w in _FOREIGN_TITLE)
     english = sum(w in _ENGLISH or w in _ENGLISH_TITLE for w in lower)
     return (
@@ -216,6 +220,14 @@ def _strongly_other(text: str) -> bool:
         or script >= _MIN_EVIDENCE
         or (not english and foreign >= _FOREIGN_HITS)
     )
+
+
+def _stops(text: str) -> list[str]:
+    """Foreign stopwords, leaving out particles inside proper names."""
+    words = _WORD.findall(text)
+    return [
+        w.lower() for k, w in enumerate(words) if w.lower() in _OTHER and not _in_name(words, k)
+    ]
 
 
 def _in_name(words: list[str], k: int) -> bool:
@@ -284,7 +296,10 @@ def _facing(texts: Sequence[str], labels: Sequence[Label], runs: list[range]) ->
         gap = range(prev.stop, run.start)
         alternating = (
             len(gap) == 1
-            and all(labels[i] == "other" and _strongly_other(texts[i]) for i in gap)
+            and all(
+                labels[i] == "other" and _strongly_other(texts[i]) and not _CLOSING.search(texts[i])
+                for i in gap
+            )
             and len(prev) == 1
             and len(run) == 1
         )
@@ -352,6 +367,15 @@ def _choose(
         # Only a short block carries the title: a brief instrument, or its title page.
         raise AmbiguousEnglishBlocks(candidates)
     pick = _pick(texts_of or candidates, texts, labels, title)
+    scores = _title_scores(candidates, texts, title)
+    # Another block of any size opening with the title leaves the choice open.
+    rivals = [
+        c
+        for c, (near, head) in zip(candidates, scores)
+        if c is not pick and near >= _TITLE_MATCH and head >= _TITLE_HEAD
+    ]
+    if rivals:
+        raise AmbiguousEnglishBlocks(sorted([pick, *rivals]))
     size = sum(labels[i] == "en" for i in pick)
     if not _named([pick], texts, title) and any(
         c is not pick and DOMINANCE * sum(labels[i] == "en" for i in c) > size for c in candidates
@@ -400,11 +424,10 @@ def _pick(
     if named:
         heads = sorted(((scores[i][1], i) for i in named), reverse=True)
         best = heads[0][1]
-        clear = sum(h >= _TITLE_MATCH for h, _ in heads) <= 1
         lone = len(heads) == 1 and all(
             j == best or size[best] >= DOMINANCE * s for j, s in enumerate(size)
         )
-        if (lone or heads[0][0] >= _TITLE_HEAD) and clear:
+        if lone or heads[0][0] >= _TITLE_HEAD:
             return candidates[best]
         if named == [main] and dominant:
             return candidates[main]
@@ -471,15 +494,27 @@ def _heading(text: str) -> str | None:
 
     A conference title or a part heading does not count.
     """
-    words = _HEADING_TOKEN.findall(text)[:_HEADING_WORDS]
-    # A folio number before the heading is not part of it.
-    while words and words[0].isdigit():
-        words = words[1:]
+    words = _HEADING_TOKEN.findall(" ".join(_past_letterhead(text)))[:_HEADING_WORDS]
     caps = next((k for k, w in enumerate(words) if not (w.isupper() or w.isdigit())), len(words))
     if caps < 2 or words[0] in _DIVISIONS:
         return None
     lead = " ".join(words[: min(caps, _HEADING_LEAD)])
     return " ".join(words[:caps]) if _INSTRUMENT.search(lead) else None
+
+
+def _past_letterhead(text: str) -> list[str]:
+    """Words after a running head such as "UNITED NATIONS Certified true copy XXVII-7 No. 12"."""
+    words = text.split()
+    k = next(
+        (
+            k
+            for k, w in enumerate(words)
+            if w.strip("().,:;").lower() not in _LETTERHEAD_WORDS
+            and not any(c.isdigit() for c in w)
+        ),
+        len(words),
+    )
+    return words[k:]
 
 
 def _number(heading: str) -> str | None:
@@ -647,8 +682,14 @@ def english_pages(page_texts: Sequence[str], *, title: str = "") -> list[int]:
         pages = list(range(pages[0], _closing_stop(page_texts, labels, pages[-1] + 1)))
     pages = _settle_edges(page_texts, labels, pages, is_facing)
     mixed = _mixed_beside(page_texts, labels, pages)
+    # A short page kept beside English is trusted only while it shows no other language.
+    mixed += [
+        i
+        for i in pages
+        if labels[i] == "filler" and (_stops(page_texts[i]) or _strongly_other(page_texts[i]))
+    ]
     if mixed:
-        raise MixedLanguagePages(mixed)
+        raise MixedLanguagePages(sorted(set(mixed)))
     english = sum(labels[i] == "en" for i in pages)
     blank = [_chars(page_texts[i]) < _BLANK_CHARS for i in pages]
     # One page without text between English ones is a blank verso; more is an unread scan.
