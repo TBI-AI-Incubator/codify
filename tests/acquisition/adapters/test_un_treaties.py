@@ -450,6 +450,39 @@ def test_garbled_ocr_with_a_stray_foreign_word_stays_inside_the_english() -> Non
     assert english_pages([_EN, _EN, ocr, _EN, _EN, _FR]) == [0, 1, 2, 3, 4]
 
 
+def test_a_bilingual_page_between_facing_pages_raises() -> None:
+    bilingual = " ".join([_EN, _FR, _FR, _FR])
+    with pytest.raises(AmbiguousEnglishBlocks):
+        english_pages([_EN, _FR, _EN, bilingual, _EN, _FR])
+
+
+def test_a_sole_block_whose_heading_names_another_instrument_raises() -> None:
+    protocol = f"PROTOCOL TO THE INTERNATIONAL CONVENTION ON HARBOUR LANTERNS {_EN}"
+    with pytest.raises(AmbiguousEnglishBlocks):
+        english_pages(
+            [protocol, _EN, _EN, _FR], title="International Convention on Harbour Lanterns"
+        )
+
+
+def test_a_facing_cut_extended_to_a_closing_keeps_the_blank_page_it_crosses() -> None:
+    assert english_pages([*[_EN, _FR] * 3, "", "IN WITNESS WHEREOF", _FR]) == [0, 2, 4, 6, 7]
+
+
+def test_treaty_headings_mark_instruments_but_treaty_series_is_letterhead() -> None:
+    ep = sys.modules["codify.acquisition.adapters.un.english_pages"]
+    assert ep._heading(f"UNITED NATIONS TREATY SERIES No. 12 TREATY ON LANTERN OIL {_EN}") == (
+        "TREATY ON LANTERN OIL"
+    )
+    texts = [
+        *_instrument("CONVENTION ON HARBOUR LANTERNS"),
+        *_instrument("TREATY ON LANTERN OIL"),
+        *[_FR] * 12,
+    ]
+    for title in ("Treaty on Lantern Oil", "Convention on Harbour Lanterns"):
+        with pytest.raises(AmbiguousEnglishBlocks):
+            english_pages(texts, title=title)
+
+
 def test_a_decimal_schedule_beside_facing_pages_raises_rather_than_being_dropped() -> None:
     with pytest.raises(UnclassifiedPageAfterEnglish):
         english_pages([*[_EN, _FR] * 5, "Schedule 1 " + "0.1 " * 60, _FR])

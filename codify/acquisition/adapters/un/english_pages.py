@@ -52,7 +52,9 @@ _OTHER_SCRIPT = re.compile(r"[\u0250-\u02af\u0400-\u04ff\u0600-\u06ff]")
 _CJK = re.compile(r"[\u3040-\u30ff\u4e00-\u9fff]")
 _TITLE_WORD = re.compile(r"[a-z]{3,}")
 _HEADING_TOKEN = re.compile(r"[^\W_]+", re.UNICODE)
-_INSTRUMENT = re.compile(r"\b(CONVENTION|PROTOCOL|AGREEMENT|AMENDMENTS?|ARRANGEMENT|FINAL ACT)\b")
+_INSTRUMENT = re.compile(
+    r"\b(CONVENTION|PROTOCOL|AGREEMENT|AMENDMENTS?|ARRANGEMENT|FINAL ACT|TREATY)\b"
+)
 _MARKUP = re.compile(r"<[^<>]*>")
 _ROMAN = re.compile(r"[IVXLC]+")
 _FURNITURE_WORD = re.compile(r"[^\W\d_]{3,}")
@@ -299,7 +301,7 @@ def _facing(texts: Sequence[str], labels: Sequence[Label], runs: list[range]) ->
         alternating = (
             len(gap) == 1
             and all(
-                labels[i] == "other" and _strongly_other(texts[i]) and not _CLOSING.search(texts[i])
+                labels[i] == "other" and _strongly_other(texts[i]) and not _shows_english(texts[i])
                 for i in gap
             )
             and len(prev) == 1
@@ -310,6 +312,11 @@ def _facing(texts: Sequence[str], labels: Sequence[Label], runs: list[range]) ->
         else:
             groups.append([run])
     return groups
+
+
+def _shows_english(text: str) -> bool:
+    """English running text or an English closing formula."""
+    return _evidence(text)[0] >= _MIN_EVIDENCE or bool(_CLOSING.search(text))
 
 
 def _stems(text: str) -> list[str]:
@@ -369,6 +376,8 @@ def _choose(
         # Only a short block carries the title: a brief instrument, or its title page.
         raise AmbiguousEnglishBlocks(candidates)
     pick = _pick(texts_of or candidates, texts, labels, title)
+    if _contradicts(pick, texts, labels, title):
+        raise AmbiguousEnglishBlocks(candidates)
     scores = _title_scores(candidates, texts, title)
     # Another block of any size opening with the title leaves the choice open.
     rivals = [
@@ -394,6 +403,20 @@ def _choose(
             raise MixedLanguagePages(mixed)
         raise AmbiguousEnglishBlocks(sorted([pick, *near]))
     return pick
+
+
+def _contradicts(
+    pick: list[int], texts: Sequence[str], labels: Sequence[Label], title: str
+) -> bool:
+    """The pick opens with a heading naming another instrument than `title`."""
+    lead = next(iter(_RAW_WORD.findall(_MARKUP.sub(" ", title).lower())), "")
+    first = pick[0]
+    for j in range(first, max(-1, first - 1 - _TITLE_PAGES), -1):
+        if j < first and labels[j] != "filler":
+            break
+        if _heading(texts[j]) is not None:
+            return bool(title) and _names_other_instrument(texts[j], lead)
+    return False
 
 
 def _gap(a: list[int], b: list[int]) -> int:
@@ -485,7 +508,7 @@ def _settle_edges(
                 taken += 1
                 edge = pages[0] if step < 0 else pages[-1]
                 span = range(i, edge) if step < 0 else range(edge + 1, i + 1)
-                added = list(span) if not facing else [i]
+                added = [p for p in span if not facing or p == i or _furniture(texts[p])]
                 pages = sorted({*pages, *added})
                 foreign = 0
             elif step < 0:
@@ -512,11 +535,13 @@ def _heading(text: str) -> str | None:
 def _past_letterhead(text: str) -> list[str]:
     """Words after a running head such as "UNITED NATIONS Certified true copy XXVII-7 No. 12"."""
     words = text.split()
+    keys = [w.strip("().,:;").lower() for w in words]
+    # "TREATY" is letterhead only as "TREATY SERIES"; "TREATY ON ..." is a heading.
     k = next(
         (
             k
             for k, w in enumerate(words)
-            if w.strip("().,:;").lower() not in _LETTERHEAD_WORDS
+            if (keys[k] not in _LETTERHEAD_WORDS or keys[k : k + 2] == ["treaty", "on"])
             and any(c.isalpha() for c in w)
             and not any(c.isdigit() for c in w)
         ),
