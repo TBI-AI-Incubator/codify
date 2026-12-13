@@ -74,3 +74,8 @@ def test_a_wrapped_arabic_citation_is_not_an_article() -> None:
     text = "المادة 1\n\nتطبق الأطراف التدابير المنصوص عليها بموجب\nالمادة 4 من هذه الاتفاقية.\n"
     anchors = scan_anchors(text, cached_regex("un", "treaty"), country="un", doctype="treaty")
     assert [a.number for a in anchors if a.kind == "article"] == ["1"]
+
+
+def test_markdown_headings_and_indented_annexes_are_read() -> None:
+    text = "# **Article 1**\n\nThe Parties agree.\n\n## Article 2\n\nThey cooperate.\n"
+    assert _articles(text) == ["1", "2"]

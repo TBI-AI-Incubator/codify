@@ -248,6 +248,6 @@ def test_assembly_keywords_and_markers_leave_the_measure() -> None:
 
     row = structure_mod._INSERTED_KEYWORD_RE.sub(r"\1", "    TC{rowspan 2} Group A")
     assert row.strip() == "Group A"
-    text = "Article 1.\nEach Party shall report."
+    text = "Article 1.\nEach Party shall report.\n\n" + " " * 30 + "Article 2.\nThey cooperate."
     anchors = scan_anchors(text, cached_regex(COUNTRY, DOCTYPE), country=COUNTRY, doctype=DOCTYPE)
-    assert "Article 1" not in structure_mod._without_markers(text, anchors)
+    assert "Article" not in structure_mod._without_markers(text, anchors)

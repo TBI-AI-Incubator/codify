@@ -172,6 +172,8 @@ _INSERTED_KEYWORD_RE = re.compile(
 # Balanced markdown bold only, mirroring translate/write.py's sanitiser:
 # an unpaired `**` may be literal source content and is preserved.
 _MD_BOLD_RE = re.compile(r"\*\*(.+?)\*\*")
+# A Markdown heading prefix, which a line-anchored marker boundary does not accept.
+_MD_ATX_RE = re.compile(r"(?m)^([^\S\n]*)#{1,6}[^\S\n]+")
 # Emphasis wrapping a whole line, as a transcription marks a heading.
 _MD_LINE_EMPHASIS_RE = re.compile(r"(?m)^([^\S\n]*)(\*|__?)(?=\S)([^\n*_]*?\S)\2[^\S\n]*$")
 _HTML_LINE_EMPHASIS_RE = re.compile(
@@ -183,7 +185,10 @@ def _without_markers(text: str, anchors: list[StructuralAnchor]) -> str:
     """The text with each anchor's marker blanked: assembly rewrites markers in its own words."""
     chars = list(text)
     for a in anchors:
-        at = text.find(a.matched_text, a.char_offset, a.char_offset + len(a.matched_text) + 16)
+        start = a.char_offset
+        while start < len(text) and text[start].isspace():
+            start += 1
+        at = text.find(a.matched_text, start, start + len(a.matched_text) + 16)
         if a.matched_text and at >= 0:
             chars[at : at + len(a.matched_text)] = " " * len(a.matched_text)
     return "".join(chars)
@@ -194,10 +199,11 @@ def normalise_rtl_extract(text: str) -> str:
     extraction leaves in the wrong logical order. Balanced markdown bold fences are
     unwrapped: `**` glued to a keyword (`# **مادة (٤٨)**`) defeats the anchor regex's
     column boundary. Unpaired `**` is left alone, being possibly literal source.
-    Italic or underline wrapping a whole line is unwrapped for the same reason.
+    Italic, underline and Markdown heading marks on a line are removed for the same reason.
     """
     text = _MD_BOLD_RE.sub(r"\1", text)
     text = text.translate(_BIDI_CONTROLS)
+    text = _MD_ATX_RE.sub(r"\1", text)
     text = _MD_LINE_EMPHASIS_RE.sub(r"\1\3", text)
     text = _HTML_LINE_EMPHASIS_RE.sub(r"\1\3", text)
     text = text.translate(JOINER_STRIP_TABLE)
