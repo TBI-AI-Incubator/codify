@@ -111,15 +111,40 @@ def _searchable(alias: str, law_alias: str | None = None) -> str:
     return f"{ENACTED_LAW_SQL.format(law=law_alias)} AND {dotted_guard}"
 
 
+_PROVISION_FILTER = """(CAST(:akn_type AS text) IS NULL OR p.akn_type = CAST(:akn_type AS text))
+          AND (p.normative OR CAST(:include_non_normative AS boolean))
+          AND p.excluded_from_pool IS NOT TRUE
+          AND {eligible}"""
+
+
+# In a bounded jurisdiction the planner can sort the whole vector partition,
+# fetching every provision's text first. Keep the sort on IDs and distances.
+# OFFSET 0 stops flattening, and the lateral lookup tests eligibility before
+# the outer pool limit, so rejected neighbours do not use up places.
+_SCOPED_DENSE_TEMPLATE = """
+        ranked.id, ranked.distance
+        FROM (
+          SELECT e.provision_id AS id, e.embedding <=> :query_vec AS distance
+          FROM provision_embeddings e {vec_join}
+          WHERE {vec_partitions} {vec_scope}
+            AND e.model_id = :model_id
+          ORDER BY e.embedding <=> :query_vec
+          OFFSET 0
+        ) ranked
+        CROSS JOIN LATERAL (
+          SELECT 1 FROM provisions p
+          WHERE p.id = ranked.id AND {eligible}
+          LIMIT 1
+        ) eligible_row
+        ORDER BY ranked.distance"""
+
+
 _DENSE_TEMPLATE = """
         e.provision_id AS id, p.akn_eid, p.text, e.embedding <=> :query_vec AS distance
         FROM provision_embeddings e
         JOIN provisions p ON p.id = e.provision_id {vec_join}
         WHERE {vec_partitions} {vec_scope}
           AND e.model_id = :model_id
-          AND (CAST(:akn_type AS text) IS NULL OR p.akn_type = CAST(:akn_type AS text))
-          AND (p.normative OR CAST(:include_non_normative AS boolean))
-          AND p.excluded_from_pool IS NOT TRUE
           AND {eligible}
         ORDER BY e.embedding <=> :query_vec"""
 
@@ -137,15 +162,20 @@ _DENSE_ONLY_TEMPLATE = """
 
 
 def _dense_body(
-    scope: VersionScope, partitioned: bool, include_drafts: bool
+    scope: VersionScope,
+    partitioned: bool,
+    include_drafts: bool,
+    *,
+    rank_first: bool = False,
 ) -> tuple[str, dict[str, Any]]:
     joins, pred, params = scope_filter(scope, "e.version_id", enacted_ids_only=not include_drafts)
     partitions = "e.jurisdiction_id = ANY(:jurisdiction_ids) AND" if partitioned else ""
-    body = _DENSE_TEMPLATE.format(
+    template = _SCOPED_DENSE_TEMPLATE if rank_first else _DENSE_TEMPLATE
+    body = template.format(
         vec_join=joins,
         vec_partitions=partitions,
         vec_scope=pred,
-        eligible=_searchable("p"),
+        eligible=_PROVISION_FILTER.format(eligible=_searchable("p")),
     )
     return body, params
 
@@ -182,7 +212,12 @@ def _hybrid_sql(
         lexical = f"SELECT id, {score} AS score FROM in_scope"  # noqa: S608
     else:
         in_scope, lexical = "", f"SELECT p.id, p.{score} AS score {rows}"
-    body, dense_params = _dense_body(scope, partitioned, include_drafts)
+    body, dense_params = _dense_body(
+        scope,
+        partitioned,
+        include_drafts,
+        rank_first=scope_first and partitioned and isinstance(scope, CurrentScope),
+    )
     sql = _HYBRID_TEMPLATE.format(
         in_scope=in_scope,
         lexical=lexical,
