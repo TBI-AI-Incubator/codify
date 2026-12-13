@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import io
+import sys
+import time
 
 import httpx
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 from pypdf import PdfReader
 
 import codify.acquisition.adapters  # noqa: F401  registers adapters
@@ -17,10 +21,18 @@ from codify.acquisition.adapters.un import (
     UnTreatyMissing,
     english_pages,
 )
-from codify.acquisition.adapters.un.english_pages import UnclassifiedPageAfterEnglish
+from codify.acquisition.adapters.un.english_pages import (
+    EnglishBlockError,
+    MixedLanguagePages,
+    UnclassifiedPageAfterEnglish,
+    UnclassifiedPageBeforeEnglish,
+    UnconfirmedEnglishPages,
+    classify,
+)
 from codify.acquisition.adapters.un.treaties import (
     chapter_ids,
     conclusion_parts,
+    cut_english,
     parse_status,
     pdf_link,
     roman_to_int,
@@ -43,6 +55,10 @@ _ES = (
 )
 _RU = "Государства участники настоящей Конвенции договорились о следующем порядке"
 _LIST = "Done at Lantern Town. Signed: A. Smith."
+_BILINGUAL_CLAUSES = (
+    "The Parties shall maintain the register of lanterns in the harbour and publish it yearly. "
+    "Les Parties tiennent le registre des lanternes dans le port de la ville et le publient."
+)
 
 
 def make_pdf(pages: list[str]) -> bytes:
@@ -78,38 +94,47 @@ def make_pdf(pages: list[str]) -> bytes:
     return out.getvalue()
 
 
-def test_english_block_keeps_blank_pages_inside_and_takes_its_cover() -> None:
-    texts = [_FR, _FR, "COVER TITLE", "", _EN, "", _EN, _LIST, _EN, "", "TITRE", "", _FR, _ES]
-    assert english_pages(texts) == range(2, 10)
+def test_english_block_keeps_blank_pages_inside_and_its_english_title_page() -> None:
+    texts = [_FR, _FR, "CONVENTION ON THE HARBOUR", "", _EN, _EN, "", _EN, _EN, "", _FR, _ES]
+    assert english_pages(texts) == list(range(2, 9))
+    with pytest.raises(UnclassifiedPageBeforeEnglish):
+        english_pages([_FR, _FR, "VIENNA CONVENTION", "", _EN, _EN, _FR])
 
 
-def test_blank_pages_before_the_cover_are_not_claimed() -> None:
-    assert english_pages([_FR, "", "", _EN, _EN, "", _ES]) == range(3, 6)
+def test_an_english_title_page_is_taken_but_not_a_short_page_in_another_script() -> None:
+    assert english_pages([_FR, "CONVENTION ON THE HARBOUR LANTERNS", "", _EN, _EN, _FR]) == [
+        1,
+        2,
+        3,
+        4,
+    ]
+    assert english_pages([_FR, "(с) (d) AS -20-", _EN, _EN, _FR]) == [2, 3]
 
 
-def test_a_stray_certificate_page_is_ignored_beside_a_dominant_block() -> None:
-    texts = [_EN] * 6 + [_FR] * 4 + ["I certify that this is a true copy. " + _EN]
-    assert english_pages(texts) == range(0, 6)
+def test_blank_pages_before_the_text_are_not_claimed() -> None:
+    assert english_pages([_FR, "", "", _EN, _EN, "", _ES]) == [3, 4]
 
 
-def test_no_english_raises() -> None:
+def test_a_certificate_and_a_distant_stray_page_are_ignored_beside_a_dominant_block() -> None:
+    texts = [_EN] * 6 + [_FR] * 4 + ["I hereby certify that this is a true copy. " + _EN]
+    assert english_pages(texts) == list(range(6))
+    assert english_pages([_EN] * 6 + [_FR] * 12 + [_EN]) == list(range(6))
+
+
+def test_no_english_raises_and_counts_pages_without_text() -> None:
     with pytest.raises(EnglishBlockNotFound):
         english_pages([_FR, _ES, "", _RU])
+    with pytest.raises(EnglishBlockNotFound, match="3 of 4 pages carry no text"):
+        english_pages(["", "", "", _FR])
 
 
 def test_comparable_english_blocks_raise() -> None:
     with pytest.raises(AmbiguousEnglishBlocks) as err:
-        english_pages([_EN, _EN, _FR, _EN, _ES])
-    assert err.value.blocks == [range(0, 2), range(3, 4)]
+        english_pages([_EN, _EN, _FR, _FR, _FR, _FR, _FR, _FR, _EN, _ES])
+    assert err.value.blocks == [range(0, 2), range(8, 9)]
 
 
 _GARBLED = " ".join(["xqzvk wjhtp"] * 30)
-
-
-def test_the_cover_walk_is_bounded_to_two_short_pages() -> None:
-    texts = [_FR, _FR, "Fait a Geneve", "SIGNATURES A", "SIGNATURES B", _EN, _EN, _FR]
-    assert english_pages(texts).start == 3
-    assert english_pages([_FR, "SIGNATURES", _EN, _EN, _FR]).start == 1
 
 
 def test_garbled_pages_end_an_english_run_and_the_cut_names_them() -> None:
@@ -122,17 +147,557 @@ def test_garbled_pages_end_an_english_run_and_the_cut_names_them() -> None:
 def test_an_unclassifiable_annex_is_kept_only_with_more_english_or_a_closing() -> None:
     annex = " ".join(["Item 14 Lot 9 Block"] * 12)
     # Annex pages inside the English text keep the English page after them.
-    assert english_pages([_EN] * 6 + [annex, annex, _EN, _FR]) == range(0, 9)
-    assert english_pages([_EN] * 3 + [annex, "IN WITNESS WHEREOF", _FR]) == range(0, 5)
+    assert english_pages([_EN] * 6 + [annex, annex, _EN, _FR]) == list(range(9))
+    assert english_pages([_EN] * 3 + [annex, "IN WITNESS WHEREOF", _FR]) == list(range(5))
     with pytest.raises(UnclassifiedPageAfterEnglish) as err:
         english_pages([_EN] * 3 + [annex, _FR])
     assert err.value.page == 3
 
 
-def test_a_short_closing_page_stays_but_the_next_title_does_not() -> None:
-    assert english_pages([_EN, _EN, "Done at Geneva", _FR]) == range(0, 3)
-    assert english_pages([_EN, _EN, "", "TITRE EN FRANCAIS", "", _FR]) == range(0, 3)
-    assert english_pages([_EN, _EN, "IN WITNESS WHEREOF", _FR]) == range(0, 3)
+def test_a_short_closing_page_stays_but_a_heading_in_no_known_language_does_not() -> None:
+    assert english_pages([_EN, _EN, "Done at Geneva", _FR]) == [0, 1, 2]
+    assert english_pages([_EN, _EN, "", "TITRE DE LA CONVENTION EN FRANCAIS", "", _FR]) == [0, 1]
+    assert english_pages([_EN, _EN, "IN WITNESS WHEREOF", _FR]) == [0, 1, 2]
+    assert english_pages([_EN, _EN, "C.N.12.1990 (Annex)", _FR]) == [0, 1]
+    assert english_pages([_EN, _EN, "PROTOCOLE DE LA", "IN WITNESS WHEREOF", _FR]) == [0, 1]
+
+
+def test_a_signature_page_of_accented_names_after_the_text_is_kept_or_raises() -> None:
+    names = "FOR THE REPUBLIC OF PERU: José Pérez FOR THE KINGDOM OF SPAIN: Ramón Núñez"
+    assert english_pages([_FR, _EN, _EN, names, _FR]) == [1, 2, 3]
+    crowded = "FOR PERU: José Pérez FOR SPAIN: Ramón Núñez FOR CHILE: Andrés"
+    with pytest.raises(UnclassifiedPageAfterEnglish) as err:
+        english_pages([_FR, _EN, _EN, crowded, _FR])
+    assert err.value.page == 3
+    packed = "FOR PERU: José Pérez Ramón Núñez Andrés Hervé Gaëtan Inés"
+    with pytest.raises(UnclassifiedPageAfterEnglish):
+        english_pages([_FR, _EN, _EN, packed, _FR])
+
+
+def test_treaty_wording_about_notifications_is_not_taken_for_a_depositary_sheet() -> None:
+    closing = f"{_EN} The amendment shall be circulated by depositary notification."
+    assert english_pages([_EN, _EN, closing, _FR]) == [0, 1, 2]
+    sheet = "Reference: C.N.12.1990.TREATIES-1 (Depositary Notification) LANTERN CONVENTION"
+    assert classify(sheet) == "other"
+
+
+def test_two_pages_without_text_inside_the_english_are_not_trusted() -> None:
+    with pytest.raises(UnconfirmedEnglishPages):
+        english_pages([_EN, "", "", _EN, _FR])
+
+
+def test_a_garbled_scan_after_the_text_stays_out_despite_stray_english_words() -> None:
+    scan = " ".join(["HacToaiunH npOTOKOji CTaTbH KoHBeHuHH"] * 6) + " the of"
+    assert english_pages([_EN, _EN, _EN, scan, _FR]) == [0, 1, 2]
+
+
+def test_facing_pages_must_alternate_single_english_and_foreign_pages() -> None:
+    with pytest.raises(EnglishBlockError):
+        english_pages([_EN, _FR, _EN, "", "", _EN, _FR, _EN, _FR])
+    with pytest.raises(EnglishBlockError):
+        english_pages([_EN, _FR, _EN, "", _EN, _FR, _EN, _FR])
+    with pytest.raises(EnglishBlockError):
+        english_pages([_EN, _FR, _ES] * 4)
+
+
+def test_an_english_closing_between_facing_pages_is_not_dropped() -> None:
+    testimonium = f"IN WITNESS WHEREOF the Parties. {_FR} {_FR}"
+    with pytest.raises(AmbiguousEnglishBlocks):
+        english_pages([_EN, testimonium, _EN, _FR, _EN])
+
+
+def test_a_page_without_text_between_facing_pages_of_another_language_raises() -> None:
+    texts = [_EN, _FR, "", _FR, _EN, _FR, "", _FR, _EN, _FR, "", _FR, _EN, _FR]
+    with pytest.raises(AmbiguousEnglishBlocks):
+        english_pages(texts)
+    short = [_EN, _FR, "Article 9 Done.", _FR, _EN, _FR, "Article 9 Done.", _FR, _EN, _FR]
+    with pytest.raises(AmbiguousEnglishBlocks):
+        english_pages(short)
+
+
+def test_pages_after_a_blank_page_past_the_text_are_still_examined() -> None:
+    spanish = "Las Partes en la presente Convención acuerdan que los faroles se encenderán."
+    assert english_pages([*[_EN] * 5, "", "DONE at Lantern Town", spanish, _ES]) == list(range(7))
+    table = " ".join(["Item 14 Lot 9 Block"] * 12)
+    with pytest.raises(UnclassifiedPageAfterEnglish) as err:
+        english_pages([*[_EN] * 5, "", table, _FR, _FR])
+    assert err.value.page == 6
+
+
+def test_a_lone_title_match_does_not_beat_a_dominant_text_it_does_not_open() -> None:
+    body = "The Parties agree that each State shall keep a register of ships, open to the public."
+    rectification = (
+        "PROCES-VERBAL of rectification of the original of the Convention on Harbour Lanterns "
+        f"{body} {body} {body}"
+    )
+    texts = ["", *[body] * 40, *[_FR] * 12, rectification, f"{body} {body} {body}", *[_FR] * 4]
+    with pytest.raises(AmbiguousEnglishBlocks):
+        english_pages(texts, title="Convention on Harbour Lanterns")
+
+
+def test_short_english_blocks_still_count_against_dominance() -> None:
+    with pytest.raises(AmbiguousEnglishBlocks):
+        english_pages([*[_EN] * 3, *[_FR] * 12, _EN, _EN])
+
+
+def test_an_annex_with_its_own_title_page_raises_rather_than_being_dropped() -> None:
+    with pytest.raises(AmbiguousEnglishBlocks):
+        english_pages([*[_EN] * 6, *[_FR] * 12, "ANNEX TO THE CONVENTION", _EN, _EN])
+
+
+def test_numbered_instruments_in_one_english_run_are_not_published_as_one() -> None:
+    texts = [
+        *_instrument("PROTOCOL 1 ON HARBOUR LANTERNS"),
+        *_instrument("PROTOCOL 2 ON HARBOUR LANTERNS"),
+        *[_FR] * 12,
+    ]
+    with pytest.raises(AmbiguousEnglishBlocks):
+        english_pages(texts, title="Protocol 2 on Harbour Lanterns")
+
+
+def test_a_folio_number_before_a_running_heading_does_not_split_facing_pages() -> None:
+    for folio in ("{n}\n", "- {n} - "):
+        texts = [
+            x
+            for n in (1, 2, 3)
+            for x in (f"{folio.format(n=n)}CONVENTION ON HARBOUR LANTERNS {_EN}", _FR)
+        ]
+        assert english_pages(texts, title="Convention on Harbour Lanterns") == [0, 2, 4]
+
+
+_TABLE = " ".join(["Item 14 Lot 9 Block"] * 12)
+
+
+@pytest.mark.parametrize("token", [" UN 1203", " Rio de Janeiro", " Montréal"])
+def test_one_foreign_looking_token_does_not_excuse_dropping_a_page_after_the_text(
+    token: str,
+) -> None:
+    with pytest.raises(UnclassifiedPageAfterEnglish):
+        english_pages([*[_EN] * 3, _TABLE + token, _FR])
+    with pytest.raises(UnclassifiedPageAfterEnglish):
+        english_pages([*[_EN] * 3, _TABLE + token, "IN WITNESS WHEREOF", _FR])
+
+
+def test_facing_cuts_check_the_english_side_page_beyond_each_end() -> None:
+    pairs = [_EN, _FR] * 5
+    with pytest.raises(UnclassifiedPageAfterEnglish):
+        english_pages([*pairs, _TABLE, _FR])
+    with pytest.raises(UnclassifiedPageBeforeEnglish):
+        english_pages([_TABLE, _FR, *pairs])
+    with pytest.raises(UnclassifiedPageAfterEnglish):
+        english_pages([*pairs, "(Signed) J. Smith", _FR])
+    assert english_pages([*pairs, "Signed for the Parties", _FR]) == [0, 2, 4, 6, 8, 10]
+
+
+def test_a_final_act_reciting_the_title_does_not_beat_a_larger_convention() -> None:
+    body = "The Parties agree that each State shall keep a register of ships, open to the public."
+    page = f"{body} {body} {body}"
+    act = f"FINAL ACT of the conference, which adopted the Convention on Harbour Lanterns. {page}"
+    convention = [f"COHVBNTION ON HARBOUR {page}", *[page] * 13]
+    french = "Les États parties conviennent de tenir un registre des navires, ouvert au public."
+    with pytest.raises(AmbiguousEnglishBlocks):
+        english_pages(
+            [act, *[page] * 4, *[french] * 12, *convention, *[french] * 12],
+            title="Convention on Harbour Lanterns",
+        )
+
+
+_CHINESE = "本公约缔约国同意港口的灯笼应予点亮。各缔约国应保存登记册，并向公众开放。"
+# Each generated page carries its true language: E (English), F (another language),
+# B (both on one page) or blank. The oracle reads only these labels, never the code's.
+_TRUTH = {
+    "E": [
+        _EN,
+        "CONVENTION ON THE HARBOUR",
+        "VIENNA CONVENTION",
+        "(Signed) J. Smith",
+        _TABLE,
+        _TABLE + " UN 1203",
+        "IN WITNESS WHEREOF",
+        "FOR PERU: José Pérez FOR SPAIN: Ramón Núñez FOR CHILE: Andrés",
+        f"{_EN} The Secretary-General shall transmit certified true copies to all States.",
+        f"{_EN} The English and French texts being equally authentic.",
+        "Schedule 1 12.5 33.1 47.0 18.2 9.9 61.4 22.7 30.3 44.8 15.6 12.1 70.2 81.9 26.4 33.3",
+        "Schedule 1 " + "0.1 " * 60,
+        f"CERTIFIED TRUE COPY INTERNATIONAL CONVENTION ON HARBOUR LANTERNS {_EN}",
+    ],
+    "F": [
+        _FR,
+        _ES,
+        _RU,
+        _CHINESE,
+        "CONVENTION SUR LES LANTERNES DU PORT ET DE LA RADE",
+        "PROTOCOLE DE LA",
+    ],
+    "B": [
+        " ".join([_EN, _FR, _EN, _FR]),
+        f"IN WITNESS WHEREOF the Parties. {_FR} {_FR}",
+        "The Parties shall maintain the register. Les Parties tiennent le registre.",
+        _BILINGUAL_CLAUSES,
+    ],
+    "blank": [""],
+}
+_BLANKS_END_TEXT = 5
+
+
+@st.composite
+def _copies(draw: st.DrawFn) -> list[tuple[str, str]]:
+    kinds = draw(
+        st.lists(st.sampled_from(["E", "E", "F", "F", "B", "blank"]), min_size=1, max_size=24)
+    )
+    return [(k, draw(st.sampled_from(_TRUTH[k]))) for k in kinds]
+
+
+@given(_copies())
+@settings(max_examples=600, deadline=None)
+def test_no_english_page_beside_the_cut_is_dropped_without_a_raise(
+    copy: list[tuple[str, str]],
+) -> None:
+    truth = [k for k, _ in copy]
+    try:
+        pages = english_pages([t for _, t in copy])
+    except EnglishBlockError:
+        return
+    assert all(truth[i] in ("E", "blank") for i in pages), (copy, pages)
+    contiguous = pages == list(range(pages[0], pages[-1] + 1))
+    # Pages a cut leaves out between kept pages must be another language.
+    assert all(truth[i] == "F" for i in range(pages[0], pages[-1]) if i not in pages)
+    for step, edge in ((-1, pages[0]), (1, pages[-1])):
+        seen, blanks, i = 0, 0, edge + step
+        while 0 <= i < len(truth) and seen < (1 if contiguous else 2):
+            if truth[i] == "blank":
+                blanks += 1
+                if blanks >= _BLANKS_END_TEXT:
+                    break
+            else:
+                assert truth[i] == "F", (copy, pages, i)
+                seen, blanks = seen + 1, 0
+            i += step
+
+
+def test_a_bilingual_page_at_either_end_raises() -> None:
+    bilingual = " ".join([_EN, _FR, _EN, _FR])
+    with pytest.raises(MixedLanguagePages):
+        english_pages([*[_EN] * 4, bilingual, _FR])
+    with pytest.raises(MixedLanguagePages):
+        english_pages([_FR, bilingual, *[_EN] * 4, _FR])
+    testimonium = f"IN WITNESS WHEREOF the undersigned have signed this Convention. {_FR} {_FR}"
+    with pytest.raises(UnclassifiedPageAfterEnglish):
+        english_pages([*[_EN, _FR] * 5, testimonium, _FR])
+
+
+def test_final_clause_pages_are_not_taken_for_sheets_or_foreign_pages() -> None:
+    copies = f"{_EN} The Secretary-General shall transmit certified true copies to all States."
+    authentic = f"{_EN} The English and French texts being equally authentic."
+    assert english_pages([_FR, *[_EN] * 4, copies, authentic, _FR]) == list(range(1, 7))
+    schedule = "Schedule 1 12.5 33.1 47.0 18.2 9.9 61.4 22.7 30.3 44.8 15.6 12.1 70.2 81.9 26.4"
+    with pytest.raises(UnclassifiedPageAfterEnglish):
+        english_pages([*[_EN, _FR] * 5, schedule, _FR])
+
+
+def test_a_heading_naming_another_instrument_does_not_match_the_title() -> None:
+    title = "International Convention on Harbour Lanterns"
+    letterhead = "UNITED NATIONS 1961 Certified true copy XXVII-7 TREATY SERIES 1961 No. 12"
+    convention = [f"{letterhead} INTERNATIONAL CONVENTION ON HARBOUR LANTERNS {_EN}", _EN, _EN]
+    for other in ("PROTOCOL TO THE", "AMENDMENTS TO THE"):
+        instrument = [f"{other} INTERNATIONAL CONVENTION ON HARBOUR LANTERNS {_EN}", _EN, _EN]
+        texts = [*instrument, *[_FR] * 12, *convention, *[_FR] * 12]
+        assert english_pages(texts, title=title) == [15, 16, 17]
+
+
+def test_two_blocks_opening_with_the_title_raise() -> None:
+    block = [f"INTERNATIONAL CONVENTION ON HARBOUR LANTERNS {_EN}", _EN, _EN]
+    with pytest.raises(AmbiguousEnglishBlocks):
+        english_pages(
+            [*block, *[_FR] * 12, *block, *[_FR] * 12],
+            title="International Convention on Harbour Lanterns",
+        )
+
+
+@pytest.mark.parametrize("heading", ["PROTOCOLE DE LA", "ACCORD RELATIF"])
+def test_a_short_foreign_heading_inside_the_english_raises(heading: str) -> None:
+    with pytest.raises(MixedLanguagePages):
+        english_pages([*[_EN] * 3, heading, *[_EN] * 3, _FR])
+
+
+@pytest.mark.parametrize(
+    "bilingual",
+    [
+        "The Parties shall maintain the register. Les Parties tiennent le registre.",
+        _BILINGUAL_CLAUSES,
+    ],
+)
+def test_a_bilingual_page_with_little_english_inside_the_english_raises(bilingual: str) -> None:
+    with pytest.raises(MixedLanguagePages):
+        english_pages([_EN, bilingual, _EN, _FR])
+
+
+def test_a_bilingual_clause_page_before_the_english_raises() -> None:
+    with pytest.raises(UnclassifiedPageBeforeEnglish):
+        english_pages([_BILINGUAL_CLAUSES, _EN, _EN, _FR])
+
+
+def test_a_multilingual_title_page_before_the_english_is_left_out() -> None:
+    title_page = (
+        "CONVENTION ON THE LIGHTING OF LANTERNS OF THE HARBOUR CONVENTION CONCERNANT LA "
+        "LUMIERE DE LANTERNES DE PORT CONVENCION SOBRE LA LUZ DE FAROLES DE PUERTO MARITIMO"
+    )
+    assert english_pages([title_page, _EN, _EN, _FR]) == [1, 2]
+
+
+def test_garbled_ocr_with_a_stray_foreign_word_stays_inside_the_english() -> None:
+    ocr = " ".join(["(3-d~tby1 l.l-di- the of 4-bu~ene) de"] * 8)
+    assert english_pages([_EN, _EN, ocr, _EN, _EN, _FR]) == [0, 1, 2, 3, 4]
+
+
+def test_a_bilingual_page_between_facing_pages_raises() -> None:
+    bilingual = " ".join([_EN, _FR, _FR, _FR])
+    with pytest.raises(AmbiguousEnglishBlocks):
+        english_pages([_EN, _FR, _EN, bilingual, _EN, _FR])
+
+
+def test_a_sole_block_whose_heading_names_another_instrument_raises() -> None:
+    protocol = f"PROTOCOL TO THE INTERNATIONAL CONVENTION ON HARBOUR LANTERNS {_EN}"
+    with pytest.raises(AmbiguousEnglishBlocks):
+        english_pages(
+            [protocol, _EN, _EN, _FR], title="International Convention on Harbour Lanterns"
+        )
+
+
+def test_a_facing_cut_extended_to_a_closing_keeps_the_blank_page_it_crosses() -> None:
+    assert english_pages([*[_EN, _FR] * 3, "", "IN WITNESS WHEREOF", _FR]) == [0, 2, 4, 6, 7]
+
+
+def test_treaty_headings_mark_instruments_but_treaty_series_is_letterhead() -> None:
+    ep = sys.modules["codify.acquisition.adapters.un.english_pages"]
+    assert ep._heading(f"UNITED NATIONS TREATY SERIES No. 12 TREATY ON LANTERN OIL {_EN}") == (
+        "TREATY ON LANTERN OIL"
+    )
+    texts = [
+        *_instrument("CONVENTION ON HARBOUR LANTERNS"),
+        *_instrument("TREATY ON LANTERN OIL"),
+        *[_FR] * 12,
+    ]
+    for title in ("Treaty on Lantern Oil", "Convention on Harbour Lanterns"):
+        with pytest.raises(AmbiguousEnglishBlocks):
+            english_pages(texts, title=title)
+
+
+def test_a_decimal_schedule_beside_facing_pages_raises_rather_than_being_dropped() -> None:
+    with pytest.raises(UnclassifiedPageAfterEnglish):
+        english_pages([*[_EN, _FR] * 5, "Schedule 1 " + "0.1 " * 60, _FR])
+
+
+@pytest.mark.parametrize(
+    "title", ["International Convention on Harbour Lanterns", "Treaty on Harbour Lanterns"]
+)
+def test_certified_true_copy_above_the_title_is_not_a_depositary_sheet(title: str) -> None:
+    texts = [_FR, f"CERTIFIED TRUE COPY {title.upper()} {_EN}", _EN, _EN, _EN, _FR]
+    assert english_pages(texts, title=title) == [1, 2, 3, 4]
+
+
+def test_a_one_page_block_opening_with_the_title_beside_a_longer_one_raises() -> None:
+    heading = "INTERNATIONAL CONVENTION ON HARBOUR LANTERNS"
+    texts = [f"{heading} {_EN}", _EN, _EN, *[_FR] * 12, f"{heading} {_EN}"[:150], *[_FR] * 12]
+    with pytest.raises(AmbiguousEnglishBlocks):
+        english_pages(texts, title="International Convention on Harbour Lanterns")
+
+
+@pytest.mark.parametrize("prefix", ["TITLE:", "ENGLISH"])
+def test_two_blocks_opening_with_a_prefixed_title_raise(prefix: str) -> None:
+    block = [f"{prefix} INTERNATIONAL CONVENTION ON HARBOUR LANTERNS {_EN}", _EN, _EN]
+    with pytest.raises(AmbiguousEnglishBlocks):
+        english_pages(
+            [*block, *[_FR] * 12, *block, *[_FR] * 12],
+            title="International Convention on Harbour Lanterns",
+        )
+
+
+def test_letterhead_does_not_hide_a_change_of_instrument() -> None:
+    letterhead = "UNITED NATIONS 1961 Certified true copy XXVII-7 TREATY SERIES 1961 No. 12"
+    run = [
+        *_instrument(f"{letterhead} CONVENTION ON HARBOUR LANTERNS"),
+        *_instrument(f"{letterhead} PROTOCOL ON LANTERN OIL"),
+        *[_FR] * 12,
+    ]
+    facing: list[str] = []
+    for part in ("OIL", "WICKS", "GLASS"):
+        facing += [f"{letterhead} PROTOCOL ON LANTERN {part} {_EN}", _FR]
+    with pytest.raises(AmbiguousEnglishBlocks):
+        english_pages(run, title="Protocol on Lantern Oil")
+    with pytest.raises(AmbiguousEnglishBlocks):
+        english_pages(facing, title="Protocol on Lantern Wicks")
+
+
+@pytest.mark.parametrize(
+    "page",
+    ["(Signed) J. McDonald", "For El Salvador: J. de la Cruz", "Peru: ........................"],
+)
+def test_names_and_dot_leaders_beside_the_cut_are_not_foreign(page: str) -> None:
+    ep = sys.modules["codify.acquisition.adapters.un.english_pages"]
+    assert not ep._strongly_other(page)
+    with pytest.raises(UnclassifiedPageAfterEnglish):
+        english_pages([*[_EN] * 4, page, _FR])
+    with pytest.raises(UnclassifiedPageAfterEnglish):
+        english_pages([*[_EN, _FR] * 5, page, _FR])
+
+
+def test_title_scoring_stays_fast_on_a_long_facing_copy() -> None:
+    texts: list[str] = []
+    for n in range(3000):
+        texts += [f"PROTOCOL {n} ON HARBOUR LANTERNS {_EN}", _FR]
+    started = time.monotonic()
+    with pytest.raises(AmbiguousEnglishBlocks):
+        english_pages(texts, title="Protocol 7 on Harbour Lanterns")
+    assert time.monotonic() - started < 2
+
+
+def test_facing_pages_keep_the_english_and_drop_the_other_language() -> None:
+    texts = ["", _EN, _FR, _EN, _FR, _EN, _FR, _EN, _FR, ""]
+    assert english_pages(texts) == [1, 3, 5, 7]
+
+
+def test_facing_pages_keep_an_english_closing_page_after_the_last_english_page() -> None:
+    texts = [_EN, _FR, _EN, _FR, _EN, "IN WITNESS WHEREOF", _FR]
+    assert english_pages(texts) == [0, 2, 4, 5]
+
+
+def test_short_instruments_in_a_row_are_not_taken_for_facing_pages() -> None:
+    texts = [*[_EN, _EN, _FR, _FR] * 3]
+    with pytest.raises(AmbiguousEnglishBlocks):
+        english_pages(texts)
+
+
+def test_pages_printing_english_beside_another_language_raise() -> None:
+    bilingual = " ".join([_EN, _FR, _EN, _FR])
+    with pytest.raises(MixedLanguagePages) as err:
+        english_pages([_FR, "LANTERN CONVENTION", *[bilingual] * 4, _FR])
+    assert err.value.pages == [2, 3, 4, 5]
+    page = " ".join([_EN] * 3)
+    with pytest.raises(MixedLanguagePages) as err:
+        english_pages([_FR, *[page] * 6, bilingual, page, _FR])
+    assert err.value.pages == [7]
+
+
+def test_bilingual_pages_beside_the_chosen_text_raise() -> None:
+    page = " ".join([_EN] * 3)
+    bilingual = " ".join([_EN, _FR, _EN, _FR])
+    with pytest.raises(MixedLanguagePages) as err:
+        english_pages([*[page] * 4, bilingual, bilingual, _FR])
+    assert err.value.pages == [4, 5]
+    with pytest.raises(MixedLanguagePages) as err:
+        english_pages([*[page] * 6, bilingual, *[""] * 10, page, _FR])
+    assert err.value.pages == [6]
+
+
+def _instrument(heading: str) -> list[str]:
+    return [f"{heading} {_EN}", _EN, _EN]
+
+
+def test_the_title_picks_one_instrument_from_a_copy_holding_several() -> None:
+    texts = [
+        *_instrument("CONVENTION ON HARBOUR LANTERNS"),
+        *[_FR] * 12,
+        *_instrument("PROTOCOL ON LANTERN OIL"),
+        *[_FR] * 12,
+    ]
+    assert english_pages(texts, title="Convention on Harbour Lanterns") == [0, 1, 2]
+    assert english_pages(texts, title="Protocol on Lantern Oil") == [15, 16, 17]
+    assert english_pages(texts, title="Protocol on Lantern Oil<superscript>1</superscript>") == [
+        15,
+        16,
+        17,
+    ]
+    with pytest.raises(AmbiguousEnglishBlocks):
+        english_pages(texts, title="Agreement on Bridges")
+
+
+def test_a_brief_instrument_named_by_the_title_is_not_passed_over() -> None:
+    protocol = "PROTOCOL ON LANTERN OIL The Parties shall keep the oil in the store of the harbour."
+    texts = [*_instrument("CONVENTION ON HARBOUR LANTERNS"), *[_FR] * 12, protocol, *[_FR] * 12]
+    with pytest.raises(AmbiguousEnglishBlocks):
+        english_pages(texts, title="Protocol on Lantern Oil")
+    with pytest.raises(AmbiguousEnglishBlocks):
+        english_pages(
+            [*[_EN] * 9, *[_FR] * 12, protocol, *[_FR] * 12], title="Protocol on Lantern Oil"
+        )
+
+
+def test_one_page_instruments_each_with_a_translation_are_not_merged_as_facing_pages() -> None:
+    texts: list[str] = []
+    for part in ("OIL", "WICKS", "GLASS"):
+        texts += [f"PROTOCOL ON LANTERN {part} {_EN}", _FR]
+    with pytest.raises(AmbiguousEnglishBlocks):
+        english_pages(texts, title="Protocol on Lantern Wicks")
+
+
+def test_short_title_pages_mark_instruments_between_facing_pages() -> None:
+    texts: list[str] = []
+    for part in ("OIL", "WICKS", "GLASS"):
+        texts += [f"PROTOCOL ON LANTERN {part}", _EN, _FR]
+    with pytest.raises(AmbiguousEnglishBlocks):
+        english_pages(texts, title="Protocol on Lantern Wicks")
+
+
+def test_two_instruments_in_one_english_run_are_not_published_as_one() -> None:
+    texts = [
+        *_instrument("CONVENTION ON HARBOUR LANTERNS"),
+        *_instrument("PROTOCOL ON LANTERN OIL"),
+        *[_FR] * 12,
+    ]
+    for title in ("Protocol on Lantern Oil", "Convention on Harbour Lanterns"):
+        with pytest.raises(AmbiguousEnglishBlocks):
+            english_pages(texts, title=title)
+
+
+def test_facing_instruments_with_numbered_or_similar_headings_are_not_merged() -> None:
+    numbered: list[str] = []
+    similar: list[str] = []
+    for n, part in (("1", "OIL"), ("2", "WICKS"), ("3", "GLASS")):
+        numbered += [f"PROTOCOL {n} ON HARBOUR LANTERNS {_EN}", _FR]
+        similar += [f"PROTOCOL ON HARBOUR LANTERN {part} {_EN}", _FR]
+    with pytest.raises(AmbiguousEnglishBlocks):
+        english_pages(numbered, title="Protocol 2 on Harbour Lanterns")
+    with pytest.raises(AmbiguousEnglishBlocks):
+        english_pages(similar, title="Protocol on Harbour Lantern Wicks")
+
+
+def test_a_running_heading_on_facing_pages_does_not_split_the_text() -> None:
+    texts = [f"CONVENTION ON HARBOUR LANTERNS {_EN}", _FR] * 3
+    assert english_pages(texts, title="Convention on Harbour Lanterns") == [0, 2, 4]
+
+
+def test_an_annex_after_the_chosen_text_raises_rather_than_being_dropped() -> None:
+    texts = [*[_EN] * 10, *[_FR] * 12, f"ANNEX I {_EN}", _EN, _EN]
+    with pytest.raises(AmbiguousEnglishBlocks):
+        english_pages(texts)
+
+
+def test_a_short_english_page_near_the_choice_raises() -> None:
+    with pytest.raises(AmbiguousEnglishBlocks):
+        english_pages([*[_EN] * 6, _FR, _FR, f"ANNEX {_EN}", _FR])
+
+
+def test_a_cut_mostly_without_text_is_not_trusted() -> None:
+    with pytest.raises(UnconfirmedEnglishPages):
+        english_pages([_EN, "", "", "", _EN, _FR])
+
+
+def test_classify_reads_other_scripts_and_their_latin_ocr_as_not_english() -> None:
+    assert classify(_EN) == "en"
+    assert classify(_FR) == "other"
+    assert classify(_RU) == "other"
+    assert classify(f"{_EN} {_RU}") != "en"
+    chinese = (
+        "本公约缔约国同意港口的灯笼应予点亮。各缔约国应保存登记册，并向公众开放。灯笼应予维护。"
+    )
+    assert classify(f"{_EN} {chinese}") != "en"
+    assert classify(" ".join([_EN] * 4 + [_FR])) != "en"
+    cyrillic_as_latin = " ".join(["HacToaiunH npOTOKOji CTaTbH KoHBeHuHH"] * 6)
+    assert classify(cyrillic_as_latin) == "other"
+    scatter = " ".join(["~ f t! r~ l c ;:. i e ~ f t t E r ~ l t i j k ~ c a b d g h the"] * 12)
+    assert classify(scatter) != "en"
+    assert classify("DOCUMENT INFORMATION FILE NAME : Ch_I_1 VOLUME : VOL-1") == "other"
 
 
 def test_the_client_takes_the_acquirers_pace_when_the_config_sets_none(
@@ -288,6 +853,20 @@ async def test_fetch_returns_the_english_pages_only() -> None:
     assert (meta["total_pages"], meta["english_first_page"], meta["english_last_page"]) == (7, 3, 5)
     assert meta["english_pages_without_text"] == 1
     assert meta["title"] == "Lantern Convention"
+
+
+def test_cut_english_takes_the_instrument_the_title_names() -> None:
+    pdf = make_pdf(
+        [
+            *_instrument("CONVENTION ON HARBOUR LANTERNS"),
+            *[_FR] * 12,
+            *_instrument("PROTOCOL ON LANTERN OIL"),
+            *[_FR] * 12,
+        ]
+    )
+    body, stats = cut_english(pdf, "Protocol on Lantern Oil")
+    assert (stats["english_first_page"], stats["english_last_page"]) == (16, 18)
+    assert "PROTOCOL ON LANTERN OIL" in (PdfReader(io.BytesIO(body)).pages[0].extract_text() or "")
 
 
 @pytest.mark.asyncio
