@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import io
 import json
+import zipfile
+from collections.abc import Callable
+from urllib.parse import quote
 
 import httpx
 import pytest
@@ -10,12 +14,17 @@ from lxml import etree
 
 import codify.acquisition.adapters  # noqa: F401  registers adapters
 from codify.acquisition import DiscoveryQuery, DocumentRef, get_acquirer, registered_kinds
+from codify.acquisition.adapters.un import akn4un
 from codify.acquisition.adapters.un.akn4un import (
     UnGaResolutionsAcquirer,
     UnResolutionMissing,
+    archive_member,
+    archive_members,
+    collection_parts,
     file_index,
     reshape,
     resolution_number,
+    resolution_works,
 )
 from codify.akn._parser import parse_document
 from codify.jurisdictions import SourceAdapter
@@ -211,10 +220,18 @@ def _handler(request: httpx.Request) -> httpx.Response:
     return httpx.Response(404)
 
 
-def _acquirer() -> UnGaResolutionsAcquirer:
+@pytest.fixture(autouse=True)
+def _fresh_caches() -> None:
+    akn4un._ARCHIVES.clear()
+    akn4un._WORKS.clear()
+
+
+def _acquirer(
+    handler: Callable[[httpx.Request], httpx.Response] = _handler,
+) -> UnGaResolutionsAcquirer:
     adapter = SourceAdapter(kind="un_akn4un", name="un-ga", rate_limit_per_minute=60)
     return UnGaResolutionsAcquirer(
-        adapter, client=httpx.AsyncClient(transport=httpx.MockTransport(_handler))
+        adapter, client=httpx.AsyncClient(transport=httpx.MockTransport(handler))
     )
 
 
@@ -284,3 +301,177 @@ async def test_fetch_refuses_a_language_the_repository_lacks() -> None:
     refs = await _discover(DiscoveryQuery())
     with pytest.raises(UnResolutionMissing):
         await _acquirer().fetch(refs[0].model_copy(update={"languages": ["rus"]}))
+
+
+def test_file_index_takes_the_language_from_the_folder_where_the_name_has_none() -> None:
+    archive = "86session/GA resolutions_86session_English.zip"
+    index = file_index(
+        [
+            f"{archive}/English/86_12.xml",
+            "86session/French/86_13_f.xml",
+            "86session/English/86_14.xml",
+            "86session/Notes/86_15.xml",
+        ]
+    )
+    assert index[("86", "12", "")] == {"eng": f"{archive}/English/86_12.xml"}
+    assert index[("86", "13", "")] == {"fra": "86session/French/86_13_f.xml"}
+    assert ("86", "14", "") in index
+    assert ("86", "15", "") not in index
+
+
+def _zip(members: dict[str, bytes]) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as zf:
+        for name, data in members.items():
+            zf.writestr(name, data)
+    return buffer.getvalue()
+
+
+def test_archive_members_lists_only_safe_non_empty_xml() -> None:
+    archive = _zip(
+        {
+            "English/86_12.xml": SINGLE,
+            "../86_13.xml": SINGLE,
+            "/86_14.xml": SINGLE,
+            "English\\86_15.xml": SINGLE,
+            "Russian/86_12_R.xml": b"",
+            "English/notes.txt": b"x",
+        }
+    )
+    assert archive_members(archive) == ["English/86_12.xml"]
+    assert archive_member(archive, "English/86_12.xml") == SINGLE
+    with pytest.raises(UnResolutionMissing):
+        archive_member(archive, "../86_13.xml")
+
+
+def test_archive_member_holds_the_size_bound(monkeypatch: pytest.MonkeyPatch) -> None:
+    archive = _zip({"English/86_12.xml": SINGLE})
+    monkeypatch.setattr(akn4un, "_MEMBER_MAX", len(SINGLE) - 1)
+    assert archive_members(archive) == []
+    with pytest.raises(UnResolutionMissing):
+        archive_member(archive, "English/86_12.xml")
+
+
+def test_resolution_works_dates_each_part_of_each_record() -> None:
+    works = resolution_works(
+        [
+            {"symbol": "A/RES/86/12", "adoption_date": "4 March 2031"},
+            {"symbol": "A/RES/86/40 A-B", "adoption_date": "2032-01-05 00:00:00"},
+            {"symbol": "A/RES/ES-14/3", "adoption_date": "6 May 2031"},
+            {"symbol": "A/RES/86/41", "adoption_date": ""},
+        ]
+    )
+    assert works == {
+        "A/RES/86/12": "/akn/un/statement/resolution/2031/86-12",
+        "A/RES/86/40 A": "/akn/un/statement/resolution/2032/86-40a",
+        "A/RES/86/40 B": "/akn/un/statement/resolution/2032/86-40b",
+        "A/RES/ES-14/3": "/akn/un/statement/resolution/2031/es-14-3",
+    }
+
+
+def test_reshape_points_links_to_dated_resolutions_at_their_codify_works() -> None:
+    linked = SINGLE.replace(
+        b"Recalling its resolution on lighthouse keepers,",
+        b'Recalling resolutions <a href="https://docs.un.org/en/A/RES/86/12">86/12</a>, '
+        b'<a href="https://undocs.org/ch/A/RES/86/40b">86/40 B</a>, '
+        b'<a href="https://undocs.org/en/A/RES/60/1">60/1</a> and '
+        b'<a href="https://docs.un.org/en/S/RES/2999(2031)">2999</a>,',
+    )
+    works = {
+        "A/RES/86/12": "/akn/un/statement/resolution/2031/86-12",
+        "A/RES/86/40 B": "/akn/un/statement/resolution/2031/86-40b",
+    }
+    refs = parse_document(reshape(linked, works=works)).recitals[0].references
+    assert [(r.kind, r.target_uri, r.origin) for r in refs] == [
+        ("citation", "/akn/un/statement/resolution/2031/86-12", "href"),
+        ("citation", "/akn/un/statement/resolution/2031/86-40b", "href"),
+        ("citation", "https://undocs.org/en/A/RES/60/1", "href"),
+        ("citation", "https://docs.un.org/en/S/RES/2999(2031)", "href"),
+    ]
+
+
+def test_reshape_finds_a_part_its_own_uri_leaves_unlettered_by_the_collection_label() -> None:
+    unlettered = COLLECTION.replace(f'"{_C}A/'.encode(), f'"{_C}/'.encode()).replace(
+        b'showAs="A"', b'showAs="Resolution A"'
+    )
+    assert "harbour charts" in _text(reshape(unlettered, "A"))
+    assert "tide tables" in _text(reshape(unlettered, "B"))
+    with pytest.raises(UnResolutionMissing):
+        reshape(unlettered, "C")
+
+
+def test_collection_parts() -> None:
+    assert collection_parts(COLLECTION) == "A-B"
+    assert collection_parts(SINGLE) == ""
+
+
+_ARCHIVE = "86session/GA resolutions_86session_English.zip"
+_ARCHIVED = {
+    "86session/French/86_44_F.xml": SINGLE.replace(b"lighthouse", b"phare"),
+    "data_extract/86.json": "\n".join(
+        json.dumps(r)
+        for r in [
+            {"symbol": "A/RES/86/12", "adoption_date": "4 March 2031"},
+            {"symbol": "A/RES/86/40", "adoption_date": "2032-01-05 00:00:00"},
+            {"symbol": "A/RES/86/44", "adoption_date": "6 March 2031"},
+        ]
+    ).encode(),
+    _ARCHIVE: _zip(
+        {
+            "English/86_12.xml": SINGLE.replace(
+                b"Recalling its resolution on lighthouse keepers,",
+                b'Recalling <a href="https://docs.un.org/en/A/RES/86/44">86/44</a>,',
+            ),
+            "English/86_40.xml": COLLECTION,
+        }
+    ),
+}
+
+
+def _archived_handler(request: httpx.Request) -> httpx.Response:
+    url = str(request.url)
+    if url.endswith("/repos/UNxml/GAresolutions/commits/HEAD"):
+        return httpx.Response(200, json={"sha": COMMIT})
+    if f"/git/trees/{COMMIT}" in url:
+        tree = [{"path": p, "type": "blob"} for p in _ARCHIVED]
+        return httpx.Response(200, json={"tree": tree, "truncated": False})
+    for path, content in _ARCHIVED.items():
+        if request.url.raw_path.decode().endswith(f"/{COMMIT}/{quote(path)}"):
+            return httpx.Response(200, content=content)
+    return httpx.Response(404)
+
+
+async def test_discover_and_fetch_read_files_inside_a_zip_archive() -> None:
+    refs = [ref async for ref in _acquirer(_archived_handler).discover(DiscoveryQuery())]
+    assert [r.number for r in refs] == ["86-12", "86-40a", "86-40b", "86-44"]
+    assert refs[0].extra["path_eng"] == f"{_ARCHIVE}/English/86_12.xml"
+    assert refs[2].extra["symbol"] == "A/RES/86/40 B"
+    doc = await _acquirer(_archived_handler).fetch(refs[2])
+    assert "tide tables" in _text(doc.primary().content)
+    assert doc.source_url.endswith(quote(_ARCHIVE))
+
+
+async def test_fetch_points_links_at_codify_works_without_discovery_in_the_process() -> None:
+    refs = [ref async for ref in _acquirer(_archived_handler).discover(DiscoveryQuery())]
+    akn4un._ARCHIVES.clear()
+    akn4un._WORKS.clear()
+    doc = await _acquirer(_archived_handler).fetch(refs[0])
+    cited = parse_document(doc.primary().content).recitals[0].references
+    assert [r.target_uri for r in cited] == ["/akn/un/statement/resolution/2031/86-44"]
+    assert "records" not in doc.upstream_metadata
+
+
+async def test_fetch_lands_a_resolution_with_no_english_in_the_languages_it_has() -> None:
+    refs = [ref async for ref in _acquirer(_archived_handler).discover(DiscoveryQuery())]
+    french_only = refs[3]
+    assert french_only.languages == ["fra"]
+    for asked in ([], ["eng", "fra"]):
+        doc = await _acquirer(_archived_handler).fetch(
+            french_only.model_copy(update={"languages": asked})
+        )
+        assert [(b.role, b.language) for b in doc.bodies] == [("primary", "fra")]
+        assert doc.official is not None and doc.official.edition_id == "fr"
+    with pytest.raises(UnResolutionMissing):
+        await _acquirer(_archived_handler).fetch(
+            french_only.model_copy(update={"languages": ["eng"]})
+        )
