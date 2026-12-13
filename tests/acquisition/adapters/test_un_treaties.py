@@ -154,6 +154,17 @@ def test_facing_pages_keep_the_english_and_drop_the_other_language() -> None:
     assert english_pages(texts) == [1, 3, 6, 8]
 
 
+def test_facing_pages_keep_an_english_closing_page_after_the_last_english_page() -> None:
+    texts = [_EN, _FR, _EN, _FR, _EN, "IN WITNESS WHEREOF", _FR]
+    assert english_pages(texts) == [0, 2, 4, 5]
+
+
+def test_short_instruments_in_a_row_are_not_taken_for_facing_pages() -> None:
+    texts = [*[_EN, _EN, _FR, _FR] * 3]
+    with pytest.raises(AmbiguousEnglishBlocks):
+        english_pages(texts)
+
+
 def test_pages_printing_english_beside_another_language_raise() -> None:
     bilingual = " ".join([_EN, _FR, _EN, _FR])
     with pytest.raises(MixedLanguagePages) as err:
@@ -207,6 +218,7 @@ def test_classify_reads_other_scripts_and_their_latin_ocr_as_not_english() -> No
     assert classify(_EN) == "en"
     assert classify(_FR) == "other"
     assert classify(_RU) == "other"
+    assert classify(f"{_EN} {_RU}") != "en"
     cyrillic_as_latin = " ".join(["HacToaiunH npOTOKOji CTaTbH KoHBeHuHH"] * 6)
     assert classify(cyrillic_as_latin) == "other"
     scatter = " ".join(["~ f t! r~ l c ;:. i e ~ f t t E r ~ l t i j k ~ c a b d g h the"] * 12)

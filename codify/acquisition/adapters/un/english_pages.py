@@ -36,6 +36,7 @@ _BOILERPLATE_CHARS = 1500
 _CLOSING = re.compile(r"in witness whereof|in faith whereof|done at|done in|hereby certify", re.I)
 _WORD = re.compile(r"[^\W\d_]+", re.UNICODE)
 _LATIN = re.compile(r"[A-Za-zÀ-ɏ]")
+_OTHER_SCRIPT = re.compile(r"[\u0400-\u04ff\u0600-\u06ff\u3040-\u30ff\u4e00-\u9fff]")
 _TITLE_WORD = re.compile(r"[a-z]{3,}")
 _MARKUP = re.compile(r"<[^>]*>")
 _ANNEX = re.compile(r"\W*(annex|appendix|schedule)\b", re.I)
@@ -108,7 +109,11 @@ def _chars(text: str) -> int:
 def _evidence(text: str) -> tuple[int, int, int]:
     lower = [w.lower() for w in _WORD.findall(text)]
     en = sum(w in _ENGLISH for w in lower)
-    other = sum(w in _OTHER for w in lower) + sum(1 for w in lower if _ACCENTED.search(w))
+    other = (
+        sum(w in _OTHER for w in lower)
+        + sum(1 for w in lower if _ACCENTED.search(w))
+        + sum(1 for w in lower if len(w) > 1 and _OTHER_SCRIPT.search(w))
+    )
     return en, other, len(lower)
 
 
@@ -349,15 +354,20 @@ def english_pages(page_texts: Sequence[str], *, title: str = "") -> list[int]:
     facing: list[list[int]] = []
     candidates: list[list[int]] = []
     for group in _facing(labels, runs):
-        if len(group) >= _MIN_FACING_RUNS:
+        single = sum(sum(labels[i] == "en" for i in run) == 1 for run in group)
+        # Mostly single English pages: short instruments in a row print two or more each.
+        if len(group) >= _MIN_FACING_RUNS and 3 * single >= 2 * len(group):
             facing.append([i for run in group for i in run if labels[i] == "en"])
             candidates.append(facing[-1])
         else:
             candidates += [list(run) for run in group]
     pages = _choose(candidates, page_texts, labels, title)
-    if pages not in facing:
-        start = _title_page(page_texts, labels, pages[0])
-        pages = list(range(start, _closing_stop(page_texts, labels, pages[-1] + 1)))
+    start = _title_page(page_texts, labels, pages[0])
+    stop = _closing_stop(page_texts, labels, pages[-1] + 1)
+    if pages in facing:
+        pages = [*range(start, pages[0]), *pages, *range(pages[-1] + 1, stop)]
+    else:
+        pages = list(range(start, stop))
     mixed = _mixed_beside(page_texts, labels, pages)
     if mixed:
         raise MixedLanguagePages(mixed)
