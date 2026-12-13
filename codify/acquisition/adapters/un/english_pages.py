@@ -38,9 +38,7 @@ _WORD = re.compile(r"[^\W\d_]+", re.UNICODE)
 _LATIN = re.compile(r"[A-Za-zÀ-ɏ]")
 _OTHER_SCRIPT = re.compile(r"[\u0400-\u04ff\u0600-\u06ff\u3040-\u30ff\u4e00-\u9fff]")
 _TITLE_WORD = re.compile(r"[a-z]{3,}")
-_INSTRUMENT = re.compile(
-    r"\b(CONVENTION|PROTOCOL|AGREEMENT|AMENDMENTS?|ARRANGEMENT|DECLARATION|FINAL ACT)\b"
-)
+_INSTRUMENT = re.compile(r"\b(CONVENTION|PROTOCOL|AGREEMENT|AMENDMENTS?|ARRANGEMENT|FINAL ACT)\b")
 _MARKUP = re.compile(r"<[^>]*>")
 _ANNEX = re.compile(r"\W*(annex|appendix|schedule)\b", re.I)
 _MIN_EVIDENCE = 4
@@ -64,7 +62,10 @@ _STEM = 5
 _MIN_TEXT_CHARS = 400
 _MIN_GAP = 10
 _TITLE_CAPS = 0.7
-_HEADING_WORDS = 8
+_HEADING_WORDS = 16
+_TITLE_SPLIT = 0.3
+_HEADING_LEAD = 3
+_DIVISIONS = frozenset("PART CHAPTER ARTICLE SECTION ANNEX APPENDIX SCHEDULE TITLE".split())
 
 
 class EnglishBlockError(ValueError):
@@ -307,11 +308,51 @@ def _is_title(text: str) -> bool:
     ) >= _TITLE_CAPS * len(letters)
 
 
-def _opens_instrument(text: str) -> bool:
-    """A page opening on a capitalised heading that names an instrument."""
+def _heading(text: str) -> str | None:
+    """A page's opening capitalised heading when it leads with an instrument's name.
+
+    A conference title or a part heading does not count.
+    """
     words = _WORD.findall(text)[:_HEADING_WORDS]
     caps = next((k for k, w in enumerate(words) if not w.isupper()), len(words))
-    return caps >= 2 and bool(_INSTRUMENT.search(" ".join(words[:caps])))
+    if caps < 2 or words[0] in _DIVISIONS:
+        return None
+    lead = " ".join(words[: min(caps, _HEADING_LEAD)])
+    return " ".join(words[:caps]) if _INSTRUMENT.search(lead) else None
+
+
+def _split(
+    pages: list[int], texts: Sequence[str], labels: Sequence[Label], title: str
+) -> list[list[int]]:
+    """`pages` cut where an English page, or its short title page, opens another instrument.
+
+    Only where the title names the heading on one side clearly better than the other: a
+    running head repeats, and OCR slips can make one heading read as two.
+    """
+    words = set(_stems(_MARKUP.sub(" ", title)))
+    cuts: list[int] = []
+    last: float | None = None
+    for k, i in enumerate(pages):
+        if labels[i] != "en":
+            continue
+        for j in range(i, max(-1, i - 1 - _TITLE_PAGES), -1):
+            if j < i and labels[j] != "filler":
+                break
+            head = _heading(texts[j])
+            if head is None:
+                continue
+            named = len(words & set(_stems(head))) / len(words) if words else 0.0
+            if (
+                k
+                and last is not None
+                and max(named, last) >= _TITLE_MATCH
+                and abs(named - last) >= _TITLE_SPLIT
+            ):
+                cuts.append(pages.index(j) if j in pages else k)
+            last = named
+            break
+    bounds = [0, *sorted(set(cuts) - {0}), len(pages)]
+    return [pages[a:b] for a, b in zip(bounds, bounds[1:])]
 
 
 def _english_only(text: str) -> bool:
@@ -383,15 +424,13 @@ def english_pages(page_texts: Sequence[str], *, title: str = "") -> list[int]:
         # Mostly single English pages: short instruments in a row print two or more each.
         if len(group) >= _MIN_FACING_RUNS and 3 * single >= 2 * len(group):
             en_pages = [i for run in group for i in run if labels[i] == "en"]
-            starts = [
-                0,
-                *(k for k, i in enumerate(en_pages) if k and _opens_instrument(page_texts[i])),
-            ]
-            for a, b in zip(starts, [*starts[1:], len(en_pages)]):
-                facing.append(en_pages[a:b])
-                candidates.append(facing[-1])
+            for part in _split(en_pages, page_texts, labels, title):
+                facing.append(part)
+                candidates.append(part)
         else:
-            candidates += [list(run) for run in group]
+            candidates += [
+                part for run in group for part in _split(list(run), page_texts, labels, title)
+            ]
     pages = _choose(candidates, page_texts, labels, title)
     start = _title_page(page_texts, labels, pages[0])
     stop = _closing_stop(page_texts, labels, pages[-1] + 1)

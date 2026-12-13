@@ -217,6 +217,30 @@ def test_one_page_instruments_each_with_a_translation_are_not_merged_as_facing_p
         english_pages(texts, title="Protocol on Lantern Wicks")
 
 
+def test_short_title_pages_mark_instruments_between_facing_pages() -> None:
+    texts: list[str] = []
+    for part in ("OIL", "WICKS", "GLASS"):
+        texts += [f"PROTOCOL ON LANTERN {part}", _EN, _FR]
+    with pytest.raises(AmbiguousEnglishBlocks):
+        english_pages(texts, title="Protocol on Lantern Wicks")
+
+
+def test_two_instruments_in_one_english_run_are_not_published_as_one() -> None:
+    texts = [
+        *_instrument("CONVENTION ON HARBOUR LANTERNS"),
+        *_instrument("PROTOCOL ON LANTERN OIL"),
+        *[_FR] * 12,
+    ]
+    for title in ("Protocol on Lantern Oil", "Convention on Harbour Lanterns"):
+        with pytest.raises(AmbiguousEnglishBlocks):
+            english_pages(texts, title=title)
+
+
+def test_a_running_heading_on_facing_pages_does_not_split_the_text() -> None:
+    texts = [f"CONVENTION ON HARBOUR LANTERNS {_EN}", _FR] * 3
+    assert english_pages(texts, title="Convention on Harbour Lanterns") == [0, 2, 4]
+
+
 def test_an_annex_after_the_chosen_text_raises_rather_than_being_dropped() -> None:
     texts = [*[_EN] * 10, *[_FR] * 12, f"ANNEX I {_EN}", _EN, _EN]
     with pytest.raises(AmbiguousEnglishBlocks):
