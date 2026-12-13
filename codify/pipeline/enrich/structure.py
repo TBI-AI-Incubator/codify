@@ -181,9 +181,9 @@ def normalise_rtl_extract(text: str) -> str:
     Italic or underline wrapping a whole line is unwrapped for the same reason.
     """
     text = _MD_BOLD_RE.sub(r"\1", text)
+    text = text.translate(_BIDI_CONTROLS)
     text = _MD_LINE_EMPHASIS_RE.sub(r"\1\3", text)
     text = _HTML_LINE_EMPHASIS_RE.sub(r"\1\3", text)
-    text = text.translate(_BIDI_CONTROLS)
     text = text.translate(JOINER_STRIP_TABLE)
     text = _EMPTY_PARENS_DIGIT_RE.sub(r"(\1)", text)
     text = _PAREN_PREFIX_MADDA_RE.sub(
@@ -1136,7 +1136,11 @@ async def text_to_bluebell_scaffolded(
             BodyFillResponse(bodies=list(by_eid.values())),
             literal_body_eids=literal_eids,
         )
-        share = missing_share(text, filled) if loss_floor > 0 else 0.0
+        # The prose before assembly: its table and list keywords split word runs.
+        written = [preface or "", preamble or ""]
+        for block in by_eid.values():
+            written += [block.heading or "", *block.lines]
+        share = missing_share(text, "\n".join(written)) if loss_floor > 0 else 0.0
         if share > loss_floor:
             logger.warning(
                 "text_loss_above_floor", country=country, share=round(share, 4), limit=loss_floor

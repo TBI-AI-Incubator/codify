@@ -53,3 +53,18 @@ def test_an_annex_restarting_its_numbers_keeps_the_body_articles() -> None:
 def test_whole_line_emphasis_is_unwrapped_and_inline_emphasis_kept() -> None:
     text = '<p align="center"><u>Article 70</u></p>\n*Article 9. Use of Terms*\nsee *ibid* here'
     assert normalise_rtl_extract(text) == "Article 70\nArticle 9. Use of Terms\nsee *ibid* here"
+
+
+def _schedules(text: str) -> list[str]:
+    anchors = scan_anchors(
+        normalise_rtl_extract(text), cached_regex("un", "treaty"), country="un", doctype="treaty"
+    )
+    return [a.number or "" for a in anchors if a.kind == "schedule"]
+
+
+def test_a_numbered_annex_caption_opens_one_annex() -> None:
+    assert _schedules(_TREATY.replace("ANNEX I. ARBITRATION", "Annex I")) == ["I"]
+
+
+def test_a_bare_annex_caption_opens_an_annex() -> None:
+    assert len(_schedules(_TREATY.replace("ANNEX I. ARBITRATION", "*Annex*"))) == 1

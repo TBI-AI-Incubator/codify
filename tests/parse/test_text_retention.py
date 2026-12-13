@@ -152,3 +152,27 @@ async def test_off_where_no_limit_is_declared() -> None:
     assert "Under clause 1-0 " not in out
     assert client.calls == 1
     assert not traces[0].halts
+
+
+class _NoBodies:
+    async def chat_schema(self, prompt, schema, system=None, model=None):  # type: ignore[no-untyped-def]
+        return schema(bodies=[])
+
+
+@pytest.mark.asyncio
+async def test_copied_tables_and_lists_are_not_read_as_loss(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every body is copied in whole, so nothing is lost, though assembly puts its
+    keywords between the short cells and items."""
+    _armed(monkeypatch)
+    table = "| Group | Substance | Potential |\n|---|---|---|\n" + "\n".join(
+        f"| Group {g} | Substance {g}{n} | {n}.0 |" for g in "ABC" for n in range(1, 4)
+    )
+    items = "The meeting shall elect these officers from among the delegates present:\n" + (
+        "\n".join(f"({c}) a {w};" for c, w in zip("abcdef", _WORDS))
+    )
+    text = _document(2).replace("Article 2.", f"{table}\n\n{items}\n\nArticle 2.")
+    await structure_mod.text_to_bluebell_scaffolded(
+        text, client=_NoBodies(), country=COUNTRY, doctype=DOCTYPE
+    )
