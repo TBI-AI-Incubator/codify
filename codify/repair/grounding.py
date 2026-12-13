@@ -68,9 +68,16 @@ def eid_to_span(text: str, *, country: str, doctype: str = "act") -> dict[str, t
         else (text, list(range(len(text))))
     )
     regex = cached_regex(country, doctype)
-    # A span opens just after the last character kept before it, so leading markup is inside.
+
+    def raw(offset: int) -> int:
+        # A kept space maps exactly; a line start opens after the last kept character, so
+        # markup removed before the heading stays inside its span.
+        if offset < len(scanned) and scanned[offset].isspace():
+            return index[offset]
+        return index[offset - 1] + 1 if offset else 0
+
     anchors = [
-        replace(a, char_offset=index[a.char_offset - 1] + 1 if a.char_offset else 0)
+        replace(a, char_offset=raw(a.char_offset))
         for a in scan_anchors(scanned, regex, country=country, doctype=doctype)
     ]
     n = len(text)

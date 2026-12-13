@@ -175,3 +175,12 @@ def test_quality_scans_read_heading_markup_for_the_un() -> None:
     text = "Article 1\n\nThe Parties agree.\n\n<u>Article 2</u>\n\nThey cooperate.\n"
     scan = scan_text(text, config=load_config("un"), country="un", doctype="treaty")
     assert scan.anchors == 2
+
+
+def test_a_repair_span_keeps_no_markup_from_the_line_before() -> None:
+    from codify.repair.grounding import eid_to_span
+
+    text = "Article 1\n\n*The Parties shall cooperate fully.*\n<u>Article 2</u>\n\nMore.\n"
+    spans = eid_to_span(text, country="un", doctype="treaty")
+    assert text[slice(*spans["art_1"])].rstrip().endswith("fully.*")
+    assert text[slice(*spans["art_2"])].lstrip().startswith("<u>Article 2")

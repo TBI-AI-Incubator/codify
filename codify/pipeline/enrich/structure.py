@@ -1111,6 +1111,7 @@ async def text_to_bluebell_scaffolded(
             source = drop_header_only_lines(source, furniture)[0] if furniture else source
             marker = [anchor.matched_text, anchor.heading or "", block.heading or ""]
             written = "\n".join([*marker, *block.lines])
+            written = drop_header_only_lines(written, furniture)[0] if furniture else written
             return missing_share(source, written) > _UNIT_TEXT_LOSS
 
         with_body = [

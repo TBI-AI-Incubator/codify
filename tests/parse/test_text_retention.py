@@ -323,3 +323,30 @@ async def test_escaped_literals_copied_in_are_not_loss(monkeypatch: pytest.Monke
     await structure_mod.text_to_bluebell_scaffolded(
         text, client=_NoBodies(), country=COUNTRY, doctype=DOCTYPE
     )
+
+
+@pytest.mark.asyncio
+async def test_furniture_inside_a_unit_does_not_refill_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    from codify.jurisdictions import load_config
+
+    config = load_config(COUNTRY)
+    assert config is not None
+    armed = config.model_copy(
+        update={"max_text_loss": 0.025, "furniture_line_patterns": [r"^POSTAL ADDRESS.*$"]}
+    )
+    monkeypatch.setattr(structure_mod, "load_config", lambda country: armed)
+    body = "The Parties shall\nPOSTAL ADDRESS: UNITED NATIONS NEW YORK\ncooperate without delay."
+    text = f"Article 1.\n\n{body}\n\nArticle 2.\n\n{_para('b')}\n"
+    client = _Lines({"art_1": body.split("\n"), "art_2": [_para("b")]})
+    client.calls = 0  # type: ignore[attr-defined]
+    original = client.chat_schema
+
+    async def counted(*a, **k):  # type: ignore[no-untyped-def]
+        client.calls += 1  # type: ignore[attr-defined]
+        return await original(*a, **k)
+
+    client.chat_schema = counted  # type: ignore[method-assign]
+    await structure_mod.text_to_bluebell_scaffolded(
+        text, client=client, country=COUNTRY, doctype=DOCTYPE, halt_policy="land"
+    )
+    assert client.calls == 1  # type: ignore[attr-defined]
