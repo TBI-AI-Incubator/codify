@@ -1023,6 +1023,47 @@ def _attachment_nodes(attachment: etree._Element) -> Iterator[etree._Element]:
                 yield from part
 
 
+def _attachment_runs(node: etree._Element, indexed: frozenset[str]) -> Iterator[etree._Element]:
+    """Split a loose container into runs separated by indexed subtrees.
+
+    Each run keeps its immediate wrapper and paragraph anchors. Only the
+    first run can carry the wrapper's own source identifier and number.
+    """
+    if _local_name(node) != "blockContainer" or node.get("eId") in indexed:
+        yield node
+        return
+
+    boundaries: set[etree._Element] = set()
+    for child in node.iterdescendants():
+        if child.get("eId") in indexed:
+            # Mark the path once, so intervening wrappers can be split too.
+            current = child
+            while current is not node and current not in boundaries:
+                boundaries.add(current)
+                current = current.getparent()
+
+    def split(parent: etree._Element) -> Iterator[etree._Element]:
+        if parent.get("eId") in indexed:
+            yield parent
+            return
+        run = node.makeelement(node.tag, attrib=dict(parent.attrib))
+        for child in parent:
+            if child not in boundaries:
+                run.append(deepcopy(child))
+                continue
+            if len(run):
+                yield run
+                run = node.makeelement(node.tag)
+            yield from split(child)
+        if len(run):
+            yield run
+
+    if boundaries:
+        yield from split(node)
+    else:
+        yield node
+
+
 def _display_provision(
     version_id: uuid.UUID, el: etree._Element, eid: str, persisted: frozenset[str]
 ) -> DocumentProvision:
@@ -1048,12 +1089,6 @@ def _display_provision(
             ],
         )
     else:
-        # Exclude indexed descendants from the plain-text shadow and fallback too.
-        if any(c.get("eId") in persisted for c in el.iterdescendants()):
-            el = deepcopy(el)
-            for child in list(el.iterdescendants()):
-                if child.get("eId") in persisted:
-                    child.getparent().remove(child)
         try:
             block = _walk_block(el, persisted, _QUOTED_BLOCK_TAGS, keep_unknown=True)
         except ValueError:
@@ -1079,8 +1114,26 @@ def _merge_attachment_blocks(
     xml_index: dict[str, etree._Element],
 ) -> None:
     """Interleave loose blocks with stored rows, keeping the reader's tree contract."""
-    existing = {s.akn_eid: s for s in sections if s.akn_type == "attachment"}
+    existing: dict[str, list[DocumentSection]] = defaultdict(list)
+    for section_row in sections:
+        if section_row.akn_type == "attachment":
+            existing[section_row.akn_eid].append(section_row)
+    aliases = {f"att_{i}" for i, a in enumerate(attachments, 1) if not a.get("eId")} & {
+        a.get("eId") for a in attachments if a.get("eId")
+    }
     used = set(xml_index) | set(persisted) | set(existing)
+
+    def owns_row(attachment: etree._Element, row: DocumentSection) -> bool:
+        # A positional fallback and an explicit attachment can have the same
+        # key. Use their indexed children's source ancestry to disambiguate.
+        for item in [*row.sections, *row.provisions]:
+            key = item.akn_eid
+            child = xml_index.get(key)
+            if child is None:
+                child = xml_index.get(key.rpartition("__")[0])
+            if child is not None:
+                return attachment in child.iterancestors()
+        return bool(attachment.get("eId"))
 
     def display_id(base: str) -> str:
         while base in used:
@@ -1093,7 +1146,12 @@ def _merge_attachment_blocks(
     ordered: list[DocumentSection] = []
     for index, attachment in enumerate(attachments):
         eid = attachment.get("eId") or f"att_{index + 1}"
-        section = existing.pop(eid, None)
+        candidates = existing.get(eid, [])
+        section = next(
+            (row for row in candidates if eid not in aliases or owns_row(attachment, row)), None
+        )
+        if section is not None:
+            candidates.remove(section)
         if not attachment.get("eId") and eid in xml_index:
             # The mapper's positional fallback can collide with a real source
             # anchor. Keep its row and children, moving only the display anchor.
@@ -1101,7 +1159,11 @@ def _merge_attachment_blocks(
             if section is not None:
                 section.akn_eid = eid
                 section.num = _direct_child_text(attachment, "num")
-        nodes = list(_attachment_nodes(attachment))
+        nodes = [
+            run
+            for node in _attachment_nodes(attachment)
+            for run in _attachment_runs(node, persisted)
+        ]
         blocks = {
             el
             for el in nodes
@@ -1145,7 +1207,6 @@ def _merge_attachment_blocks(
 
         # The reader renders all provisions before all child sections. A run
         # after a section therefore needs a transparent container in that slot.
-        # Place each loose container before its separately indexed descendants.
         children = sorted([*loose, *section.provisions, *section.sections], key=position)
         section.provisions = []
         section.sections = []
@@ -1169,7 +1230,8 @@ def _merge_attachment_blocks(
             child.position = len(target.provisions)
             target.provisions.append(child)
     body = [s for s in sections if s.akn_type != "attachment"]
-    sections[:] = [*body, *ordered, *existing.values()]
+    remaining = [s for candidates in existing.values() for s in candidates]
+    sections[:] = [*body, *ordered, *remaining]
 
 
 def _amendment_markers(jurisdiction_code: str | None) -> list[str]:
@@ -1287,7 +1349,8 @@ async def get_version_document(
                 version.id,
                 attachments,
                 root_sections,
-                persisted_eids,
+                persisted_eids
+                | frozenset(s.akn_eid for s in sections if s.akn_type != "attachment"),
                 xml_index,
             )
 

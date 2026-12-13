@@ -155,3 +155,74 @@ async def test_anonymous_attachment_keeps_indexed_children_when_its_fallback_id_
     assert rules.provisions[0].akn_eid == "title"
     assert rules.sections[0].akn_eid == "first"
     assert rules.sections[-1].provisions[0].akn_eid == "signature"
+
+
+async def test_anonymous_prose_does_not_take_a_later_attachment_row() -> None:
+    xml = _XML.replace('<attachment eId="rates">', "<attachment>").replace(
+        '<attachment eId="rules">', '<attachment eId="att_1">'
+    )
+    plain, full = await _read(xml)
+    assert plain == full
+    _, rates, rules, _ = plain.sections
+    assert rates.akn_eid != "att_1" and rates.title == "Charges" and not rates.sections
+    assert rules.akn_eid == "att_1" and rules.title == "Rules"
+    assert rules.sections[0].akn_eid == "first"
+
+
+async def test_loose_text_is_interleaved_with_indexed_sections_and_provisions() -> None:
+    xml = _XML.replace(
+        '<p eId="phrase">After sunset</p>',
+        '<p eId="phrase">Before</p>'
+        '<hcontainer eId="hours" name="hours"><content><p>Night</p></content></hcontainer>'
+        '<p eId="between">Between</p>'
+        '<article eId="nested"><content><p>Article text</p></content></article>'
+        '<p eId="after">After</p>',
+    )
+    plain, full = await _read(xml)
+    assert plain == full
+    notes = plain.sections[3]
+    assert [p.text for p in notes.provisions] == [
+        "Notes",
+        "Refer to rules",
+        "a) Before",
+        "Night",
+        "Between",
+    ]
+    article, end = notes.sections
+    assert article.akn_eid == "nested" and article.provisions[0].text == "Article text"
+    assert [p.text for p in end.provisions] == ["After", "Other notes"]
+    assert end.provisions[0].blocks[0].blocks[0].akn_eid == "after"
+    assert all("Article text" not in p.model_dump_json() for p in notes.provisions + end.provisions)
+
+
+async def test_explicit_prose_does_not_take_a_later_anonymous_attachment_row() -> None:
+    xml = _XML.replace('<attachment eId="rates">', '<attachment eId="att_2">').replace(
+        '<attachment eId="rules">', "<attachment>"
+    )
+    plain, full = await _read(xml)
+    assert plain == full
+    _, rates, rules, _ = plain.sections
+    assert rates.akn_eid == "att_2" and rates.title == "Charges" and not rates.sections
+    assert rules.akn_eid != "att_2" and rules.title == "Rules"
+    assert rules.sections[0].akn_eid == "first"
+
+
+async def test_anonymous_indexed_attachment_keeps_its_row_ahead_of_explicit_prose() -> None:
+    xml = (
+        _XML.replace('<attachment eId="rates">', "<attachment>")
+        .replace('<attachment eId="rules">', '<attachment eId="att_1">')
+        .replace(
+            '<table eId="charges">',
+            '<article eId="charge_rule"><content><p>Pay on entry</p></content></article>'
+            '<table eId="charges">',
+        )
+        .replace('<article eId="first"><content><p>Carry a chart</p></content></article>', "")
+        .replace('<article eId="second"><content><p>Show a light</p></content></article>', "")
+    )
+    plain, full = await _read(xml)
+    assert plain == full
+    _, rates, rules, _ = plain.sections
+    assert rates.akn_eid != "att_1" and rates.title == "Charges"
+    assert rates.sections[0].akn_eid == "charge_rule"
+    assert rules.akn_eid == "att_1" and rules.title == "Rules" and not rules.sections
+    assert rules.provisions[0].akn_eid == "title"
