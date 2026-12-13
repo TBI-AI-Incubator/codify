@@ -59,6 +59,10 @@ _REMEDIES = {
         "Landed rather than refused; no model call wrote a body, so the route is "
         "a re-run once the model answers, not repair."
     ),
+    "text_lost": (
+        "Landed rather than refused; the structured text lacks prose the source has, "
+        "so the route is a re-run once the cause is fixed, then repair."
+    ),
     "containers_only": (
         "Landed rather than refused; no provision was recognised, so the route is "
         "the provision markers the configuration declares, not repair."

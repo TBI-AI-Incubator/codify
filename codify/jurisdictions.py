@@ -1347,13 +1347,16 @@ class StructuringConfig(BaseModel):
         ),
     )
     marker_tolerances: list[
-        Literal["missing_separator", "keyword_glyph", "digit_glyph", "split_number"]
+        Literal[
+            "missing_separator", "keyword_glyph", "digit_glyph", "split_number", "heading_markup"
+        ]
     ] = Field(
         default_factory=list,
         description=(
             "OCR damage the sources carry, tolerated for this jurisdiction only so parsing "
             "elsewhere is unchanged. `missing_separator` accepts a keyword run into its number,"
-            ' as in "Article24".'
+            ' as in "Article24"; `heading_markup` reads a heading through Markdown `#` and'
+            " italic or underline wrapping its line."
         ),
     )
     long_title_lead_ins: list[str] = Field(
@@ -2117,6 +2120,17 @@ class JurisdictionConfig(BaseModel):
             "Share of a document's contents listing that may lack a body before the source is "
             "treated as truncated. Off by default (0.0), since a threshold has to be set for "
             "each series from that series' own documents."
+        ),
+    )
+
+    max_text_loss: float = Field(
+        default=0.0,
+        ge=0.0,
+        le=1.0,
+        description=(
+            "Share of the source's prose words a structured document may lack before it is "
+            "refused. Also re-fills any unit missing more than a fifth of its own text. Off by "
+            "default (0.0), since a threshold has to be set from a series' own documents."
         ),
     )
 

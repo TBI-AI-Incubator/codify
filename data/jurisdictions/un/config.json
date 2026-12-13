@@ -284,7 +284,83 @@
     }
   ],
   "structuring": {
-    "prompt_additions": "UN resolutions use <statement> with <mainBody> not <act> with <body>. Bluebell is not directly applicable to resolutions. Treaties use standard article-based hierarchy. Preambular paragraphs begin with present participles (Recalling, Noting). Operative paragraphs begin with action verbs (Decides, Requests). FRBR URIs include actor codes and ISO 8601 dates."
+    "prompt_additions": "UN resolutions use <statement> with <mainBody> not <act> with <body>. Bluebell is not directly applicable to resolutions. Treaties use standard article-based hierarchy. Preambular paragraphs begin with present participles (Recalling, Noting). Operative paragraphs begin with action verbs (Decides, Requests). FRBR URIs include actor codes and ISO 8601 dates.",
+    "marker_boundary": "line_anchored",
+    "prose_precursors": [
+      "of",
+      "under",
+      "to",
+      "with",
+      "in",
+      "including",
+      "في",
+      "من",
+      "إلى",
+      "عن",
+      "بموجب",
+      "بمقتضى",
+      "وفق",
+      "حسب",
+      "بحسب",
+      "أحكام",
+      "نص",
+      "نصت",
+      "حكم",
+      "تنص",
+      "بنص",
+      "بند",
+      "بنود",
+      "مرفق",
+      "ولاسيما",
+      "لاسيما",
+      "سيما",
+      "بقوة",
+      "يخالف",
+      "بأحكام",
+      "تعديل",
+      "تعديلات",
+      "تعدل",
+      "يعدل",
+      "عدلت",
+      "إلغاء",
+      "تلغى",
+      "يلغى",
+      "ألغيت",
+      "إضافة",
+      "تضاف",
+      "يضاف",
+      "أضيفت",
+      "استبدال",
+      "تستبدل",
+      "يستبدل",
+      "استبدلت",
+      "تطبيق",
+      "تنفيذ",
+      "بعد",
+      "قبل",
+      "هذه",
+      "هذا",
+      "تلك",
+      "ذلك",
+      "استناداً",
+      "استنادا",
+      "بناءً",
+      "بناء",
+      "اطلاع",
+      "اطلاعنا"
+    ],
+    "citation_successors": [
+      "of",
+      "applies",
+      "shall",
+      "also",
+      "and",
+      ",",
+      ";"
+    ],
+    "marker_tolerances": [
+      "heading_markup"
+    ]
   },
   "supranational_memberships": [],
   "display": {
@@ -303,5 +379,76 @@
   },
   "tier": 3,
   "status": "draft",
-  "public_reference": true
+  "public_reference": true,
+  "attachments": [
+    {
+      "caption": "ANNEX",
+      "normative": true,
+      "prefix": true
+    },
+    {
+      "caption": "Annex",
+      "normative": true
+    },
+    {
+      "caption": "Annex to the",
+      "normative": true,
+      "prefix": true
+    },
+    {
+      "caption": "APPENDIX",
+      "normative": true,
+      "prefix": true
+    },
+    {
+      "caption": "STATUTE",
+      "normative": true,
+      "prefix": true
+    },
+    {
+      "caption": "CONSTITUTION",
+      "normative": true,
+      "prefix": true
+    }
+  ],
+  "max_text_loss": 0.03,
+  "closing_phrases": [
+    "IN WITNESS WHEREOF",
+    "In witness whereof",
+    "In Witness Whereof",
+    "*IN WITNESS WHEREOF*",
+    "*In witness whereof*",
+    "IN FAITH WHEREOF",
+    "In faith whereof"
+  ],
+  "enacting_formula_markers": [
+    "The States Parties",
+    "THE STATES PARTIES",
+    "The Parties to",
+    "THE PARTIES TO",
+    "The Contracting",
+    "THE CONTRACTING",
+    "The High Contracting",
+    "THE HIGH CONTRACTING",
+    "The Governments",
+    "THE GOVERNMENTS",
+    "WE THE PEOPLES",
+    "We the peoples",
+    "WHEREAS",
+    "Whereas",
+    "The developing States",
+    "The Government Parties",
+    "PREAMBLE",
+    "Preamble"
+  ],
+  "furniture_line_patterns": [
+    "^\\s*UNITED NATIONS\\s+NATIONS UNIES\\s*$",
+    "^\\s*DOCUMENT INFORMATION\\s*$",
+    "^\\s*VOLUME\\s*:\\s*VOL-\\d+\\s*$",
+    "^\\s*CHAPTER\\s*:\\s*Chapter\\s+[IVXLC]+\\..*$",
+    "^\\s*POSTAL ADDRESS\\s*[—-].*$",
+    "^\\s*CABLE ADDRESS\\s*[—-].*$",
+    "^\\s*Certified true copy\\b.*$",
+    "^\\s*Copie certifiée conforme\\b.*$"
+  ]
 }

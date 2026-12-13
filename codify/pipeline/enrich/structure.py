@@ -28,10 +28,11 @@ from codify.pipeline.enrich.anchors import (
     unfilled_anchors,
     windows_from_anchors,
 )
-from codify.pipeline.enrich.arabic_normalise import JOINER_STRIP_TABLE
+from codify.pipeline.enrich.arabic_normalise import JOINER_STRIP_TABLE, drop_header_only_lines
 from codify.pipeline.enrich.container_coverage import container_coverage_probe
 from codify.pipeline.enrich.kinds import CONTAINER_KINDS, kind_to_kw
 from codify.pipeline.enrich.ocr import DEGRADED_MARKER_RE, UNREADABLE_REMARK
+from codify.pipeline.enrich.retention import missing_share
 from codify.pipeline.enrich.scaffold import (
     BodyBlock,
     BodyFillResponse,
@@ -159,9 +160,92 @@ _STRAY_PAREN_MADDA_RE = re.compile(
 )
 
 
+# A unit's body missing more of its own source than this is re-filled, then copied in.
+_UNIT_TEXT_LOSS = 0.2
+_BLUEBELL_ESCAPE_RE = re.compile(r"\\([^\sA-Za-z0-9])")
+# Keywords assembly writes that the source never had; left in, they split its word runs.
+_INSERTED_KEYWORD_RE = re.compile(
+    r"(?m)^([ \t]*)(?:TABLE|TR|TC|TH|POINT|PARA|SUBPARA|ITEM|LIST|BLOCKLIST|PREFACE|"
+    r"PREAMBLE|BODY|CONCLUSIONS|LONGTITLE|CROSSHEADING|SUBHEADING|INTRO|WRAPUP|SCHEDULE)\b"
+    r"(?:\{[^}\n]*\})?"
+)
+
 # Balanced markdown bold only, mirroring translate/write.py's sanitiser:
 # an unpaired `**` may be literal source content and is preserved.
 _MD_BOLD_RE = re.compile(r"\*\*(.+?)\*\*")
+# A Markdown heading prefix, which a line-anchored marker boundary does not accept.
+_MD_ATX_RE = re.compile(r"(?m)^([^\S\n]*)#{1,6}[^\S\n]+")
+# Emphasis wrapping a whole line, as a transcription marks a heading.
+_MD_LINE_EMPHASIS_RE = re.compile(
+    r"(?m)^([^\S\n]*)(\*|__?)(?=\S)([^\n*_]*?[^\W_][^\n*_]*?)\2[^\S\n]*$"
+)
+_HTML_LINE_EMPHASIS_RE = re.compile(
+    r"(?m)^([^\S\n]*)(?:<p\b[^>\n]*>)?<(u|b|i|em|strong)>([^\n<]*?)</\2>(?:</p>)?[^\S\n]*$"
+)
+
+
+def _without_markers(text: str, anchors: list[StructuralAnchor]) -> str:
+    """The text with each anchor's marker made a paragraph break: assembly rewrites markers
+    in its own words, on lines of their own."""
+    chars = list(text)
+    for a in anchors:
+        start = a.char_offset
+        while start < len(text) and text[start].isspace():
+            start += 1
+        at = text.find(a.matched_text, start, start + len(a.matched_text) + 16)
+        if a.matched_text and at >= 0:
+            chars[at : at + len(a.matched_text)] = ["\n\n"] + [""] * (len(a.matched_text) - 1)
+    return "".join(chars)
+
+
+def _keep_groups(
+    pattern: re.Pattern[str], groups: tuple[int, ...], text: str, index: list[int]
+) -> tuple[str, list[int]]:
+    out: list[str] = []
+    kept: list[int] = []
+    pos = 0
+    for m in pattern.finditer(text):
+        out.append(text[pos : m.start()])
+        kept += index[pos : m.start()]
+        for g in groups:
+            out.append(m.group(g))
+            kept += index[m.start(g) : m.end(g)]
+        pos = m.end()
+    out.append(text[pos:])
+    kept += index[pos:]
+    return "".join(out), kept
+
+
+def unwrap_heading_markup_mapped(text: str) -> tuple[str, list[int]]:
+    """`unwrap_heading_markup`, with each kept character's offset in the input."""
+    index = list(range(len(text)))
+    for pattern, groups in (
+        (_MD_BOLD_RE, (1,)),
+        (_MD_ATX_RE, (1,)),
+        (_MD_LINE_EMPHASIS_RE, (1, 3)),
+        (_HTML_LINE_EMPHASIS_RE, (1, 3)),
+    ):
+        text, index = _keep_groups(pattern, groups, text, index)
+    return text, index
+
+
+def unwrap_heading_markup(text: str) -> str:
+    """Remove a Markdown heading prefix, and italic or underline wrapping a whole line, which
+    a transcription puts on headings and a line-anchored marker cannot see past."""
+    return unwrap_heading_markup_mapped(text)[0]
+
+
+def reads_heading_markup(country: str) -> bool:
+    config = load_config(country) if country else None
+    return bool(
+        config and config.structuring and "heading_markup" in config.structuring.marker_tolerances
+    )
+
+
+def normalise_for_scan(text: str, country: str) -> str:
+    """The text as the structurer scans it."""
+    text = normalise_rtl_extract(text)
+    return unwrap_heading_markup(text) if reads_heading_markup(country) else text
 
 
 def normalise_rtl_extract(text: str) -> str:
@@ -434,6 +518,18 @@ class SourceTruncationError(RuntimeError):
         self.threshold = threshold
 
 
+class TextLossError(RuntimeError):
+    """The structured document lacks more of the source's prose than the series allows."""
+
+    def __init__(self, *, share: float, threshold: float):
+        super().__init__(
+            f"text lost: {share:.1%} of the source's paragraph text is not in the "
+            f"structured document, against a {threshold:.1%} limit"
+        )
+        self.share = share
+        self.threshold = threshold
+
+
 class ContainersOnlyError(RuntimeError):
     """No article, section or paragraph anchored in the body, so the skeleton would
     ship as the document with the text under its other anchors in no provision."""
@@ -567,9 +663,9 @@ async def text_to_bluebell_scaffolded(
     continues, a truncated source included: the copy held is the best one there is,
     and a blocking version names the gap where a failed run leaves nothing to find.
     Nothing measured, and stranded markers, still raise."""
-    text = normalise_rtl_extract(text)
-    text, unreadable = _lift_unreadable_markers(text)
+    text = normalise_for_scan(text, country)
     config = load_config(country)
+    text, unreadable = _lift_unreadable_markers(text)
     regex = cached_regex(country, doctype)
     scan = scan_anchors_with_ambiguity(text, regex, country=country, doctype=doctype)
     anchors = scan.anchors
@@ -891,6 +987,37 @@ async def text_to_bluebell_scaffolded(
         anchors, preface=preface, preamble=preamble, country=country, conclusions=conclusions
     )
     windows = windows_from_anchors(text, anchors)
+    loss_floor = config.max_text_loss if config is not None else 0.0
+    furniture = config.furniture_line_patterns if config is not None else []
+
+    def guard_retention(output: str, kind: str) -> str:
+        if loss_floor <= 0:
+            return output
+        source = _without_markers(text, anchors)
+        source = drop_header_only_lines(source, furniture)[0] if furniture else source
+        written = _INSERTED_KEYWORD_RE.sub(r"\1", output)
+        share = missing_share(source, _BLUEBELL_ESCAPE_RE.sub(r"\1", written))
+        if share <= loss_floor:
+            return output
+        logger.warning(
+            "text_loss_above_floor", country=country, share=round(share, 4), limit=loss_floor
+        )
+        if halt_policy != "land":
+            raise TextLossError(share=share, threshold=loss_floor)
+        halts.append(
+            StructureHalt(
+                gate="text_lost",
+                kind=kind,
+                spans=1,
+                detail=(
+                    f"{share:.1%} of the source's paragraph text is not in the "
+                    f"structured document, against a {loss_floor:.1%} limit"
+                ),
+                ratio=share,
+            )
+        )
+        return output
+
     if not windows:
         # Containers only: nothing to fill, and the skeleton ships as the document.
         logger.warning(
@@ -899,8 +1026,12 @@ async def text_to_bluebell_scaffolded(
             anchors=len(anchors),
             coverage=coverage.state if coverage else None,
         )
-        _trace(scaffold=scaffold)
-        return _remarks_under_containers(scaffold, eid_to_anchor, unreadable, text)
+        try:
+            return guard_retention(
+                _remarks_under_containers(scaffold, eid_to_anchor, unreadable, text), ""
+            )
+        finally:
+            _trace(scaffold=scaffold)
 
     # One trace per run, after body-fill, carrying what it achieved; emitted on
     # the way out of a failure too, so the scaffold is never lost with it.
@@ -991,6 +1122,31 @@ async def text_to_bluebell_scaffolded(
         # rest re-fill in progressively smaller windows.
         has_body_source = anchors_with_body_source(text, anchors)
         basic = basic_unit_kind(config, doctype)
+        # A quoted replacement's text belongs to its host, as windows treat it.
+        ordered = sorted(
+            (a for a in anchors if not a.quoted_amendment), key=lambda a: a.char_offset
+        )
+        source_of = {
+            a.akn_eid: (
+                a,
+                text[a.char_offset : ordered[i + 1].char_offset if i + 1 < len(ordered) else None],
+            )
+            for i, a in enumerate(ordered)
+        }
+
+        def lacking(eid: str) -> bool:
+            block = by_eid.get(eid, _EMPTY_BLOCK)
+            if not block.lines:
+                return True
+            if loss_floor <= 0:
+                return False
+            anchor, source = source_of[eid]
+            source = drop_header_only_lines(source, furniture)[0] if furniture else source
+            marker = [anchor.matched_text, anchor.heading or "", block.heading or ""]
+            written = "\n".join([*marker, *block.lines])
+            written = drop_header_only_lines(written, furniture)[0] if furniture else written
+            return missing_share(source, written) > _UNIT_TEXT_LOSS
+
         with_body = [
             a.akn_eid
             for a in anchors
@@ -1002,7 +1158,7 @@ async def text_to_bluebell_scaffolded(
                 for a in anchors
                 if _expects_body(a.kind, basic)
                 and a.akn_eid in has_body_source
-                and not by_eid.get(a.akn_eid, _EMPTY_BLOCK).lines
+                and lacking(a.akn_eid)
             }
             if not targets:
                 break
@@ -1030,9 +1186,7 @@ async def text_to_bluebell_scaffolded(
         still_empty = {
             a.akn_eid
             for a in anchors
-            if _expects_body(a.kind, basic)
-            and a.akn_eid in has_body_source
-            and not by_eid.get(a.akn_eid, _EMPTY_BLOCK).lines
+            if _expects_body(a.kind, basic) and a.akn_eid in has_body_source and lacking(a.akn_eid)
         }
         fallback: list[BodyBlock] = []
         if still_empty:
@@ -1091,13 +1245,19 @@ async def text_to_bluebell_scaffolded(
                 )
             )
 
+        if furniture:
+            # Page furniture inside a body would be joined into its sentence on assembly.
+            for eid, block in by_eid.items():
+                kept = [ln for ln in block.lines if not drop_header_only_lines(ln, furniture)[1]]
+                by_eid[eid] = block.model_copy(update={"lines": kept})
         _place_unreadable_remarks(unreadable, anchors, by_eid, basic, text)
-        return assemble_filled_scaffold(
+        filled = assemble_filled_scaffold(
             scaffold,
             eid_to_anchor,
             BodyFillResponse(bodies=list(by_eid.values())),
             literal_body_eids=literal_eids,
         )
+        return guard_retention(filled, basic or "")
     finally:
         _trace(scaffold=scaffold, body_fill=fill_trace[0] if fill_trace else None)
 

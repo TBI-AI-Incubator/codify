@@ -1561,6 +1561,12 @@ export interface components {
              */
             lexicon_words?: string[];
             /**
+             * Max Text Loss
+             * @description Share of the source's prose words a structured document may lack before it is refused. Also re-fills any unit missing more than a fifth of its own text. Off by default (0.0), since a threshold has to be set from a series' own documents.
+             * @default 0
+             */
+            max_text_loss: number;
+            /**
              * Members
              * @description For a supranational jurisdiction, the codes of its members. Recorded for reference; the pipeline does not read it.
              */
@@ -2262,9 +2268,9 @@ export interface components {
             marker_order: "keyword_first" | "number_first";
             /**
              * Marker Tolerances
-             * @description OCR damage the sources carry, tolerated for this jurisdiction only so parsing elsewhere is unchanged. `missing_separator` accepts a keyword run into its number, as in "Article24".
+             * @description OCR damage the sources carry, tolerated for this jurisdiction only so parsing elsewhere is unchanged. `missing_separator` accepts a keyword run into its number, as in "Article24"; `heading_markup` reads a heading through Markdown `#` and italic or underline wrapping its line.
              */
-            marker_tolerances?: ("missing_separator" | "keyword_glyph" | "digit_glyph" | "split_number")[];
+            marker_tolerances?: ("missing_separator" | "keyword_glyph" | "digit_glyph" | "split_number" | "heading_markup")[];
             /**
              * Ordinal Words
              * @description Ordinal words used as container numbers (as in "Part One"). Declared in the source's own casing; matching is case-sensitive.

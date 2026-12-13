@@ -1207,7 +1207,12 @@ def scan_anchors_with_ambiguity(
                 )
             )
             continue
-        if _opens_citation_run(text, match.end(), country):
+        # A heading reads "PART II, FINAL CLAUSES": punctuation after a container's number
+        # does not open a citation run, though a word ("Part XI of this") still does.
+        if _opens_citation_run(text, match.end(), country) and not (
+            _kind_from_match(match) in CONTAINER_KINDS | {"schedule"}
+            and text[match.end() : match.end() + 8].lstrip(" \t")[:1] in (",", ";")
+        ):
             spans.append(
                 AmbiguitySpan(
                     kind="unmatched_marker",
@@ -1730,7 +1735,8 @@ def _drop_front_matter_attachments(
 def _scan_unnumbered_annexes(
     text: str, existing: list[StructuralAnchor], toc_end: int, country: str = ""
 ) -> list[StructuralAnchor]:
-    taken = {a.char_offset for a in existing if a.kind == "schedule"}
+    # By line: a regex anchor can start on the newline before the caption it shares.
+    taken = {_marker_line_start(text, a.char_offset) for a in existing if a.kind == "schedule"}
     front = _attachments(text, existing, country)[1] if country in _UK_JURISDICTIONS else set()
     # Candidates must follow the first body anchor, or a colon-form TOC entry
     # escapes the continuity filter and owns the body as attachment.
@@ -1746,7 +1752,9 @@ def _scan_unnumbered_annexes(
     )
     out: list[StructuralAnchor] = []
     for m in _annex_caption_re(country).finditer(text):
-        if m.start() < toc_end or m.start() <= first_body or m.start() in taken | front:
+        if m.start() < toc_end or m.start() <= first_body or m.start() in front:
+            continue
+        if _marker_line_start(text, m.start()) in taken:
             continue
         if floor is not None and m.start() < floor:
             continue
