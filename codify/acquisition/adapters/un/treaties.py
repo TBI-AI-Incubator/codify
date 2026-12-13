@@ -22,7 +22,7 @@ import structlog
 from lxml import etree
 from pypdf import PdfReader, PdfWriter
 
-from codify.acquisition.adapters.un.english_pages import english_blocks, english_pages
+from codify.acquisition.adapters.un.english_pages import english_pages
 from codify.acquisition.base import (
     AcquiredDocument,
     BaseAcquirer,
@@ -142,7 +142,6 @@ def cut_english(pdf: bytes, title: str = "") -> tuple[bytes, dict[str, int]]:
         "english_last_page": kept[-1] + 1,
         "english_pages": len(kept),
         "english_pages_without_text": blank,
-        "other_english_blocks": len(english_blocks(texts)) - 1,
     }
     return buf.getvalue(), stats
 

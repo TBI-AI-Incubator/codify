@@ -25,12 +25,14 @@ _ACCENTED = re.compile(r"[àâçèéêëîïôùûüñáíóú]")
 # Cyrillic read as Latin letters flips case inside words; I and l are too often confused to count.
 _GARBLED = re.compile(r"[a-z][A-HJ-Z]")
 _GARBLED_SHARE = 0.5
-# Sheets the depositary adds to a copy: a file note, a certificate and a notification.
+# Sheets the depositary adds to a copy, opening with a file note, certificate or notification.
 _BOILERPLATE = re.compile(
-    r"document information\W+file name|\bvol-[12li]\b|hereby certify|certified true copy"
-    r"|copie certifi|depositary notification",
+    r"document information\W+file name|\bvol-[12li]\b|hereby certify|certified true cop"
+    r"|copie certifi|\(\s*depositary\s+notifi",
     re.I,
 )
+_BOILERPLATE_LEAD = 400
+_ACCENT_LIST = 3
 _COVER_LETTER = re.compile(r"attention: ?treaty services", re.I)
 _BOILERPLATE_CHARS = 1500
 _CLOSING = re.compile(r"in witness whereof|in faith whereof|done at|done in|hereby certify", re.I)
@@ -39,7 +41,7 @@ _LATIN = re.compile(r"[A-Za-zÀ-ɏ]")
 _OTHER_SCRIPT = re.compile(r"[\u0400-\u04ff\u0600-\u06ff\u3040-\u30ff\u4e00-\u9fff]")
 _TITLE_WORD = re.compile(r"[a-z]{3,}")
 _INSTRUMENT = re.compile(r"\b(CONVENTION|PROTOCOL|AGREEMENT|AMENDMENTS?|ARRANGEMENT|FINAL ACT)\b")
-_MARKUP = re.compile(r"<[^>]*>")
+_MARKUP = re.compile(r"<[^<>]*>")
 _ANNEX = re.compile(r"\W*(annex|appendix|schedule)\b", re.I)
 _MIN_EVIDENCE = 4
 _MIXED_EVIDENCE = 20
@@ -135,9 +137,8 @@ def classify(text: str) -> Label:
     """
     if _chars(text) < _BLANK_CHARS:
         return "filler"
-    if _COVER_LETTER.search(text) or (
-        _BOILERPLATE.search(text) and _chars(text) < _BOILERPLATE_CHARS
-    ):
+    sheet = _BOILERPLATE.search(text[:_BOILERPLATE_LEAD])
+    if _COVER_LETTER.search(text) or (sheet and _chars(text) < _BOILERPLATE_CHARS):
         return "other"
     letters = [c for c in text if c.isalpha()]
     if letters and sum(1 for c in letters if _LATIN.match(c)) < len(letters) / 2:
@@ -176,11 +177,6 @@ def _runs(labels: Sequence[Label]) -> list[range]:
     if start is not None:
         runs.append(range(start, last + 1))
     return runs
-
-
-def english_blocks(page_texts: Sequence[str]) -> list[range]:
-    """Runs of English pages, before facing pages or titles are considered."""
-    return _runs([classify(t) for t in page_texts])
 
 
 def _facing(labels: Sequence[Label], runs: list[range]) -> list[list[range]]:
@@ -355,9 +351,24 @@ def _split(
     return [pages[a:b] for a, b in zip(bounds, bounds[1:])]
 
 
-def _english_only(text: str) -> bool:
+def _accents(text: str) -> tuple[int, int, int]:
+    """English hits, accented words, and other non-English hits."""
+    lower = [w.lower() for w in _WORD.findall(text)]
+    accented = sum(1 for w in lower if _ACCENTED.search(w))
     en, other, _ = _evidence(text)
-    return en > 0 and other == 0
+    return en, accented, other - accented
+
+
+def _english_only(text: str) -> bool:
+    """Some English and nothing else, allowing accented names no more often than English."""
+    en, accented, other = _accents(text)
+    return en > 0 and other == 0 and accented <= en
+
+
+def _names_after(text: str) -> bool:
+    """English with more accented names than English words: a signature list, not a language."""
+    en, accented, other = _accents(text)
+    return en > 0 and other == 0 and en < accented <= _ACCENT_LIST * en
 
 
 def _closing_stop(texts: Sequence[str], labels: Sequence[Label], stop: int) -> int:
@@ -365,7 +376,7 @@ def _closing_stop(texts: Sequence[str], labels: Sequence[Label], stop: int) -> i
     through a closing formula, since a short page may be another language's heading alone.
     """
     end = stop
-    while end < len(texts) and labels[end] in ("unknown", "filler"):
+    while end < len(texts) and (labels[end] in ("unknown", "filler") or _english_only(texts[end])):
         if _chars(texts[end]) < _BLANK_CHARS:
             break
         end += 1
@@ -381,8 +392,11 @@ def _closing_stop(texts: Sequence[str], labels: Sequence[Label], stop: int) -> i
     closings = [i for i in range(stop, foreign) if _CLOSING.search(texts[i])]
     keep = max(keep, closings[-1] + 1) if closings else keep
     unclassified = [i for i in text_pages if i >= keep]
+    after = next((i for i in range(keep, len(texts)) if _chars(texts[i]) >= _BLANK_CHARS), None)
+    if after is not None and _names_after(texts[after]):
+        unclassified.append(after)
     if unclassified:
-        raise UnclassifiedPageAfterEnglish(unclassified[0])
+        raise UnclassifiedPageAfterEnglish(min(unclassified))
     return keep
 
 
@@ -442,6 +456,8 @@ def english_pages(page_texts: Sequence[str], *, title: str = "") -> list[int]:
     if mixed:
         raise MixedLanguagePages(mixed)
     english = sum(labels[i] == "en" for i in pages)
-    if 2 * english < len(pages):
+    blank = [_chars(page_texts[i]) < _BLANK_CHARS for i in pages]
+    # One page without text between English ones is a blank verso; more is an unread scan.
+    if 2 * english < len(pages) or any(a and b for a, b in zip(blank, blank[1:])):
         raise UnconfirmedEnglishPages(english, len(pages))
     return pages

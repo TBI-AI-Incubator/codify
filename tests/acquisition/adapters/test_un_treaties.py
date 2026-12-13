@@ -26,6 +26,7 @@ from codify.acquisition.adapters.un.english_pages import (
 from codify.acquisition.adapters.un.treaties import (
     chapter_ids,
     conclusion_parts,
+    cut_english,
     parse_status,
     pdf_link,
     roman_to_int,
@@ -149,6 +150,27 @@ def test_a_short_closing_page_stays_but_a_heading_in_no_known_language_does_not(
     assert english_pages([_EN, _EN, "PROTOCOLE DE LA", "IN WITNESS WHEREOF", _FR]) == [0, 1]
 
 
+def test_a_signature_page_of_accented_names_after_the_text_is_kept_or_raises() -> None:
+    names = "FOR THE REPUBLIC OF PERU: José Pérez FOR THE KINGDOM OF SPAIN: Ramón Núñez"
+    assert english_pages([_FR, _EN, _EN, names, _FR]) == [1, 2, 3]
+    crowded = "FOR PERU: José Pérez FOR SPAIN: Ramón Núñez FOR CHILE: Andrés"
+    with pytest.raises(UnclassifiedPageAfterEnglish) as err:
+        english_pages([_FR, _EN, _EN, crowded, _FR])
+    assert err.value.page == 3
+
+
+def test_treaty_wording_about_notifications_is_not_taken_for_a_depositary_sheet() -> None:
+    closing = f"{_EN} The amendment shall be circulated by depositary notification."
+    assert english_pages([_EN, _EN, closing, _FR]) == [0, 1, 2]
+    sheet = "Reference: C.N.12.1990.TREATIES-1 (Depositary Notification) LANTERN CONVENTION"
+    assert classify(sheet) == "other"
+
+
+def test_two_pages_without_text_inside_the_english_are_not_trusted() -> None:
+    with pytest.raises(UnconfirmedEnglishPages):
+        english_pages([_EN, "", "", _EN, _FR])
+
+
 def test_facing_pages_keep_the_english_and_drop_the_other_language() -> None:
     texts = ["", _EN, _FR, _EN, _FR, "", _EN, _FR, _EN, _FR, ""]
     assert english_pages(texts) == [1, 3, 6, 8]
@@ -174,6 +196,17 @@ def test_pages_printing_english_beside_another_language_raise() -> None:
     with pytest.raises(MixedLanguagePages) as err:
         english_pages([_FR, *[page] * 6, bilingual, page, _FR])
     assert err.value.pages == [7]
+
+
+def test_bilingual_pages_beside_the_chosen_text_raise() -> None:
+    page = " ".join([_EN] * 3)
+    bilingual = " ".join([_EN, _FR, _EN, _FR])
+    with pytest.raises(MixedLanguagePages) as err:
+        english_pages([*[page] * 4, bilingual, bilingual, _FR])
+    assert err.value.pages == [4, 5]
+    with pytest.raises(MixedLanguagePages) as err:
+        english_pages([*[page] * 6, bilingual, *[""] * 10, page, _FR])
+    assert err.value.pages == [6]
 
 
 def _instrument(heading: str) -> list[str]:
@@ -423,6 +456,20 @@ async def test_fetch_returns_the_english_pages_only() -> None:
     assert (meta["total_pages"], meta["english_first_page"], meta["english_last_page"]) == (7, 3, 5)
     assert meta["english_pages_without_text"] == 1
     assert meta["title"] == "Lantern Convention"
+
+
+def test_cut_english_takes_the_instrument_the_title_names() -> None:
+    pdf = make_pdf(
+        [
+            *_instrument("CONVENTION ON HARBOUR LANTERNS"),
+            *[_FR] * 12,
+            *_instrument("PROTOCOL ON LANTERN OIL"),
+            *[_FR] * 12,
+        ]
+    )
+    body, stats = cut_english(pdf, "Protocol on Lantern Oil")
+    assert (stats["english_first_page"], stats["english_last_page"]) == (16, 18)
+    assert "PROTOCOL ON LANTERN OIL" in (PdfReader(io.BytesIO(body)).pages[0].extract_text() or "")
 
 
 @pytest.mark.asyncio
