@@ -70,6 +70,7 @@ _BARE_FILE = re.compile(rf"{_SESSION}_(?P<num>\d+)\.xml")
 _LETTERS = {"E": "eng", "F": "fra", "S": "spa", "A": "ara", "C": "zho", "R": "rus"}
 _MEMBER_MAX = 32 * 1024 * 1024
 _ARCHIVE_MAX = 256 * 1024 * 1024
+_ARCHIVE_CACHE_MAX = 512 * 1024 * 1024
 # What a corrupt archive or archived file raises on reading.
 _UNREADABLE = (zipfile.BadZipFile, zlib.error, EOFError, ValueError, etree.XMLSyntaxError)
 _UN_DOCUMENT_HOSTS = {"docs.un.org", "undocs.org", "documents.un.org"}
@@ -375,7 +376,10 @@ class UnGaResolutionsAcquirer(BaseAcquirer):
         if key not in _ARCHIVES:
             if not any(k.startswith(f"{commit}/") for k in _ARCHIVES):
                 _ARCHIVES.clear()
-            _ARCHIVES[key] = await self._bounded(self._raw(commit, path), _ARCHIVE_MAX)
+            data = await self._bounded(self._raw(commit, path), _ARCHIVE_MAX)
+            while _ARCHIVES and sum(map(len, _ARCHIVES.values())) + len(data) > _ARCHIVE_CACHE_MAX:
+                del _ARCHIVES[next(iter(_ARCHIVES))]
+            _ARCHIVES[key] = data
         return _ARCHIVES[key]
 
     async def _bounded(self, url: str, limit: int) -> bytes:
@@ -445,7 +449,7 @@ class UnGaResolutionsAcquirer(BaseAcquirer):
                 files.get((session, num, "")) if "-" in (m["parts"] or "-") else None
             )
             parts = m["parts"] or ""
-            first = next(iter(found.values()), "") if found else ""
+            first = next((p for p in (found or {}).values() if ".zip/" in p), "")
             # A record may omit the parts an archived file, already in hand, holds.
             if not parts and ".zip/" in first:
                 parts = await self._archived_parts(commit, first)

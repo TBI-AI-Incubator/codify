@@ -574,3 +574,20 @@ async def test_fetch_lands_a_resolution_with_no_english_in_the_languages_it_has(
         await _acquirer(_archived_handler).fetch(
             french_only.model_copy(update={"languages": ["eng"]})
         )
+
+
+async def test_part_inference_reads_the_archived_file_beside_a_loose_one() -> None:
+    files = {**_ARCHIVED, "86session/French/86_40_F.xml": COLLECTION}
+    refs = [ref async for ref in _acquirer(_serving(files)).discover(DiscoveryQuery())]
+    assert [r.number for r in refs] == ["86-12", "86-40a", "86-40b", "86-44"]
+    assert refs[1].languages == ["eng", "fra"]
+
+
+async def test_the_archive_cache_holds_its_total_bound(monkeypatch: pytest.MonkeyPatch) -> None:
+    other = "87session/GA resolutions_87session_English.zip"
+    files = {_ARCHIVE: _ARCHIVED[_ARCHIVE], other: _ARCHIVED[_ARCHIVE]}
+    monkeypatch.setattr(akn4un, "_ARCHIVE_CACHE_MAX", len(_ARCHIVED[_ARCHIVE]) + 1)
+    acquirer = _acquirer(_serving(files))
+    await acquirer._archive(COMMIT, _ARCHIVE)
+    await acquirer._archive(COMMIT, other)
+    assert list(akn4un._ARCHIVES) == [f"{COMMIT}/{other}"]
