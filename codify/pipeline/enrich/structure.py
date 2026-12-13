@@ -162,6 +162,7 @@ _STRAY_PAREN_MADDA_RE = re.compile(
 
 # A unit's body missing more of its own source than this is re-filled, then copied in.
 _UNIT_TEXT_LOSS = 0.2
+_BLUEBELL_ESCAPE_RE = re.compile(r"\\([^\sA-Za-z0-9])")
 # Keywords assembly writes that the source never had; left in, they split its word runs.
 _INSERTED_KEYWORD_RE = re.compile(
     r"(?m)^([ \t]*)(?:TABLE|TR|TC|TH|POINT|PARA|SUBPARA|ITEM|LIST|BLOCKLIST|PREFACE|"
@@ -1171,7 +1172,8 @@ async def text_to_bluebell_scaffolded(
         if loss_floor > 0:
             source = _without_markers(text, anchors)
             source = drop_header_only_lines(source, furniture)[0] if furniture else source
-            share = missing_share(source, _INSERTED_KEYWORD_RE.sub(r"\1", filled))
+            written = _INSERTED_KEYWORD_RE.sub(r"\1", filled)
+            share = missing_share(source, _BLUEBELL_ESCAPE_RE.sub(r"\1", written))
         if share > loss_floor:
             logger.warning(
                 "text_loss_above_floor", country=country, share=round(share, 4), limit=loss_floor

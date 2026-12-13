@@ -273,3 +273,15 @@ async def test_markers_on_single_line_breaks_are_not_loss(
     await structure_mod.text_to_bluebell_scaffolded(
         text, client=client, country=COUNTRY, doctype=DOCTYPE
     )
+
+
+def test_unspaced_script_paragraphs_count() -> None:
+    first = "缔约各方应采取一切适当措施履行本公约规定的义务。"
+    second = "秘书长应将本公约的核证副本分送所有国家政府。"
+    assert missing_share(first + "\n\n" + second, first) == pytest.approx(0.5, abs=0.05)
+
+
+def test_escaped_literals_read_as_their_text() -> None:
+    assert structure_mod._BLUEBELL_ESCAPE_RE.sub(r"\1", r"the harbour\_code field") == (
+        "the harbour_code field"
+    )

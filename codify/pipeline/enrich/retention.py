@@ -5,7 +5,9 @@ from __future__ import annotations
 import re
 from collections import Counter
 
-_WORD_RE = re.compile(r"\w+")
+# Scripts written without spaces count a character as a word.
+_UNSPACED = "\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff"
+_WORD_RE = re.compile(rf"[{_UNSPACED}]|[^\W{_UNSPACED}]+")
 _PARAGRAPH_RE = re.compile(r"\n[^\S\n]*\n")
 _SHINGLE = 5
 
