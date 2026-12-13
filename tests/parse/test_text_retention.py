@@ -241,3 +241,13 @@ async def test_declared_furniture_is_not_loss(monkeypatch: pytest.MonkeyPatch) -
         text, client=client, country=COUNTRY, doctype=DOCTYPE
     )
     assert client.calls == 1
+
+
+def test_assembly_keywords_and_markers_leave_the_measure() -> None:
+    from codify.pipeline.enrich.anchors import cached_regex, scan_anchors
+
+    row = structure_mod._INSERTED_KEYWORD_RE.sub(r"\1", "    TC{rowspan 2} Group A")
+    assert row.strip() == "Group A"
+    text = "Article 1.\nEach Party shall report."
+    anchors = scan_anchors(text, cached_regex(COUNTRY, DOCTYPE), country=COUNTRY, doctype=DOCTYPE)
+    assert "Article 1" not in structure_mod._without_markers(text, anchors)

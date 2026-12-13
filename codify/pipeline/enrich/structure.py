@@ -166,6 +166,7 @@ _UNIT_TEXT_LOSS = 0.2
 _INSERTED_KEYWORD_RE = re.compile(
     r"(?m)^([ \t]*)(?:TABLE|TR|TC|TH|POINT|PARA|SUBPARA|ITEM|LIST|BLOCKLIST|PREFACE|"
     r"PREAMBLE|BODY|CONCLUSIONS|LONGTITLE|CROSSHEADING|SUBHEADING|INTRO|WRAPUP|SCHEDULE)\b"
+    r"(?:\{[^}\n]*\})?"
 )
 
 # Balanced markdown bold only, mirroring translate/write.py's sanitiser:
@@ -176,6 +177,16 @@ _MD_LINE_EMPHASIS_RE = re.compile(r"(?m)^([^\S\n]*)(\*|__?)(?=\S)([^\n*_]*?\S)\2
 _HTML_LINE_EMPHASIS_RE = re.compile(
     r"(?m)^([^\S\n]*)(?:<p\b[^>\n]*>)?<(u|b|i|em|strong)>([^\n<]*?)</\2>(?:</p>)?[^\S\n]*$"
 )
+
+
+def _without_markers(text: str, anchors: list[StructuralAnchor]) -> str:
+    """The text with each anchor's marker blanked: assembly rewrites markers in its own words."""
+    chars = list(text)
+    for a in anchors:
+        at = text.find(a.matched_text, a.char_offset, a.char_offset + len(a.matched_text) + 16)
+        if a.matched_text and at >= 0:
+            chars[at : at + len(a.matched_text)] = " " * len(a.matched_text)
+    return "".join(chars)
 
 
 def normalise_rtl_extract(text: str) -> str:
@@ -1022,7 +1033,10 @@ async def text_to_bluebell_scaffolded(
         basic = basic_unit_kind(config, doctype)
         loss_floor = config.max_text_loss if config is not None else 0.0
         furniture = config.furniture_line_patterns if config is not None else []
-        ordered = sorted(anchors, key=lambda a: a.char_offset)
+        # A quoted replacement's text belongs to its host, as windows treat it.
+        ordered = sorted(
+            (a for a in anchors if not a.quoted_amendment), key=lambda a: a.char_offset
+        )
         source_of = {
             a.akn_eid: (
                 a,
@@ -1148,7 +1162,8 @@ async def text_to_bluebell_scaffolded(
         )
         share = 0.0
         if loss_floor > 0:
-            source = drop_header_only_lines(text, furniture)[0] if furniture else text
+            source = _without_markers(text, anchors)
+            source = drop_header_only_lines(source, furniture)[0] if furniture else source
             share = missing_share(source, _INSERTED_KEYWORD_RE.sub(r"\1", filled))
         if share > loss_floor:
             logger.warning(

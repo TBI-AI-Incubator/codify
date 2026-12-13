@@ -68,3 +68,9 @@ def test_a_numbered_annex_caption_opens_one_annex() -> None:
 
 def test_a_bare_annex_caption_opens_an_annex() -> None:
     assert len(_schedules(_TREATY.replace("ANNEX I. ARBITRATION", "*Annex*"))) == 1
+
+
+def test_a_wrapped_arabic_citation_is_not_an_article() -> None:
+    text = "المادة 1\n\nتطبق الأطراف التدابير المنصوص عليها بموجب\nالمادة 4 من هذه الاتفاقية.\n"
+    anchors = scan_anchors(text, cached_regex("un", "treaty"), country="un", doctype="treaty")
+    assert [a.number for a in anchors if a.kind == "article"] == ["1"]
