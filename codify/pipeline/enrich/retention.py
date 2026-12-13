@@ -16,17 +16,18 @@ def _runs(words: list[str]) -> list[tuple[str, ...]]:
     return [tuple(words[i : i + _SHINGLE]) for i in range(len(words) - _SHINGLE + 1)]
 
 
-_HYPHEN_WRAP_RE = re.compile(r"(\w)-[^\S\n]*\n[^\S\n]*(\w)")
+# A hyphen joining two words, wrapped or not, so either spelling reads alike.
+_HYPHEN_RE = re.compile(r"(\w)-\s*(\w)")
 
 
 def missing_share(source: str, output: str) -> float:
     """Share of the source's prose words that no five-word run of the output covers.
 
     Each output run covers one source occurrence, so a repeated paragraph needs repeating.
-    A word hyphenated across a line break reads as the whole word on both sides.
+    Hyphens between words are dropped on both sides, wrapped or not.
     Paragraphs shorter than one run are markers and headings, and are not counted.
     """
-    source, output = (_HYPHEN_WRAP_RE.sub(r"\1\2", t) for t in (source, output))
+    source, output = (_HYPHEN_RE.sub(r"\1\2", t) for t in (source, output))
     have = Counter(_runs(_WORD_RE.findall(output.lower())))
     total = missing = 0
     for paragraph in _PARAGRAPH_RE.split(source):

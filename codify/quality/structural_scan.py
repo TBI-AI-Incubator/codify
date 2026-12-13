@@ -504,9 +504,9 @@ def scan_version(
     """Every check's verdict on one version, in `CHECKS` order."""
     if source_text:
         # The structurer scanned the normalised text, so this must too.
-        from codify.pipeline.enrich.structure import normalise_rtl_extract
+        from codify.pipeline.enrich.structure import normalise_for_scan
 
-        source_text = normalise_rtl_extract(source_text)
+        source_text = normalise_for_scan(source_text, config.code if config else "")
     if not akn_xml.strip():
         # No AKN stored, which is not the same defect as a malformed one.
         return [Finding(c, None, {"reason": "no_akn_stored"}) for c in CHECKS]

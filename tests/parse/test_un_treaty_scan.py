@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
-
 import pytest
 
 from codify.pipeline.enrich.anchors import cached_regex, scan_anchors
@@ -82,14 +80,13 @@ async def test_heading_markup_is_read_only_where_a_profile_declares_it() -> None
     )
     assert [a.number for a in traces[0].anchors if a.kind == "article"] == ["1"]
     un = "Article 1\n\nThe Parties agree.\n\n<u>Article 2</u>\n\nThey cooperate.\n"
-    with contextlib.suppress(Exception):
-        await text_to_bluebell_scaffolded(
-            un,
-            client=_Empty(),
-            country="un",
-            doctype="treaty",
-            on_scan=traces.append,  # type: ignore[arg-type]
-        )
+    await text_to_bluebell_scaffolded(
+        un,
+        client=_Empty(),
+        country="un",
+        doctype="treaty",
+        on_scan=traces.append,  # type: ignore[arg-type]
+    )
     assert [a.number for a in traces[-1].anchors if a.kind == "article"] == ["1", "2"]
 
 
@@ -120,3 +117,28 @@ def test_a_wrapped_arabic_citation_is_not_an_article() -> None:
 def test_markdown_headings_and_indented_annexes_are_read() -> None:
     text = "# **Article 1**\n\nThe Parties agree.\n\n## Article 2\n\nThey cooperate.\n"
     assert _articles(text) == ["1", "2"]
+
+
+def test_a_heading_comma_does_not_read_as_a_citation() -> None:
+    text = _TREATY.replace("**Article 4**", "PART II, FINAL CLAUSES\n\n**Article 4**")
+    anchors = scan_anchors(
+        unwrap_heading_markup(normalise_rtl_extract(text)),
+        cached_regex("un", "treaty"),
+        country="un",
+        doctype="treaty",
+    )
+    assert [a.number for a in anchors if a.kind == "part"] == ["II"]
+
+
+def test_repair_spans_follow_the_structurer_scan() -> None:
+    from codify.repair.grounding import eid_to_span
+
+    text = "".join(
+        f"{f'<u>Article {n}</u>' if n % 2 == 0 else f'Article {n}'}\n\nBody of article {n}.\n\n"
+        for n in range(1, 5)
+    )
+    spans = eid_to_span(text, country="un", doctype="treaty")
+    assert sorted(spans) == ["art_1", "art_2", "art_3", "art_4"]
+    start, end = spans["art_1"]
+    assert "Article 2" not in text[start:end]
+    assert text[slice(*spans["art_2"])].lstrip().startswith("<u>Article 2")

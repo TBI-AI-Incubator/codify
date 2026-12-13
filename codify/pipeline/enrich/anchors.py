@@ -1207,7 +1207,10 @@ def scan_anchors_with_ambiguity(
                 )
             )
             continue
-        if _opens_citation_run(text, match.end(), country):
+        # A heading reads "PART II, FINAL CLAUSES"; only a provision number opens a citation run.
+        if _kind_from_match(match) not in CONTAINER_KINDS | {"schedule"} and _opens_citation_run(
+            text, match.end(), country
+        ):
             spans.append(
                 AmbiguitySpan(
                     kind="unmatched_marker",

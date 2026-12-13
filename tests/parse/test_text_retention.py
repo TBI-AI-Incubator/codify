@@ -290,3 +290,6 @@ def test_escaped_literals_read_as_their_text() -> None:
 def test_a_word_hyphenated_across_lines_reads_whole() -> None:
     source = "The parties shall take all appropriate inter-\nnational measures without delay."
     assert missing_share(source, source.replace("inter-\nnational", "international")) == 0
+    assert missing_share(source, source.replace("inter-\nnational", "inter- national")) == 0
+    named = "The Secretary-\nGeneral shall transmit certified copies to all States."
+    assert missing_share(named, named.replace("-\n", "-")) == 0

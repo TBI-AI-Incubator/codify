@@ -16,6 +16,7 @@ versions the caller re-derives them from the PDF.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 from codify.pipeline.enrich.anchors import (
@@ -58,8 +59,19 @@ def eid_to_span(text: str, *, country: str, doctype: str = "act") -> dict[str, t
     mapped to the occurrence with the most following text, the body, not the
     bare index line, so a repair reads the article, not the TOC entry.
     """
+    from codify.pipeline.enrich.structure import reads_heading_markup, unwrap_heading_markup_mapped
+
+    # Scan what the structurer scanned; spans still index the text given.
+    scanned, index = (
+        unwrap_heading_markup_mapped(text)
+        if reads_heading_markup(country)
+        else (text, list(range(len(text))))
+    )
     regex = cached_regex(country, doctype)
-    anchors = scan_anchors(text, regex, country=country, doctype=doctype)
+    anchors = [
+        replace(a, char_offset=index[a.char_offset] if a.char_offset < len(index) else len(text))
+        for a in scan_anchors(scanned, regex, country=country, doctype=doctype)
+    ]
     n = len(text)
     ranks = _rank_map_for(country, doctype)
     groups: dict[tuple[str, str | None, str | None], list[tuple[str, int, int]]] = {}

@@ -198,12 +198,54 @@ def _without_markers(text: str, anchors: list[StructuralAnchor]) -> str:
     return "".join(chars)
 
 
+def _keep_groups(
+    pattern: re.Pattern[str], groups: tuple[int, ...], text: str, index: list[int]
+) -> tuple[str, list[int]]:
+    out: list[str] = []
+    kept: list[int] = []
+    pos = 0
+    for m in pattern.finditer(text):
+        out.append(text[pos : m.start()])
+        kept += index[pos : m.start()]
+        for g in groups:
+            out.append(m.group(g))
+            kept += index[m.start(g) : m.end(g)]
+        pos = m.end()
+    out.append(text[pos:])
+    kept += index[pos:]
+    return "".join(out), kept
+
+
+def unwrap_heading_markup_mapped(text: str) -> tuple[str, list[int]]:
+    """`unwrap_heading_markup`, with each kept character's offset in the input."""
+    index = list(range(len(text)))
+    for pattern, groups in (
+        (_MD_BOLD_RE, (1,)),
+        (_MD_ATX_RE, (1,)),
+        (_MD_LINE_EMPHASIS_RE, (1, 3)),
+        (_HTML_LINE_EMPHASIS_RE, (1, 3)),
+    ):
+        text, index = _keep_groups(pattern, groups, text, index)
+    return text, index
+
+
 def unwrap_heading_markup(text: str) -> str:
     """Remove a Markdown heading prefix, and italic or underline wrapping a whole line, which
     a transcription puts on headings and a line-anchored marker cannot see past."""
-    text = _MD_ATX_RE.sub(r"\1", text)
-    text = _MD_LINE_EMPHASIS_RE.sub(r"\1\3", text)
-    return _HTML_LINE_EMPHASIS_RE.sub(r"\1\3", text)
+    return unwrap_heading_markup_mapped(text)[0]
+
+
+def reads_heading_markup(country: str) -> bool:
+    config = load_config(country) if country else None
+    return bool(
+        config and config.structuring and "heading_markup" in config.structuring.marker_tolerances
+    )
+
+
+def normalise_for_scan(text: str, country: str) -> str:
+    """The text as the structurer scans it."""
+    text = normalise_rtl_extract(text)
+    return unwrap_heading_markup(text) if reads_heading_markup(country) else text
 
 
 def normalise_rtl_extract(text: str) -> str:
@@ -621,10 +663,8 @@ async def text_to_bluebell_scaffolded(
     continues, a truncated source included: the copy held is the best one there is,
     and a blocking version names the gap where a failed run leaves nothing to find.
     Nothing measured, and stranded markers, still raise."""
-    text = normalise_rtl_extract(text)
+    text = normalise_for_scan(text, country)
     config = load_config(country)
-    if config and config.structuring and "heading_markup" in config.structuring.marker_tolerances:
-        text = unwrap_heading_markup(text)
     text, unreadable = _lift_unreadable_markers(text)
     regex = cached_regex(country, doctype)
     scan = scan_anchors_with_ambiguity(text, regex, country=country, doctype=doctype)

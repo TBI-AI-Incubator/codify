@@ -23,7 +23,7 @@ from codify.pipeline.enrich.container_coverage import (
     _line_of,
     container_coverage,
 )
-from codify.pipeline.enrich.structure import basic_unit_kind, normalise_rtl_extract
+from codify.pipeline.enrich.structure import basic_unit_kind, normalise_for_scan
 from codify.pipeline.stages import resolve_doctype
 from codify.quality.legibility import BANDS, band_for, function_word_rate, text_verdict
 from codify.quality.lexicons import extend, words_for
@@ -123,7 +123,7 @@ def scan_text(
     era: str = "unknown",
 ) -> DocumentScan:
     """Measure one document after normalisation."""
-    normalised = normalise_rtl_extract(text)
+    normalised = normalise_for_scan(text, country)
     # Legibility keys on the language; the pack still carries the script.
     words = (
         extend(words_for(config.authoritative_language), config.lexicon_words) if config else None
