@@ -251,3 +251,25 @@ def test_assembly_keywords_and_markers_leave_the_measure() -> None:
     text = "Article 1.\nEach Party shall report.\n\n" + " " * 30 + "Article 2.\nThey cooperate."
     anchors = scan_anchors(text, cached_regex(COUNTRY, DOCTYPE), country=COUNTRY, doctype=DOCTYPE)
     assert "Article" not in structure_mod._without_markers(text, anchors)
+
+
+class _Lines:
+    def __init__(self, lines: dict[str, list[str]]) -> None:
+        self.lines = lines
+
+    async def chat_schema(self, prompt, schema, system=None, model=None):  # type: ignore[no-untyped-def]
+        bodies = [BodyBlock(eid=e, lines=v) for e, v in self.lines.items() if e in prompt]
+        return schema(bodies=bodies)
+
+
+@pytest.mark.asyncio
+async def test_markers_on_single_line_breaks_are_not_loss(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _armed(monkeypatch)
+    first, second = "Reservations shall be prohibited.", "Ratification shall be required."
+    text = f"Article 1.\n{first}\nArticle 2.\n{second}\n"
+    client = _Lines({"art_1": [first], "art_2": [second]})
+    await structure_mod.text_to_bluebell_scaffolded(
+        text, client=client, country=COUNTRY, doctype=DOCTYPE
+    )

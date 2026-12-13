@@ -182,7 +182,8 @@ _HTML_LINE_EMPHASIS_RE = re.compile(
 
 
 def _without_markers(text: str, anchors: list[StructuralAnchor]) -> str:
-    """The text with each anchor's marker blanked: assembly rewrites markers in its own words."""
+    """The text with each anchor's marker made a paragraph break: assembly rewrites markers
+    in its own words, on lines of their own."""
     chars = list(text)
     for a in anchors:
         start = a.char_offset
@@ -190,7 +191,7 @@ def _without_markers(text: str, anchors: list[StructuralAnchor]) -> str:
             start += 1
         at = text.find(a.matched_text, start, start + len(a.matched_text) + 16)
         if a.matched_text and at >= 0:
-            chars[at : at + len(a.matched_text)] = " " * len(a.matched_text)
+            chars[at : at + len(a.matched_text)] = ["\n\n"] + [""] * (len(a.matched_text) - 1)
     return "".join(chars)
 
 
