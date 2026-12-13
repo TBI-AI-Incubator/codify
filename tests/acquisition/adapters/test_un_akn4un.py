@@ -400,6 +400,16 @@ def test_reshape_finds_a_part_its_own_uri_leaves_unlettered_by_the_collection_la
         reshape(unlettered, "C")
 
 
+def test_reshape_refuses_a_labelled_component_whose_uri_names_another_part() -> None:
+    mislabelled = (
+        COLLECTION.replace(f'"{_C}A/'.encode(), f'"{_C}/'.encode())
+        .replace(b'showAs="A"', b'showAs="Resolution C"')
+        .replace(b'showAs="B"', b'showAs="Resolution A"')
+    )
+    with pytest.raises(UnResolutionMissing):
+        reshape(mislabelled, "A")
+
+
 def test_collection_parts() -> None:
     assert collection_parts(COLLECTION) == "A-B"
     assert collection_parts(SINGLE) == ""
@@ -420,7 +430,9 @@ _ARCHIVED = {
         {
             "English/86_12.xml": SINGLE.replace(
                 b"Recalling its resolution on lighthouse keepers,",
-                b'Recalling <a href="https://docs.un.org/en/A/RES/86/44">86/44</a>,',
+                b'Recalling <a href="https://docs.un.org/en/A/RES/86/44">86/44</a>, '
+                b'<a href="https://undocs.org/en/A/RES/86/40b">86/40 B</a> and '
+                b'<a href="https://undocs.org/en/A/RES/86/40">86/40</a>,',
             ),
             "English/86_40.xml": COLLECTION,
         }
@@ -428,17 +440,29 @@ _ARCHIVED = {
 }
 
 
-def _archived_handler(request: httpx.Request) -> httpx.Response:
-    url = str(request.url)
-    if url.endswith("/repos/UNxml/GAresolutions/commits/HEAD"):
-        return httpx.Response(200, json={"sha": COMMIT})
-    if f"/git/trees/{COMMIT}" in url:
-        tree = [{"path": p, "type": "blob"} for p in _ARCHIVED]
-        return httpx.Response(200, json={"tree": tree, "truncated": False})
-    for path, content in _ARCHIVED.items():
-        if request.url.raw_path.decode().endswith(f"/{COMMIT}/{quote(path)}"):
-            return httpx.Response(200, content=content)
-    return httpx.Response(404)
+def _serving(
+    files: dict[str, bytes], requested: list[str] | None = None
+) -> Callable[[httpx.Request], httpx.Response]:
+    """The repository at any commit holding `files`; `requested` collects the paths read."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if url.endswith("/repos/UNxml/GAresolutions/commits/HEAD"):
+            return httpx.Response(200, json={"sha": COMMIT})
+        if "/git/trees/" in url:
+            tree = [{"path": p, "type": "blob"} for p in files]
+            return httpx.Response(200, json={"tree": tree, "truncated": False})
+        for path, content in files.items():
+            if request.url.raw_path.decode().endswith(f"/{quote(path)}"):
+                if requested is not None:
+                    requested.append(path)
+                return httpx.Response(200, content=content)
+        return httpx.Response(404)
+
+    return handler
+
+
+_archived_handler = _serving(_ARCHIVED)
 
 
 async def test_discover_and_fetch_read_files_inside_a_zip_archive() -> None:
@@ -457,8 +481,80 @@ async def test_fetch_points_links_at_codify_works_without_discovery_in_the_proce
     akn4un._WORKS.clear()
     doc = await _acquirer(_archived_handler).fetch(refs[0])
     cited = parse_document(doc.primary().content).recitals[0].references
-    assert [r.target_uri for r in cited] == ["/akn/un/statement/resolution/2031/86-44"]
-    assert "records" not in doc.upstream_metadata
+    assert [r.target_uri for r in cited] == [
+        "/akn/un/statement/resolution/2031/86-44",
+        "/akn/un/statement/resolution/2032/86-40b",
+        "https://undocs.org/en/A/RES/86/40",
+    ]
+    assert "records" not in doc.upstream_metadata and "parted" not in doc.upstream_metadata
+
+
+async def test_the_link_map_names_the_parts_discovery_read_from_an_archive() -> None:
+    refs = [ref async for ref in _acquirer(_archived_handler).discover(DiscoveryQuery())]
+    assert refs[0].extra["parted"] == "A/RES/86/40 A-B"
+    works = akn4un._WORKS[COMMIT]
+    assert works["A/RES/86/40 B"] == "/akn/un/statement/resolution/2032/86-40b"
+    assert "A/RES/86/40" not in works
+
+
+async def test_a_ref_naming_no_records_does_not_switch_linking_off() -> None:
+    refs = [ref async for ref in _acquirer(_archived_handler).discover(DiscoveryQuery())]
+    akn4un._WORKS.clear()
+    bare = refs[0].model_copy(
+        update={"extra": {k: v for k, v in refs[0].extra.items() if k != "records"}}
+    )
+    unlinked = await _acquirer(_archived_handler).fetch(bare)
+    assert b"/akn/un/statement/resolution/2031/86-44" not in unlinked.primary().content
+    linked = await _acquirer(_archived_handler).fetch(refs[0])
+    assert b"/akn/un/statement/resolution/2031/86-44" in linked.primary().content
+
+
+async def test_each_process_reads_the_records_and_an_archive_once_per_commit() -> None:
+    requested: list[str] = []
+    handler = _serving(_ARCHIVED, requested)
+    refs = [ref async for ref in _acquirer(handler).discover(DiscoveryQuery())]
+    for ref in refs[:3]:
+        await _acquirer(handler).fetch(ref)
+    assert requested.count(_ARCHIVE) == 1
+    assert requested.count("data_extract/86.json") == 1
+    akn4un._ARCHIVES.clear()
+    akn4un._WORKS.clear()
+    for ref in refs[:2]:
+        await _acquirer(handler).fetch(ref)
+    assert requested.count(_ARCHIVE) == 2
+    assert requested.count("data_extract/86.json") == 2
+
+
+async def test_a_new_commit_evicts_the_previous_commits_caches() -> None:
+    acquirer = _acquirer(_archived_handler)
+    await acquirer._archive("old", _ARCHIVE)
+    akn4un._remember_works("old", {"A/RES/86/12": "/akn/un/statement/resolution/2031/86-12"})
+    await acquirer._archive("new", _ARCHIVE)
+    akn4un._remember_works("new", {})
+    assert list(akn4un._ARCHIVES) == [f"new/{_ARCHIVE}"]
+    assert list(akn4un._WORKS) == ["new"]
+
+
+async def test_discovery_skips_a_corrupt_archive_and_an_unreadable_archived_file() -> None:
+    files = {
+        **_ARCHIVED,
+        "data_extract/86.json": _ARCHIVED["data_extract/86.json"]
+        + b'\n{"symbol": "A/RES/86/45", "adoption_date": "7 March 2031"}',
+        "87session/GA resolutions_87session_French.zip": b"not a zip archive",
+        "86session/GA resolutions_86session_Spanish.zip": _zip(
+            {"Spanish/86_45_S.xml": b"<akomaNtoso><statement>"}
+        ),
+    }
+    refs = [ref async for ref in _acquirer(_serving(files)).discover(DiscoveryQuery())]
+    assert [r.number for r in refs] == ["86-12", "86-40a", "86-40b", "86-44", "86-45"]
+
+
+async def test_an_archive_over_the_download_bound_is_skipped(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(akn4un, "_ARCHIVE_MAX", len(_ARCHIVED[_ARCHIVE]) - 1)
+    refs = [ref async for ref in _acquirer(_archived_handler).discover(DiscoveryQuery())]
+    assert [r.number for r in refs] == ["86-44"]
 
 
 async def test_fetch_lands_a_resolution_with_no_english_in_the_languages_it_has() -> None:
