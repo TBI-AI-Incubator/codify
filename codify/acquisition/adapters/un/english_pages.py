@@ -21,6 +21,11 @@ _OTHER = frozenset(
         "il gli di che nel della "
     ).split()
 )
+# Words that title pages print in one language only, as "UNITED NATIONS" or "NATIONS UNIES".
+_ENGLISH_TITLE = frozenset("united agreement treaty amendment amendments charter statute".split())
+_FOREIGN_TITLE = frozenset(
+    "unies unidas accord acuerdo convenio relative relatif concernant portant".split()
+)
 _ACCENTED = re.compile(r"[àâçèéêëîïôùûüñáíóú]")
 # Cyrillic read as Latin letters flips case inside words; I and l are too often confused to count.
 _GARBLED = re.compile(r"[a-z][A-HJ-Z]")
@@ -32,7 +37,6 @@ _BOILERPLATE = re.compile(
     re.I,
 )
 _BOILERPLATE_LEAD = 400
-_ACCENT_LIST = 3
 _CJK_PER_WORD = 2
 _COVER_LETTER = re.compile(r"attention: ?treaty services", re.I)
 _BOILERPLATE_CHARS = 1500
@@ -47,6 +51,11 @@ _HEADING_TOKEN = re.compile(r"[^\W_]+", re.UNICODE)
 _INSTRUMENT = re.compile(r"\b(CONVENTION|PROTOCOL|AGREEMENT|AMENDMENTS?|ARRANGEMENT|FINAL ACT)\b")
 _MARKUP = re.compile(r"<[^<>]*>")
 _ROMAN = re.compile(r"[IVXLC]+")
+_FURNITURE_WORD = re.compile(r"[^\W\d_]{3,}")
+_REFERENCE = re.compile(r"\W*C\.\s?N\.\s?\d")
+_LANGUAGE_LABEL = re.compile(
+    r"\b(arabic|chinese|french|russian|spanish)\W+(authentic\W+)?text\b|texte\W+authentique", re.I
+)
 _ANNEX = re.compile(r"\W*(annex|appendix|schedule)\b", re.I)
 _MIN_EVIDENCE = 4
 _MIXED_EVIDENCE = 20
@@ -68,7 +77,10 @@ _TITLE_MARGIN = 0.15
 _STEM = 5
 _MIN_TEXT_CHARS = 400
 _MIN_GAP = 10
-_TITLE_CAPS = 0.7
+_BLANK_RUN = 4
+_STRONG_OTHER = 3
+_FOREIGN_HITS = 2
+_NOISE_LETTERS = 0.5
 _HEADING_WORDS = 16
 _TITLE_SPLIT = 0.3
 _HEADING_LEAD = 3
@@ -88,6 +100,14 @@ class UnclassifiedPageAfterEnglish(EnglishBlockError):
 
     def __init__(self, page: int) -> None:
         super().__init__(f"page {page + 1} follows the English text and cannot be classified")
+        self.page = page
+
+
+class UnclassifiedPageBeforeEnglish(EnglishBlockError):
+    """A page next to the start of the English text is neither clearly English nor foreign."""
+
+    def __init__(self, page: int) -> None:
+        super().__init__(f"page {page + 1} precedes the English text and cannot be classified")
         self.page = page
 
 
@@ -143,6 +163,42 @@ def _other_script(text: str) -> bool:
     return bool(letters) and latin < len(letters) / 2 or _garbled(text)
 
 
+def _sheet(text: str) -> bool:
+    """A depositary's file note, certificate, notification or cover letter."""
+    lead = _BOILERPLATE.search(text[:_BOILERPLATE_LEAD]) and _chars(text) < _BOILERPLATE_CHARS
+    return bool(_COVER_LETTER.search(text) or lead)
+
+
+def _strongly_other(text: str) -> bool:
+    """Plainly not all English: a depositary sheet, another script or its OCR noise, or
+    several different foreign stopwords, which one stray token or a name never supplies.
+    """
+    if _sheet(text) or _other_script(text) or _LANGUAGE_LABEL.search(text):
+        return True
+    visible = "".join(text.split())
+    if visible and sum(c.isalpha() for c in visible) < _NOISE_LETTERS * len(visible):
+        return True
+    words = _WORD.findall(text)
+    lower = [w.lower() for w in words]
+    script = sum(1 for w in lower if len(w) > 1 and _OTHER_SCRIPT.search(w))
+    script += len(_CJK.findall(text)) // _CJK_PER_WORD
+    script += sum(1 for w in words if len(w) >= 4 and _GARBLED.search(w))
+    stops = [w for w in lower if w in _OTHER]
+    foreign = len(stops) + sum(1 for w in lower if _ACCENTED.search(w) or w in _FOREIGN_TITLE)
+    english = sum(w in _ENGLISH or w in _ENGLISH_TITLE for w in lower)
+    return (
+        len(set(stops)) >= _STRONG_OTHER
+        or script >= _MIN_EVIDENCE
+        or (not english and foreign >= _FOREIGN_HITS)
+    )
+
+
+def _furniture(text: str) -> bool:
+    """No words to read: blank, page numbers, or a lone document reference."""
+    short = _chars(text) < _SHORT_CHARS
+    return not _FURNITURE_WORD.search(text) or (short and bool(_REFERENCE.match(text)))
+
+
 def classify(text: str) -> Label:
     """`en`, `other`, `mixed` (running text in both), `unknown` text, or `filler` (little or none).
 
@@ -150,10 +206,7 @@ def classify(text: str) -> Label:
     """
     if _chars(text) < _BLANK_CHARS:
         return "filler"
-    sheet = _BOILERPLATE.search(text[:_BOILERPLATE_LEAD])
-    if _COVER_LETTER.search(text) or (sheet and _chars(text) < _BOILERPLATE_CHARS):
-        return "other"
-    if _other_script(text):
+    if _sheet(text) or _other_script(text):
         return "other"
     en, other, words = _evidence(text)
     if en + other >= _MIN_EVIDENCE:
@@ -189,18 +242,18 @@ def _runs(labels: Sequence[Label]) -> list[range]:
     return runs
 
 
-def _facing(labels: Sequence[Label], runs: list[range]) -> list[list[range]]:
+def _facing(texts: Sequence[str], labels: Sequence[Label], runs: list[range]) -> list[list[range]]:
     """Runs grouped where English alternates page by page with another language.
 
-    The gap must hold only other-language pages: a page without text there may be English.
+    The gap must hold only plainly foreign pages: a page without text there may be English.
     """
     groups: list[list[range]] = [[runs[0]]] if runs else []
     for run in runs[1:]:
         prev = groups[-1][-1]
-        gap = [labels[i] for i in range(prev.stop, run.start)]
+        gap = range(prev.stop, run.start)
         alternating = (
             1 <= len(gap) <= _MAX_FACING_RUN
-            and all(label == "other" for label in gap)
+            and all(labels[i] == "other" and _strongly_other(texts[i]) for i in gap)
             and sum(labels[i] == "en" for i in prev) <= _MAX_FACING_RUN
             and sum(labels[i] == "en" for i in run) <= _MAX_FACING_RUN
         )
@@ -294,8 +347,9 @@ def _pick(
         heads = sorted(((scores[i][1], i) for i in named), reverse=True)
         best = heads[0][1]
         clear = len(heads) == 1 or heads[0][0] - heads[1][0] >= _TITLE_MARGIN
-        dwarfed = any(DOMINANCE * size[best] <= s for s in size)
-        lone = len(heads) == 1 and not dwarfed
+        lone = len(heads) == 1 and all(
+            j == best or size[best] >= DOMINANCE * s for j, s in enumerate(size)
+        )
         if (lone or heads[0][0] >= _TITLE_HEAD) and clear:
             return candidates[best]
         if named == [main] and dominant:
@@ -308,22 +362,49 @@ def _pick(
     raise AmbiguousEnglishBlocks(candidates)
 
 
-def _title_page(texts: Sequence[str], labels: Sequence[Label], first: int) -> int:
-    """First page of the text, taking a short English title page up to two pages before it."""
-    for i in range(first - 1, max(-1, first - 1 - _TITLE_PAGES), -1):
-        if labels[i] != "filler":
-            break
-        if _english_only(texts[i]) and _is_title(texts[i]):
-            return i
-    return first
+def _settle_edges(
+    texts: Sequence[str], labels: Sequence[Label], pages: list[int], facing: bool
+) -> list[int]:
+    """`pages` with a short neighbour that shows English and nothing else taken in, else raise.
 
-
-def _is_title(text: str) -> bool:
-    """Capitals in the Latin alphabet alone, as an English title page prints."""
-    letters = [c for c in text if c.isalpha()]
-    return all(c.isascii() for c in letters) and sum(
-        c.isupper() for c in letters
-    ) >= _TITLE_CAPS * len(letters)
+    A page beside the English text, or in a facing layout the English-side page beyond the
+    other language's, is left out only when plainly foreign or without words.
+    """
+    pages = list(pages)
+    for step in (-1, 1):
+        foreign = 0
+        taken = 0
+        blank = 0
+        i = (pages[0] if step < 0 else pages[-1]) + step
+        while 0 <= i < len(texts) and foreign < (2 if facing else 1):
+            if _furniture(texts[i]):
+                # A long stretch without words ends the text on this side.
+                blank += 1
+                if blank > _BLANK_RUN:
+                    break
+                i += step
+                continue
+            blank = 0
+            if _strongly_other(texts[i]):
+                foreign += 1
+            elif (
+                labels[i] != "en"
+                and _chars(texts[i]) < _SHORT_CHARS
+                and _english_only(texts[i])
+                and taken < _TITLE_PAGES
+            ):
+                taken += 1
+                edge = pages[0] if step < 0 else pages[-1]
+                span = range(i, edge) if step < 0 else range(edge + 1, i + 1)
+                added = list(span) if not facing else [i]
+                pages = sorted({*pages, *added})
+                foreign = 0
+            elif step < 0:
+                raise UnclassifiedPageBeforeEnglish(i)
+            else:
+                raise UnclassifiedPageAfterEnglish(i)
+            i += step
+    return pages
 
 
 def _heading(text: str) -> str | None:
@@ -404,10 +485,12 @@ def _split(
 
 
 def _accents(text: str) -> tuple[int, int, int]:
-    """English hits, accented words, and other non-English hits."""
+    """English hits, accented words, and other non-English hits, title words included."""
     lower = [w.lower() for w in _WORD.findall(text)]
     accented = sum(1 for w in lower if _ACCENTED.search(w))
     en, other, _ = _evidence(text)
+    en += sum(w in _ENGLISH_TITLE for w in lower)
+    other += sum(w in _FOREIGN_TITLE for w in lower)
     return en, accented, other - accented
 
 
@@ -415,12 +498,6 @@ def _english_only(text: str) -> bool:
     """Some English and nothing else, allowing accented names no more often than English."""
     en, accented, other = _accents(text)
     return en > 0 and other == 0 and accented <= en and not _other_script(text)
-
-
-def _names_after(text: str) -> bool:
-    """English with more accented names than English words: a signature list, not a language."""
-    en, accented, other = _accents(text)
-    return en > 0 and other == 0 and en < accented <= _ACCENT_LIST * en
 
 
 def _closing_stop(texts: Sequence[str], labels: Sequence[Label], stop: int) -> int:
@@ -447,9 +524,6 @@ def _closing_stop(texts: Sequence[str], labels: Sequence[Label], stop: int) -> i
     # A page leaning to another language with no English opens the next language's text.
     opens = foreign if foreign < end and not _evidence(texts[foreign])[0] else end
     unclassified = [i for i in text_pages if keep <= i < opens]
-    after = next((i for i in range(keep, len(texts)) if _chars(texts[i]) >= _BLANK_CHARS), None)
-    if after is not None and _names_after(texts[after]):
-        unclassified.append(after)
     if unclassified:
         raise UnclassifiedPageAfterEnglish(min(unclassified))
     return keep
@@ -488,7 +562,7 @@ def english_pages(page_texts: Sequence[str], *, title: str = "") -> list[int]:
         )
     facing: list[list[int]] = []
     candidates: list[list[int]] = []
-    for group in _facing(labels, runs):
+    for group in _facing(page_texts, labels, runs):
         single = sum(sum(labels[i] == "en" for i in run) == 1 for run in group)
         # Mostly single English pages: short instruments in a row print two or more each.
         if len(group) >= _MIN_FACING_RUNS and 3 * single >= 2 * len(group):
@@ -501,12 +575,10 @@ def english_pages(page_texts: Sequence[str], *, title: str = "") -> list[int]:
                 part for run in group for part in _split(list(run), page_texts, labels, title)
             ]
     pages = _choose(candidates, page_texts, labels, title)
-    start = _title_page(page_texts, labels, pages[0])
-    stop = _closing_stop(page_texts, labels, pages[-1] + 1)
-    if pages in facing:
-        pages = [*range(start, pages[0]), *pages, *range(pages[-1] + 1, stop)]
-    else:
-        pages = list(range(start, stop))
+    is_facing = any(pages is part for part in facing)
+    if not is_facing:
+        pages = list(range(pages[0], _closing_stop(page_texts, labels, pages[-1] + 1)))
+    pages = _settle_edges(page_texts, labels, pages, is_facing)
     mixed = _mixed_beside(page_texts, labels, pages)
     if mixed:
         raise MixedLanguagePages(mixed)

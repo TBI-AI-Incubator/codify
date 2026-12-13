@@ -10,6 +10,7 @@ from codify.acquisition.adapters.un.english_pages import (
     EnglishBlockNotFound,
     MixedLanguagePages,
     UnclassifiedPageAfterEnglish,
+    UnclassifiedPageBeforeEnglish,
     UnconfirmedEnglishPages,
     english_pages,
 )
@@ -28,6 +29,7 @@ __all__ = [
     "UnTreatyAcquirer",
     "UnTreatyMissing",
     "UnclassifiedPageAfterEnglish",
+    "UnclassifiedPageBeforeEnglish",
     "UnconfirmedEnglishPages",
     "english_pages",
 ]

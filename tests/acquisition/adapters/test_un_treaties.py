@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import io
+import sys
 import time
 
 import httpx
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 from pypdf import PdfReader
 
 import codify.acquisition.adapters  # noqa: F401  registers adapters
@@ -19,8 +22,10 @@ from codify.acquisition.adapters.un import (
     english_pages,
 )
 from codify.acquisition.adapters.un.english_pages import (
+    EnglishBlockError,
     MixedLanguagePages,
     UnclassifiedPageAfterEnglish,
+    UnclassifiedPageBeforeEnglish,
     UnconfirmedEnglishPages,
     classify,
 )
@@ -85,9 +90,11 @@ def make_pdf(pages: list[str]) -> bytes:
     return out.getvalue()
 
 
-def test_english_block_keeps_blank_pages_inside_but_not_short_pages_before_it() -> None:
-    texts = [_FR, _FR, "COVER TITLE", "", _EN, "", _EN, _LIST, _EN, "", "TITRE", "", _FR, _ES]
-    assert english_pages(texts) == list(range(4, 9))
+def test_english_block_keeps_blank_pages_inside_and_its_english_title_page() -> None:
+    texts = [_FR, _FR, "CONVENTION ON THE HARBOUR", "", _EN, _EN, "", _EN, _EN, "", _FR, _ES]
+    assert english_pages(texts) == list(range(2, 9))
+    with pytest.raises(UnclassifiedPageBeforeEnglish):
+        english_pages([_FR, _FR, "VIENNA CONVENTION", "", _EN, _EN, _FR])
 
 
 def test_an_english_title_page_is_taken_but_not_a_short_page_in_another_script() -> None:
@@ -145,7 +152,7 @@ def test_an_unclassifiable_annex_is_kept_only_with_more_english_or_a_closing() -
 
 def test_a_short_closing_page_stays_but_a_heading_in_no_known_language_does_not() -> None:
     assert english_pages([_EN, _EN, "Done at Geneva", _FR]) == [0, 1, 2]
-    assert english_pages([_EN, _EN, "", "TITRE EN FRANCAIS", "", _FR]) == [0, 1]
+    assert english_pages([_EN, _EN, "", "TITRE DE LA CONVENTION EN FRANCAIS", "", _FR]) == [0, 1]
     assert english_pages([_EN, _EN, "IN WITNESS WHEREOF", _FR]) == [0, 1, 2]
     assert english_pages([_EN, _EN, "C.N.12.1990 (Annex)", _FR]) == [0, 1]
     assert english_pages([_EN, _EN, "PROTOCOLE DE LA", "IN WITNESS WHEREOF", _FR]) == [0, 1]
@@ -158,6 +165,9 @@ def test_a_signature_page_of_accented_names_after_the_text_is_kept_or_raises() -
     with pytest.raises(UnclassifiedPageAfterEnglish) as err:
         english_pages([_FR, _EN, _EN, crowded, _FR])
     assert err.value.page == 3
+    packed = "FOR PERU: José Pérez Ramón Núñez Andrés Hervé Gaëtan Inés"
+    with pytest.raises(UnclassifiedPageAfterEnglish):
+        english_pages([_FR, _EN, _EN, packed, _FR])
 
 
 def test_treaty_wording_about_notifications_is_not_taken_for_a_depositary_sheet() -> None:
@@ -235,6 +245,84 @@ def test_numbered_instruments_in_one_english_run_are_not_published_as_one() -> N
 def test_a_folio_number_before_a_running_heading_does_not_split_facing_pages() -> None:
     texts = [x for n in (1, 2, 3) for x in (f"{n}\nCONVENTION ON HARBOUR LANTERNS {_EN}", _FR)]
     assert english_pages(texts, title="Convention on Harbour Lanterns") == [0, 2, 4]
+
+
+_TABLE = " ".join(["Item 14 Lot 9 Block"] * 12)
+
+
+@pytest.mark.parametrize("token", [" UN 1203", " Rio de Janeiro", " Montréal"])
+def test_one_foreign_looking_token_does_not_excuse_dropping_a_page_after_the_text(
+    token: str,
+) -> None:
+    with pytest.raises(UnclassifiedPageAfterEnglish):
+        english_pages([*[_EN] * 3, _TABLE + token, _FR])
+    with pytest.raises(UnclassifiedPageAfterEnglish):
+        english_pages([*[_EN] * 3, _TABLE + token, "IN WITNESS WHEREOF", _FR])
+
+
+def test_facing_cuts_check_the_english_side_page_beyond_each_end() -> None:
+    pairs = [_EN, _FR] * 5
+    with pytest.raises(UnclassifiedPageAfterEnglish):
+        english_pages([*pairs, _TABLE, _FR])
+    with pytest.raises(UnclassifiedPageBeforeEnglish):
+        english_pages([_TABLE, _FR, *pairs])
+    with pytest.raises(UnclassifiedPageAfterEnglish):
+        english_pages([*pairs, "(Signed) J. Smith", _FR])
+    assert english_pages([*pairs, "Signed for the Parties", _FR]) == [0, 2, 4, 6, 8, 10]
+
+
+def test_a_final_act_reciting_the_title_does_not_beat_a_larger_convention() -> None:
+    body = "The Parties agree that each State shall keep a register of ships, open to the public."
+    page = f"{body} {body} {body}"
+    act = f"FINAL ACT of the conference, which adopted the Convention on Harbour Lanterns. {page}"
+    convention = [f"COHVBNTION ON HARBOUR {page}", *[page] * 13]
+    french = "Les États parties conviennent de tenir un registre des navires, ouvert au public."
+    with pytest.raises(AmbiguousEnglishBlocks):
+        english_pages(
+            [act, *[page] * 4, *[french] * 12, *convention, *[french] * 12],
+            title="Convention on Harbour Lanterns",
+        )
+
+
+_PAGES = {
+    "en": _EN,
+    "fr": _FR,
+    "es": _ES,
+    "ru": _RU,
+    "blank": "",
+    "table": _TABLE,
+    "weak": _TABLE + " UN 1203",
+    "title": "VIENNA CONVENTION",
+    "en_title": "CONVENTION ON THE HARBOUR",
+    "names": "FOR PERU: José Pérez FOR SPAIN: Ramón Núñez FOR CHILE: Andrés",
+    "closing": "IN WITNESS WHEREOF",
+    "bilingual": " ".join([_EN, _FR, _EN, _FR]),
+}
+
+
+@given(st.lists(st.sampled_from(sorted(_PAGES)), min_size=1, max_size=24))
+@settings(max_examples=400, deadline=None)
+def test_no_page_beside_the_cut_is_dropped_unless_plainly_foreign(kinds: list[str]) -> None:
+    texts = [_PAGES[k] for k in kinds]
+    try:
+        pages = english_pages(texts)
+    except EnglishBlockError:
+        return
+    ep = sys.modules["codify.acquisition.adapters.un.english_pages"]
+    assert not any(ep._strongly_other(texts[i]) for i in pages)
+    contiguous = pages == list(range(pages[0], pages[-1] + 1))
+    for step, edge in ((-1, pages[0]), (1, pages[-1])):
+        seen, blank, i = 0, 0, edge + step
+        while 0 <= i < len(texts) and seen < (1 if contiguous else 2) and blank <= ep._BLANK_RUN:
+            if ep._furniture(texts[i]):
+                blank += 1
+            else:
+                assert ep._strongly_other(texts[i]), (kinds, pages, i)
+                seen, blank = seen + 1, 0
+            i += step
+    for i in range(pages[0], pages[-1] + 1):
+        if i not in pages:
+            assert ep._strongly_other(texts[i]) or ep._furniture(texts[i]), (kinds, pages, i)
 
 
 def test_title_scoring_stays_fast_on_a_long_facing_copy() -> None:
