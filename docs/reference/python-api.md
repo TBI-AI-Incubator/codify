@@ -510,6 +510,8 @@ def parse_to_akn(
     number: str = '',
     language: str = 'eng',
     subtype: str | None = None,
+    *,
+    normalise_ocr: bool = True,
 ) -> str
 ```
 
