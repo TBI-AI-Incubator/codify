@@ -17,7 +17,12 @@ from codify.acquisition.adapters.un import (
     UnTreatyMissing,
     english_pages,
 )
-from codify.acquisition.adapters.un.english_pages import UnclassifiedPageAfterEnglish
+from codify.acquisition.adapters.un.english_pages import (
+    MixedLanguagePages,
+    UnclassifiedPageAfterEnglish,
+    UnconfirmedEnglishPages,
+    classify,
+)
 from codify.acquisition.adapters.un.treaties import (
     chapter_ids,
     conclusion_parts,
@@ -78,38 +83,34 @@ def make_pdf(pages: list[str]) -> bytes:
     return out.getvalue()
 
 
-def test_english_block_keeps_blank_pages_inside_and_takes_its_cover() -> None:
+def test_english_block_keeps_blank_pages_inside_but_not_short_pages_before_it() -> None:
     texts = [_FR, _FR, "COVER TITLE", "", _EN, "", _EN, _LIST, _EN, "", "TITRE", "", _FR, _ES]
-    assert english_pages(texts) == range(2, 10)
+    assert english_pages(texts) == list(range(4, 9))
 
 
-def test_blank_pages_before_the_cover_are_not_claimed() -> None:
-    assert english_pages([_FR, "", "", _EN, _EN, "", _ES]) == range(3, 6)
+def test_blank_pages_before_the_text_are_not_claimed() -> None:
+    assert english_pages([_FR, "", "", _EN, _EN, "", _ES]) == [3, 4]
 
 
 def test_a_stray_certificate_page_is_ignored_beside_a_dominant_block() -> None:
     texts = [_EN] * 6 + [_FR] * 4 + ["I certify that this is a true copy. " + _EN]
-    assert english_pages(texts) == range(0, 6)
+    assert english_pages(texts) == list(range(6))
 
 
-def test_no_english_raises() -> None:
+def test_no_english_raises_and_counts_pages_without_text() -> None:
     with pytest.raises(EnglishBlockNotFound):
         english_pages([_FR, _ES, "", _RU])
+    with pytest.raises(EnglishBlockNotFound, match="3 of 4 pages carry no text"):
+        english_pages(["", "", "", _FR])
 
 
 def test_comparable_english_blocks_raise() -> None:
     with pytest.raises(AmbiguousEnglishBlocks) as err:
-        english_pages([_EN, _EN, _FR, _EN, _ES])
-    assert err.value.blocks == [range(0, 2), range(3, 4)]
+        english_pages([_EN, _EN, _FR, _FR, _FR, _FR, _FR, _FR, _EN, _ES])
+    assert err.value.blocks == [range(0, 2), range(8, 9)]
 
 
 _GARBLED = " ".join(["xqzvk wjhtp"] * 30)
-
-
-def test_the_cover_walk_is_bounded_to_two_short_pages() -> None:
-    texts = [_FR, _FR, "Fait a Geneve", "SIGNATURES A", "SIGNATURES B", _EN, _EN, _FR]
-    assert english_pages(texts).start == 3
-    assert english_pages([_FR, "SIGNATURES", _EN, _EN, _FR]).start == 1
 
 
 def test_garbled_pages_end_an_english_run_and_the_cut_names_them() -> None:
@@ -122,17 +123,73 @@ def test_garbled_pages_end_an_english_run_and_the_cut_names_them() -> None:
 def test_an_unclassifiable_annex_is_kept_only_with_more_english_or_a_closing() -> None:
     annex = " ".join(["Item 14 Lot 9 Block"] * 12)
     # Annex pages inside the English text keep the English page after them.
-    assert english_pages([_EN] * 6 + [annex, annex, _EN, _FR]) == range(0, 9)
-    assert english_pages([_EN] * 3 + [annex, "IN WITNESS WHEREOF", _FR]) == range(0, 5)
+    assert english_pages([_EN] * 6 + [annex, annex, _EN, _FR]) == list(range(9))
+    assert english_pages([_EN] * 3 + [annex, "IN WITNESS WHEREOF", _FR]) == list(range(5))
     with pytest.raises(UnclassifiedPageAfterEnglish) as err:
         english_pages([_EN] * 3 + [annex, _FR])
     assert err.value.page == 3
 
 
-def test_a_short_closing_page_stays_but_the_next_title_does_not() -> None:
-    assert english_pages([_EN, _EN, "Done at Geneva", _FR]) == range(0, 3)
-    assert english_pages([_EN, _EN, "", "TITRE EN FRANCAIS", "", _FR]) == range(0, 3)
-    assert english_pages([_EN, _EN, "IN WITNESS WHEREOF", _FR]) == range(0, 3)
+def test_a_short_closing_page_stays_but_a_heading_in_no_known_language_does_not() -> None:
+    assert english_pages([_EN, _EN, "Done at Geneva", _FR]) == [0, 1, 2]
+    assert english_pages([_EN, _EN, "", "TITRE EN FRANCAIS", "", _FR]) == [0, 1]
+    assert english_pages([_EN, _EN, "IN WITNESS WHEREOF", _FR]) == [0, 1, 2]
+    assert english_pages([_EN, _EN, "C.N.12.1990 (Annex)", _FR]) == [0, 1]
+
+
+def test_facing_pages_keep_the_english_and_drop_the_other_language() -> None:
+    texts = ["", _EN, _FR, _EN, _FR, "", _EN, _FR, _EN, _FR, ""]
+    assert english_pages(texts) == [1, 3, 6, 8]
+
+
+def test_pages_printing_english_beside_another_language_raise() -> None:
+    bilingual = " ".join([_EN, _FR, _EN, _FR])
+    with pytest.raises(MixedLanguagePages) as err:
+        english_pages([_FR, "LANTERN CONVENTION", *[bilingual] * 4, _FR])
+    assert err.value.pages == [2, 3, 4, 5]
+    page = " ".join([_EN] * 3)
+    with pytest.raises(MixedLanguagePages) as err:
+        english_pages([_FR, *[page] * 6, bilingual, page, _FR])
+    assert err.value.pages == [7]
+
+
+def _instrument(heading: str) -> list[str]:
+    return [f"{heading} {_EN}", _EN, _EN]
+
+
+def test_the_title_picks_one_instrument_from_a_copy_holding_several() -> None:
+    texts = [
+        *_instrument("CONVENTION ON HARBOUR LANTERNS"),
+        *[_FR] * 8,
+        *_instrument("PROTOCOL ON LANTERN OIL"),
+        *[_FR] * 8,
+    ]
+    assert english_pages(texts, title="Convention on Harbour Lanterns") == [0, 1, 2]
+    assert english_pages(texts, title="Protocol on Lantern Oil") == [11, 12, 13]
+    with pytest.raises(AmbiguousEnglishBlocks):
+        english_pages(texts, title="Agreement on Bridges")
+
+
+def test_an_annex_after_the_chosen_text_raises_rather_than_being_dropped() -> None:
+    texts = [*[_EN] * 10, *[_FR] * 8, f"ANNEX I {_EN}", _EN, _EN]
+    with pytest.raises(AmbiguousEnglishBlocks):
+        english_pages(texts)
+
+
+def test_a_cut_mostly_without_text_is_not_trusted() -> None:
+    with pytest.raises(UnconfirmedEnglishPages):
+        english_pages([_EN, "", "", "", _EN, _FR])
+
+
+def test_classify_reads_other_scripts_and_their_latin_ocr_as_not_english() -> None:
+    assert classify(_EN) == "en"
+    assert classify(_FR) == "other"
+    assert classify(_RU) == "other"
+    cyrillic_as_latin = " ".join(["HacToaiunH npOTOKOji CTaTbH KoHBeHuHH"] * 6)
+    assert classify(cyrillic_as_latin) == "other"
+    scatter = " ".join(["~ f t! r~ l c ;:. i e ~ f t t E r ~ l t i j k ~ c a b d g h the"] * 12)
+    assert classify(scatter) != "en"
+    assert classify("DOCUMENT INFORMATION FILE NAME : Ch_I_1 VOLUME : VOL-1") == "other"
 
 
 def test_the_client_takes_the_acquirers_pace_when_the_config_sets_none(

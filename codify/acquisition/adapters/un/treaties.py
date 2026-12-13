@@ -120,23 +120,27 @@ def pdf_link(html: str) -> str | None:
     return match.group(1) if match else None
 
 
-def cut_english(pdf: bytes) -> tuple[bytes, dict[str, int]]:
-    """The English pages of a multi-language certified copy as a new PDF, with page counts."""
+def cut_english(pdf: bytes, title: str = "") -> tuple[bytes, dict[str, int]]:
+    """The English pages of a multi-language certified copy as a new PDF, with page counts.
+
+    `title` picks the instrument when the copy holds several.
+    """
     reader = PdfReader(io.BytesIO(pdf))
     pages = reader.pages
     texts = [p.extract_text() or "" for p in pages]
-    block = english_pages(texts)
+    kept = english_pages(texts, title=title)
     writer = PdfWriter()
     blank = 0
-    for i in block:
+    for i in kept:
         writer.add_page(pages[i])
         blank += not texts[i].strip()
     buf = io.BytesIO()
     writer.write(buf)
     stats = {
         "total_pages": len(pages),
-        "english_first_page": block.start + 1,
-        "english_last_page": block.stop,
+        "english_first_page": kept[0] + 1,
+        "english_last_page": kept[-1] + 1,
+        "english_pages": len(kept),
         "english_pages_without_text": blank,
         "other_english_blocks": len(english_blocks(texts)) - 1,
     }
@@ -266,7 +270,7 @@ class UnTreatyAcquirer(BaseAcquirer):
         if href is None:
             raise UnTreatyMissing(f"{mtdsg} links no certified text")
         pdf = (await self._get(urljoin(details, href))).content
-        english, stats = await asyncio.to_thread(cut_english, pdf)
+        english, stats = await asyncio.to_thread(cut_english, pdf, fields.get("title", ""))
         number = mtdsg.lower()
         return AcquiredDocument(
             ref=ref.model_copy(update={"year": year, "number": number, "doctype": "treaty"}),
