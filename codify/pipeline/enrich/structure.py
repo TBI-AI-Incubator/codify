@@ -28,7 +28,7 @@ from codify.pipeline.enrich.anchors import (
     unfilled_anchors,
     windows_from_anchors,
 )
-from codify.pipeline.enrich.arabic_normalise import JOINER_STRIP_TABLE
+from codify.pipeline.enrich.arabic_normalise import JOINER_STRIP_TABLE, drop_header_only_lines
 from codify.pipeline.enrich.container_coverage import container_coverage_probe
 from codify.pipeline.enrich.kinds import CONTAINER_KINDS, kind_to_kw
 from codify.pipeline.enrich.ocr import DEGRADED_MARKER_RE, UNREADABLE_REMARK
@@ -162,6 +162,11 @@ _STRAY_PAREN_MADDA_RE = re.compile(
 
 # A unit's body missing more of its own source than this is re-filled, then copied in.
 _UNIT_TEXT_LOSS = 0.2
+# Keywords assembly writes that the source never had; left in, they split its word runs.
+_INSERTED_KEYWORD_RE = re.compile(
+    r"(?m)^([ \t]*)(?:TABLE|TR|TC|TH|POINT|PARA|SUBPARA|ITEM|LIST|BLOCKLIST|PREFACE|"
+    r"PREAMBLE|BODY|CONCLUSIONS|LONGTITLE|CROSSHEADING|SUBHEADING|INTRO|WRAPUP|SCHEDULE)\b"
+)
 
 # Balanced markdown bold only, mirroring translate/write.py's sanitiser:
 # an unpaired `**` may be literal source content and is preserved.
@@ -1016,11 +1021,13 @@ async def text_to_bluebell_scaffolded(
         has_body_source = anchors_with_body_source(text, anchors)
         basic = basic_unit_kind(config, doctype)
         loss_floor = config.max_text_loss if config is not None else 0.0
+        furniture = config.furniture_line_patterns if config is not None else []
         ordered = sorted(anchors, key=lambda a: a.char_offset)
         source_of = {
-            a.akn_eid: text[
-                a.char_offset : ordered[i + 1].char_offset if i + 1 < len(ordered) else None
-            ]
+            a.akn_eid: (
+                a,
+                text[a.char_offset : ordered[i + 1].char_offset if i + 1 < len(ordered) else None],
+            )
             for i, a in enumerate(ordered)
         }
 
@@ -1028,8 +1035,11 @@ async def text_to_bluebell_scaffolded(
             block = by_eid.get(eid, _EMPTY_BLOCK)
             if not block.lines:
                 return True
-            written = "\n".join([block.heading or "", *block.lines])
-            return loss_floor > 0 and missing_share(source_of[eid], written) > _UNIT_TEXT_LOSS
+            anchor, source = source_of[eid]
+            source = drop_header_only_lines(source, furniture)[0] if furniture else source
+            marker = [anchor.matched_text, anchor.heading or "", block.heading or ""]
+            written = "\n".join([*marker, *block.lines])
+            return loss_floor > 0 and missing_share(source, written) > _UNIT_TEXT_LOSS
 
         with_body = [
             a.akn_eid
@@ -1136,11 +1146,10 @@ async def text_to_bluebell_scaffolded(
             BodyFillResponse(bodies=list(by_eid.values())),
             literal_body_eids=literal_eids,
         )
-        # The prose before assembly: its table and list keywords split word runs.
-        written = [preface or "", preamble or "", *(a.heading or "" for a in anchors)]
-        for block in by_eid.values():
-            written += [block.heading or "", *block.lines]
-        share = missing_share(text, "\n".join(written)) if loss_floor > 0 else 0.0
+        share = 0.0
+        if loss_floor > 0:
+            source = drop_header_only_lines(text, furniture)[0] if furniture else text
+            share = missing_share(source, _INSERTED_KEYWORD_RE.sub(r"\1", filled))
         if share > loss_floor:
             logger.warning(
                 "text_loss_above_floor", country=country, share=round(share, 4), limit=loss_floor

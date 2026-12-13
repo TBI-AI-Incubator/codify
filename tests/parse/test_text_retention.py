@@ -200,3 +200,44 @@ async def test_a_captured_container_heading_is_not_loss(monkeypatch: pytest.Monk
     await structure_mod.text_to_bluebell_scaffolded(
         text, client=_Dropping(text, set()), country=COUNTRY, doctype=DOCTYPE
     )
+
+
+class _Whole:
+    """Answers every unit with its source line, as a faithful model would."""
+
+    async def chat_schema(self, prompt, schema, system=None, model=None):  # type: ignore[no-untyped-def]
+        self.calls = getattr(self, "calls", 0) + 1
+        lines = {"art_1": ["Each Party shall submit annual reports."], "art_2": [_para("b")]}
+        return schema(bodies=[BodyBlock(eid=e, lines=v) for e, v in lines.items() if e in prompt])
+
+
+@pytest.mark.asyncio
+async def test_a_marker_on_the_first_body_line_is_not_loss(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _armed(monkeypatch)
+    text = f"Article 1.\nEach Party shall submit annual reports.\n\nArticle 2.\n{_para('b')}\n"
+    client = _Whole()
+    await structure_mod.text_to_bluebell_scaffolded(
+        text, client=client, country=COUNTRY, doctype=DOCTYPE
+    )
+    assert client.calls == 1
+
+
+@pytest.mark.asyncio
+async def test_declared_furniture_is_not_loss(monkeypatch: pytest.MonkeyPatch) -> None:
+    from codify.jurisdictions import load_config
+
+    config = load_config(COUNTRY)
+    assert config is not None
+    armed = config.model_copy(
+        update={"max_text_loss": 0.025, "furniture_line_patterns": [r"^POSTAL ADDRESS.*$"]}
+    )
+    monkeypatch.setattr(structure_mod, "load_config", lambda country: armed)
+    letterhead = "POSTAL ADDRESS: UNITED NATIONS, NEW YORK, TEN SEVENTEEN"
+    text = _document(1).replace("Article 2.", f"{letterhead}\n\nArticle 2.")
+    client = _Dropping(text, set())
+    await structure_mod.text_to_bluebell_scaffolded(
+        text, client=client, country=COUNTRY, doctype=DOCTYPE
+    )
+    assert client.calls == 1
