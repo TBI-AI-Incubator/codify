@@ -48,6 +48,8 @@ def parse_to_akn(
     number: str = "",
     language: str = "eng",
     subtype: str | None = None,
+    *,
+    normalise_ocr: bool = True,
 ) -> str:
     """Parse Bluebell plain text to valid AKN XML string. The resulting FRBR URI
     uses the canonical AKN root; the localised label belongs in `laws.doctype`."""
@@ -80,9 +82,12 @@ def parse_to_akn(
     # ASCII-folded; arabic_normalise runs last because its <p>-walk doesn't
     # care about structural changes upstream.
     normalise_eid_digits(xml_element)
-    arabic_fixes = normalise_arabic_in_tree(xml_element, country=country)
-    if arabic_fixes:
-        logger.info("arabic_text_normalised", count=arabic_fixes)
+    # The editor operates on reviewed text. A Latin prefix in an Arabic
+    # table, for example, may be a code rather than a misread list marker.
+    if normalise_ocr:
+        arabic_fixes = normalise_arabic_in_tree(xml_element, country=country)
+        if arabic_fixes:
+            logger.info("arabic_text_normalised", count=arabic_fixes)
     return cast(str, etree.tostring(xml_element, pretty_print=True, encoding="unicode"))
 
 

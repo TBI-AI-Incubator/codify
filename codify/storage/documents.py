@@ -995,6 +995,160 @@ def _build_section(
     )
 
 
+# The row mapper indexes structural children. Loose blocks (and an attached
+# act's front and back matter) can have no row, even for the attachment itself.
+def _loose_blocks(attachment: etree._Element) -> list[etree._Element]:
+    return [
+        child
+        for doc in attachment
+        for part in doc
+        if _local_name(part) in {"preface", "preamble", "body", "mainBody", "conclusions"}
+        for child in part
+        if _local_name(child) in {"p", "table", "blockContainer"}
+    ]
+
+
+def _display_provision(
+    version_id: uuid.UUID, el: etree._Element, eid: str, persisted: frozenset[str]
+) -> DocumentProvision:
+    """A stable view of a loose block, never a new indexed legal provision."""
+    kind = _local_name(el)
+    if kind == "p":
+        block = DocumentProvisionBlock(akn_type=kind, akn_eid=eid, intro=_walk_inline(el))
+    elif kind == "table":
+        block = DocumentProvisionBlock(akn_type=kind, akn_eid=eid, table=_walk_table(el))
+    elif all(_local_name(c) in {"num", "heading", "p"} for c in el):
+        # A numbered container may carry several separately addressable paragraphs.
+        block = DocumentProvisionBlock(
+            akn_type=kind,
+            akn_eid=eid,
+            num=_direct_child_text(el, "num"),
+            heading=_direct_child_text(el, "heading"),
+            blocks=[
+                DocumentProvisionBlock(
+                    akn_type="p", akn_eid=p.get("eId") or "", intro=_walk_inline(p)
+                )
+                for p in el
+                if _local_name(p) == "p"
+            ],
+        )
+    else:
+        try:
+            block = _walk_block(el, persisted, keep_unknown=True)
+        except ValueError:
+            # An uncitable nested table must not prevent reading the document.
+            block = DocumentProvisionBlock(akn_eid=eid, akn_type=kind, intro=_walk_text_block(el))
+    return DocumentProvision(
+        id=uuid.uuid5(version_id, eid),
+        akn_eid=eid,
+        akn_type=kind,
+        position=0,
+        text=" ".join(text.strip() for text in el.itertext() if text.strip()),
+        num=block.num,
+        normative=False,
+        blocks=[block],
+    )
+
+
+def _merge_attachment_blocks(
+    version_id: uuid.UUID,
+    attachments: list[etree._Element],
+    sections: list[DocumentSection],
+    persisted: frozenset[str],
+    xml_index: dict[str, etree._Element],
+) -> None:
+    """Interleave loose blocks with stored rows, keeping the reader's tree contract."""
+    existing = {s.akn_eid: s for s in sections if s.akn_type == "attachment"}
+    used = set(xml_index) | set(persisted) | set(existing)
+
+    def display_id(base: str) -> str:
+        while base in used:
+            base += "_"
+        used.add(base)
+        return base
+
+    # The mapper places attachments after the body and skips those without rows.
+    body_end = max((s.position for s in sections if s.akn_type != "attachment"), default=-1)
+    ordered: list[DocumentSection] = []
+    for index, attachment in enumerate(attachments):
+        eid = attachment.get("eId") or f"att_{index + 1}"
+        anonymous_collision = not attachment.get("eId") and eid in xml_index
+        section = None if anonymous_collision else existing.pop(eid, None)
+        blocks = [
+            el
+            for el in _loose_blocks(attachment)
+            if el.get("eId") not in persisted and (_local_name(el) != "table" or el.get("eId"))
+        ]
+        if section is not None:
+            section.position = body_end + index + 1
+        if not blocks:
+            if section is not None:
+                ordered.append(section)
+            continue
+        if section is None:
+            if not attachment.get("eId"):
+                eid = display_id(eid)
+            section = DocumentSection(
+                id=uuid.uuid5(version_id, eid),
+                akn_eid=eid,
+                akn_type="attachment",
+                title=_direct_child_text(attachment, "heading"),
+                position=body_end + index + 1,
+                num=_direct_child_text(attachment, "num"),
+            )
+        ordered.append(section)
+        order: dict[str, int] = {}
+        loose = set(blocks)
+        # Share one position among a direct child's descendants. The stable sort
+        # keeps a split wrap-up after its children, as the mapper emitted it.
+        pos = 0
+        for doc in attachment:
+            for part in doc:
+                for node in part:
+                    pos += 1
+                    if node in loose:
+                        key = node.get("eId") or display_id(f"{eid}__display_{pos}")
+                        section.provisions.append(
+                            _display_provision(version_id, node, key, persisted)
+                        )
+                        order[key] = pos
+                    for sub in node.iter():
+                        if key := sub.get("eId"):
+                            order[key] = pos
+
+        def position(item: DocumentProvision | DocumentSection) -> int:
+            key = item.akn_eid
+            # Synthetic lead-ins and closing rows belong with their owner.
+            return order.get(key, order.get(key.rpartition("__")[0], -1))
+
+        # The reader renders all provisions before all child sections. A run
+        # after a section therefore needs a transparent container in that slot.
+        children = sorted([*section.provisions, *section.sections], key=position)
+        section.provisions = []
+        section.sections = []
+        target = section
+        for i, child in enumerate(children):
+            if isinstance(child, DocumentSection):
+                child.position = len(section.sections)
+                section.sections.append(child)
+                target = section
+                continue
+            if section.sections and target is section:
+                group = display_id(f"{eid}__display_group_{i}")
+                target = DocumentSection(
+                    id=uuid.uuid5(version_id, group),
+                    akn_eid=group,
+                    akn_type="",
+                    title=None,
+                    position=len(section.sections),
+                )
+                section.sections.append(target)
+            child.position = len(target.provisions)
+            target.provisions.append(child)
+    body = [s for s in sections if s.akn_type != "attachment"]
+    sections[:] = [*body, *ordered, *existing.values()]
+
+
 def _amendment_markers(jurisdiction_code: str | None) -> list[str]:
     """The pair this jurisdiction prints around amended words, or brackets."""
     from codify.jurisdictions import try_load_config
@@ -1055,19 +1209,18 @@ async def get_version_document(
     preface_nodes: list[InlineNode] = []
     preamble_nodes: list[InlineNode] = []
     conclusions_nodes: list[InlineNode] = []
-    if root_xml is not None:
-        doc_root = document_element(root_xml)  # <act>/<bill>/…
-        if doc_root is not None:
-            preface_el = _direct_child(doc_root, "preface")
-            preamble_el = _direct_child(doc_root, "preamble")
-            if preface_el is not None:
-                preface_nodes = _walk_text_block(preface_el)
-            if preamble_el is not None:
-                rowed = frozenset(p.akn_eid for p in provisions if p.akn_type == RECITAL)
-                preamble_nodes = _walk_text_block(preamble_el, rowed)
-            conclusions_el = _direct_child(doc_root, "conclusions")
-            if conclusions_el is not None:
-                conclusions_nodes = _walk_text_block(conclusions_el)
+    doc_root = document_element(root_xml) if root_xml is not None else None
+    if doc_root is not None:
+        preface_el = _direct_child(doc_root, "preface")
+        preamble_el = _direct_child(doc_root, "preamble")
+        if preface_el is not None:
+            preface_nodes = _walk_text_block(preface_el)
+        if preamble_el is not None:
+            rowed = frozenset(p.akn_eid for p in provisions if p.akn_type == RECITAL)
+            preamble_nodes = _walk_text_block(preamble_el, rowed)
+        conclusions_el = _direct_child(doc_root, "conclusions")
+        if conclusions_el is not None:
+            conclusions_nodes = _walk_text_block(conclusions_el)
 
     children_by_parent: dict[uuid.UUID | None, list[Section]] = defaultdict(list)
     for s in sections:
@@ -1098,6 +1251,18 @@ async def get_version_document(
         for p in provisions_by_section.get(None, [])
         if p.akn_type != RECITAL
     ]
+
+    if doc_root is not None:
+        attachments = doc_root.findall(f"{{{AKN_NS}}}attachments/{{{AKN_NS}}}attachment")
+        if any(_loose_blocks(a) for a in attachments):
+            await on_the_cpu_pool(
+                _merge_attachment_blocks,
+                version.id,
+                attachments,
+                root_sections,
+                persisted_eids,
+                xml_index,
+            )
 
     tables: list[DocumentPlacedTable] = []
     if include_tables and root_xml is not None:

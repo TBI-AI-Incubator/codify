@@ -1,0 +1,104 @@
+"""Attachment blocks survive the read, even when they have no indexed rows."""
+
+from __future__ import annotations
+
+import uuid
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+
+from codify.akn._parser import parse_document
+from codify.storage.documents import InlineRef, VersionDocument, get_version_document
+from codify.storage.mappers import document_to_rows
+from tests.storage.test_recital_rows import _HEAD
+
+_XML = (
+    _HEAD
+    + """
+<body><article eId="main"><content><p>Operative text</p></content></article></body>
+<attachments>
+  <attachment eId="rates"><heading>Charges</heading><doc name="annex"><mainBody>
+    <table eId="charges"><tr eId="tier"><td><p eId="price">12</p></td></tr></table>
+    <p eId="note">See <ref href="#main">the Act</ref>.</p>
+  </mainBody></doc></attachment>
+  <attachment eId="rules"><heading>Rules</heading><act name="rules">
+    <preface><p eId="title">Rules for boats</p></preface>
+    <preamble><p eId="purpose">For safe navigation</p></preamble>
+    <body>
+      <article eId="first"><content><p>Carry a chart</p></content></article>
+      <p eId="middle">Chart key</p>
+      <article eId="second"><content><p>Show a light</p></content></article>
+    </body>
+    <conclusions>
+      <p eId="signature">Signed</p>
+      <table eId="signatories"><tr><td><p>Clerk</p></td></tr></table>
+    </conclusions>
+  </act></attachment>
+  <attachment eId="notes"><doc name="notes"><mainBody>
+    <p>Notes</p>
+    <point eId="item"><content><p>Refer to rules</p></content></point>
+    <blockContainer eId="terms"><num>a)</num><p eId="phrase">After sunset</p></blockContainer>
+    <blockContainer eId="indexed"><content><p>Other notes</p></content></blockContainer>
+  </mainBody></doc></attachment>
+</attachments></act></akomaNtoso>"""
+)
+
+
+async def _read(xml: str = _XML) -> tuple[VersionDocument, VersionDocument]:
+    doc = parse_document(xml)
+    law = SimpleNamespace(id=uuid.uuid4(), frbr_work_uri=doc.frbr_work_uri)
+    version, sections, provisions, *_ = document_to_rows(doc, law_id=law.id)
+    version.akn_xml = xml
+    session = AsyncMock()
+    head, tree, rows = Mock(), Mock(), Mock()
+    head.first.return_value = (version, law, "xa")
+    tree.scalars.return_value.all.return_value = sections
+    rows.scalars.return_value.all.return_value = provisions
+    session.execute.side_effect = [head, tree, rows] * 2
+    plain = await get_version_document(session, version.id)
+    full = await get_version_document(session, version.id, include_tables=True)
+    assert plain is not None and full is not None
+    return plain, full
+
+
+async def test_attached_tables_stay_in_place_and_are_not_repeated() -> None:
+    plain, full = await _read()
+    assert plain == full
+    assert full.tables == []
+    assert [s.akn_eid for s in full.sections] == ["main", "rates", "rules", "notes"]
+    _, rates, rules, notes = full.sections
+    assert rates.title == "Charges"
+    table, note = rates.provisions
+    assert table.blocks[0].table is not None
+    row = table.blocks[0].table.rows[0]
+    assert row.akn_eid == "tier" and row.cells[0].akn_eid == "price"
+    assert any(isinstance(n, InlineRef) and n.href == "#main" for n in note.blocks[0].intro)
+    assert [p.akn_eid for p in rules.provisions] == ["title", "purpose"]
+    first, middle, second, end = rules.sections
+    assert [first.akn_eid, second.akn_eid] == ["first", "second"]
+    assert middle.provisions[0].text == "Chart key"
+    assert [p.akn_eid for p in end.provisions] == ["signature", "signatories"]
+    assert end.provisions[1].blocks[0].table is not None
+    assert end.provisions[1].blocks[0].table.rows[0].akn_eid == "signatories__tr_1"
+    assert [p.text for p in notes.provisions] == [
+        "Notes",
+        "Refer to rules",
+        "a) After sunset",
+        "Other notes",
+    ]
+    assert notes.provisions[2].blocks[0].blocks[0].akn_eid == "phrase"
+    assert notes.provisions[2].num == "a)"
+    assert notes.provisions[2].normative is False
+
+
+async def test_unidentified_table_does_not_abort_or_gain_a_citation() -> None:
+    plain, full = await _read(_XML.replace(' eId="charges"', ""))
+    assert plain == full
+    assert [p.akn_eid for p in plain.sections[1].provisions] == ["note"]
+
+
+async def test_display_group_cannot_mask_a_source_identifier() -> None:
+    plain, full = await _read(_XML.replace('eId="middle"', 'eId="rules__display_group_3"'))
+    assert plain == full
+    middle = plain.sections[2].sections[1]
+    assert middle.akn_eid != middle.provisions[0].akn_eid
+    assert middle.provisions[0].akn_eid == "rules__display_group_3"

@@ -102,7 +102,9 @@ _STRUCTURAL_TO_KEYWORD: dict[str, str] = {
 }
 
 # Walk through non-structural containers so schedules and recitals are retained.
-_TRANSPARENT_CONTAINERS = frozenset({"content", "intro", "wrapUp", "hcontainer", "tblock", "block"})
+_TRANSPARENT_CONTAINERS = frozenset(
+    {"content", "intro", "wrapUp", "hcontainer", "tblock", "blockContainer", "block"}
+)
 
 
 def _local(el: etree._Element) -> str:
@@ -144,7 +146,9 @@ def _inline_text(el: etree._Element) -> str:
     """Concatenate text content; inline elements (term, ref, …) flatten to
     their textContent. Newlines collapsed so a `<p>` stays a single line."""
     parts = "".join(el.itertext())
-    return re.sub(r"\s+", " ", parts).strip()
+    line = re.sub(r"\s+", " ", parts).strip()
+    # Literal runs such as ** in a printed index would become formatting.
+    return re.sub(r"\\|([*/_{])(?=\1)", r"\\\g<0>", line)
 
 
 def akn_xml_to_bluebell(akn_xml: str) -> str:
@@ -153,9 +157,9 @@ def akn_xml_to_bluebell(akn_xml: str) -> str:
 
     The bundled cobalt XSL emits the next article at the indent of the previous article's
     last paragraph, and round-tripping that through `parse_to_akn` collapses every article
-    whose predecessor had multi-line content. Walking the
-    tree and emitting each block at `depth * 2` spaces makes
-    `parse_to_akn(akn_xml_to_bluebell(x))` reproduce x's structure exactly.
+    whose predecessor had multi-line content. Emit each block at `depth * 2` spaces.
+    Bluebell has no syntax for an attachment's own act, metadata or regional
+    boundaries, so this projection cannot preserve those identities.
     """
     payload = akn_xml.encode("utf-8") if isinstance(akn_xml, str) else akn_xml
     doc = etree.fromstring(payload)
@@ -193,44 +197,37 @@ def akn_xml_to_bluebell(akn_xml: str) -> str:
             else:
                 _emit_block(child, depth=0, out=out)
 
+    conclusions = _direct_child(doc_root, "conclusions")
+    if conclusions is not None:
+        out.extend(["CONCLUSIONS", ""])
+        _emit_frontmatter(conclusions, depth=1, out=out)
+
     attachments = _direct_child(doc_root, "attachments")
     if attachments is not None:
         for idx, att in enumerate(attachments, start=1):
             if _local(att) != "attachment":
                 continue
-            # Attachments wrap their structural tree in <doc><mainBody>.
-            doc_el = _direct_child(att, "doc")
-            heading = _direct_child_text(att, "heading") or _annex_title(doc_el)
-            out.append("")
+            # Bluebell represents an attachment as a single mainBody. Keep the
+            # enclosing document's opening and closing blocks in reading order.
+            document = _direct_child(att, "doc")
+            if document is None:
+                document = _direct_child(att, "act")
+            if document is None:
+                document = att
+            heading = _direct_child_text(att, "heading") or _annex_title(document)
             header = f"SCHEDULE {idx}"
-            if heading:
+            # The parser stores the entire schedule label as its heading.
+            if heading == str(idx) or heading.startswith(f"{idx} - "):
+                header = f"SCHEDULE {heading}"
+            elif heading:
                 header = f"{header} - {heading}"
-            out.append(header)
-            out.append("")
-            inner_body = None
-            if doc_el is not None:
-                inner_body = _direct_child(doc_el, "mainBody")
-                if inner_body is None:
-                    inner_body = _direct_child(doc_el, "body")
-            if inner_body is None:
-                inner_body = _direct_child(att, "mainBody")
-                if inner_body is None:
-                    inner_body = _direct_child(att, "body")
-            if inner_body is not None:
-                for child in inner_body:
-                    cname = _local(child)
-                    if cname == "p":
-                        text = _inline_text(child)
-                        if text:
-                            out.append(f"  {text}")
-                            out.append("")
-                    elif cname == "table":
-                        _emit_table(child, depth=1, out=out)
-                    elif cname in _TRANSPARENT_CONTAINERS:
-                        # EU annexes are hcontainers, which `_emit_block` drops.
-                        _emit_text_run(child, depth=1, out=out)
-                    else:
-                        _emit_block(child, depth=1, out=out)
+            out.extend(["", header, ""])
+            for region in document:
+                name = _local(region)
+                if name in ("preface", "preamble", "conclusions"):
+                    _emit_frontmatter(region, depth=1, out=out)
+                elif name in ("mainBody", "body"):
+                    _emit_text_run(region, depth=1, out=out)
 
     # Trim a trailing blank line, never two in a row at the end.
     while len(out) > 1 and out[-1] == "" and out[-2] == "":
@@ -327,6 +324,13 @@ def _emit_text_run(container: etree._Element, *, depth: int, out: list[str]) -> 
     """Emit `<p>` children of an intro/content/wrapUp wrapper at `depth*2`
     indent. Nested `<blockList>` recurses; unknown elements flatten to text."""
     indent = "  " * depth
+    if _local(container) == "blockContainer":
+        out.append(f"{indent}BLOCKS")
+        depth += 1
+        indent += "  "
+        for tag in ("num", "heading"):
+            if label := _direct_child_text(container, tag):
+                out.append(f"{indent}P {label}")
     if _local(container) == "hcontainer":
         # Bluebell has no hcontainer heading; a crossheading keeps its words.
         parts = (_direct_child_text(container, "num"), _direct_child_text(container, "heading"))
@@ -363,8 +367,8 @@ def _emit_text_run(container: etree._Element, *, depth: int, out: list[str]) -> 
 def _emit_table(el: etree._Element, *, depth: int, out: list[str]) -> None:
     """Render `<table>` back to `TABLE`/`TR`/`TH`|`TC` blocks. `colspan` and
     `rowspan` fold into the pipe-joined `{attr value|attr value}` syntax the
-    grammar reads on input (`table_cell` in akn.peg); a cell's `<p>` children
-    join onto its one body line, matching how the factory authors tables."""
+    grammar reads on input (`table_cell` in akn.peg). Keep paragraph boundaries
+    inside a cell, including lines that resemble structural keywords."""
     indent = "  " * depth
     out.append(f"{indent}TABLE")
     row_indent = "  " * (depth + 1)
@@ -386,9 +390,9 @@ def _emit_table(el: etree._Element, *, depth: int, out: list[str]) -> None:
             ]
             suffix = "{" + "|".join(attrs) + "}" if attrs else ""
             out.append(f"{cell_indent}{keyword}{suffix}")
-            text = " ".join(_inline_text(p) for p in cell if _local(p) == "p")
-            if text:
-                out.append(f"{body_indent}{text}")
+            for p in cell:
+                if _local(p) == "p" and (text := _inline_text(p)):
+                    out.append(f"{body_indent}P {text}")
 
 
 def _emit_blocklist(el: etree._Element, *, depth: int, out: list[str]) -> None:
@@ -454,6 +458,7 @@ def bluebell_to_akn(
             number=number,
             language=language,
             subtype=subtype,
+            normalise_ocr=False,
         )
     except ParseError as exc:
         return "", [], [_parse_error_from_message(str(exc))]
@@ -554,6 +559,7 @@ def _build_source_map(text: str, akn_xml: str) -> list[SourceAnchor]:
     table_eids: list[str] = []
     # One slot per cell (even an eid-less one), aligned with `cell_lines`.
     table_cell_p_eids: list[str | None] = []
+    table_p_eids: set[str] = set()
     for tbl in root.iter():
         if isinstance(tbl.tag, str) and etree.QName(tbl).localname == "table":
             eid = tbl.get("eId")
@@ -561,13 +567,9 @@ def _build_source_map(text: str, akn_xml: str) -> list[SourceAnchor]:
                 table_eids.append(eid)
             for cell in tbl.iter():
                 if isinstance(cell.tag, str) and etree.QName(cell).localname in ("th", "td"):
-                    cell_eid: str | None = None
-                    for p in cell:
-                        if isinstance(p.tag, str) and etree.QName(p).localname == "p":
-                            cell_eid = p.get("eId")
-                            break
-                    table_cell_p_eids.append(cell_eid)
-    table_p_eids = {e for e in table_cell_p_eids if e}
+                    paragraphs = [p.get("eId") for p in cell if _local(p) == "p"]
+                    table_cell_p_eids.append(paragraphs[0] if paragraphs else None)
+                    table_p_eids.update(eid for eid in paragraphs if eid)
     for el in root.iter():
         if not isinstance(el.tag, str):
             continue
