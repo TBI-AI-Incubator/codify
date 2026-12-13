@@ -37,6 +37,7 @@ _CLOSING = re.compile(r"in witness whereof|in faith whereof|done at|done in|here
 _WORD = re.compile(r"[^\W\d_]+", re.UNICODE)
 _LATIN = re.compile(r"[A-Za-zÀ-ɏ]")
 _TITLE_WORD = re.compile(r"[a-z]{3,}")
+_MARKUP = re.compile(r"<[^>]*>")
 _ANNEX = re.compile(r"\W*(annex|appendix|schedule)\b", re.I)
 _MIN_EVIDENCE = 4
 _MIXED_EVIDENCE = 20
@@ -56,7 +57,8 @@ _TITLE_HEAD = 0.7
 _TITLE_MARGIN = 0.15
 _STEM = 5
 _MIN_TEXT_CHARS = 400
-_MIN_GAP = 6
+_MIN_GAP = 10
+_TITLE_CAPS = 0.7
 
 
 class EnglishBlockError(ValueError):
@@ -244,7 +246,7 @@ def _pick(
     if len(candidates) == 1:
         return candidates[0]
     size = [sum(labels[i] == "en" for i in c) for c in candidates]
-    words = list(dict.fromkeys(_stems(title)))
+    words = list(dict.fromkeys(_stems(_MARKUP.sub(" ", title))))
     scores = [_title_match(words, texts, c[0]) for c in candidates]
     named = [i for i, (near, _) in enumerate(scores) if near >= _TITLE_MATCH]
     main = size.index(max(size))
@@ -253,15 +255,34 @@ def _pick(
         heads = sorted(((scores[i][1], i) for i in named), reverse=True)
         best = heads[0][1]
         clear = len(heads) == 1 or heads[0][0] - heads[1][0] >= _TITLE_MARGIN
-        dwarfed = any(DOMINANCE * size[best] <= s for s in size)
-        if heads[0][0] >= _TITLE_HEAD and clear and not dwarfed:
+        if (len(heads) == 1 or heads[0][0] >= _TITLE_HEAD) and clear:
             return candidates[best]
         if named == [main] and dominant:
             return candidates[main]
-        raise AmbiguousEnglishBlocks([candidates[i] for i in named])
+        raise AmbiguousEnglishBlocks(
+            candidates if len(named) == 1 else [candidates[i] for i in named]
+        )
     if dominant:
         return candidates[main]
     raise AmbiguousEnglishBlocks(candidates)
+
+
+def _title_page(texts: Sequence[str], labels: Sequence[Label], first: int) -> int:
+    """First page of the text, taking a short English title page up to two pages before it."""
+    for i in range(first - 1, max(-1, first - 1 - _TITLE_PAGES), -1):
+        if labels[i] != "filler":
+            break
+        if _english_only(texts[i]) and _is_title(texts[i]):
+            return i
+    return first
+
+
+def _is_title(text: str) -> bool:
+    """Capitals in the Latin alphabet alone, as an English title page prints."""
+    letters = [c for c in text if c.isalpha()]
+    return all(c.isascii() for c in letters) and sum(
+        c.isupper() for c in letters
+    ) >= _TITLE_CAPS * len(letters)
 
 
 def _english_only(text: str) -> bool:
@@ -335,7 +356,8 @@ def english_pages(page_texts: Sequence[str], *, title: str = "") -> list[int]:
             candidates += [list(run) for run in group]
     pages = _choose(candidates, page_texts, labels, title)
     if pages not in facing:
-        pages = list(range(pages[0], _closing_stop(page_texts, labels, pages[-1] + 1)))
+        start = _title_page(page_texts, labels, pages[0])
+        pages = list(range(start, _closing_stop(page_texts, labels, pages[-1] + 1)))
     mixed = _mixed_beside(page_texts, labels, pages)
     if mixed:
         raise MixedLanguagePages(mixed)

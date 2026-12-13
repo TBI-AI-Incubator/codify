@@ -88,6 +88,16 @@ def test_english_block_keeps_blank_pages_inside_but_not_short_pages_before_it() 
     assert english_pages(texts) == list(range(4, 9))
 
 
+def test_an_english_title_page_is_taken_but_not_a_short_page_in_another_script() -> None:
+    assert english_pages([_FR, "CONVENTION ON THE HARBOUR LANTERNS", "", _EN, _EN, _FR]) == [
+        1,
+        2,
+        3,
+        4,
+    ]
+    assert english_pages([_FR, "(с) (d) AS -20-", _EN, _EN, _FR]) == [2, 3]
+
+
 def test_blank_pages_before_the_text_are_not_claimed() -> None:
     assert english_pages([_FR, "", "", _EN, _EN, "", _ES]) == [3, 4]
 
@@ -160,18 +170,23 @@ def _instrument(heading: str) -> list[str]:
 def test_the_title_picks_one_instrument_from_a_copy_holding_several() -> None:
     texts = [
         *_instrument("CONVENTION ON HARBOUR LANTERNS"),
-        *[_FR] * 8,
+        *[_FR] * 12,
         *_instrument("PROTOCOL ON LANTERN OIL"),
-        *[_FR] * 8,
+        *[_FR] * 12,
     ]
     assert english_pages(texts, title="Convention on Harbour Lanterns") == [0, 1, 2]
-    assert english_pages(texts, title="Protocol on Lantern Oil") == [11, 12, 13]
+    assert english_pages(texts, title="Protocol on Lantern Oil") == [15, 16, 17]
+    assert english_pages(texts, title="Protocol on Lantern Oil<superscript>1</superscript>") == [
+        15,
+        16,
+        17,
+    ]
     with pytest.raises(AmbiguousEnglishBlocks):
         english_pages(texts, title="Agreement on Bridges")
 
 
 def test_an_annex_after_the_chosen_text_raises_rather_than_being_dropped() -> None:
-    texts = [*[_EN] * 10, *[_FR] * 8, f"ANNEX I {_EN}", _EN, _EN]
+    texts = [*[_EN] * 10, *[_FR] * 12, f"ANNEX I {_EN}", _EN, _EN]
     with pytest.raises(AmbiguousEnglishBlocks):
         english_pages(texts)
 
