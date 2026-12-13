@@ -212,6 +212,31 @@ def test_a_lone_title_match_does_not_beat_a_dominant_text_it_does_not_open() -> 
         english_pages(texts, title="Convention on Harbour Lanterns")
 
 
+def test_short_english_blocks_still_count_against_dominance() -> None:
+    with pytest.raises(AmbiguousEnglishBlocks):
+        english_pages([*[_EN] * 3, *[_FR] * 12, _EN, _EN])
+
+
+def test_an_annex_with_its_own_title_page_raises_rather_than_being_dropped() -> None:
+    with pytest.raises(AmbiguousEnglishBlocks):
+        english_pages([*[_EN] * 6, *[_FR] * 12, "ANNEX TO THE CONVENTION", _EN, _EN])
+
+
+def test_numbered_instruments_in_one_english_run_are_not_published_as_one() -> None:
+    texts = [
+        *_instrument("PROTOCOL 1 ON HARBOUR LANTERNS"),
+        *_instrument("PROTOCOL 2 ON HARBOUR LANTERNS"),
+        *[_FR] * 12,
+    ]
+    with pytest.raises(AmbiguousEnglishBlocks):
+        english_pages(texts, title="Protocol 2 on Harbour Lanterns")
+
+
+def test_a_folio_number_before_a_running_heading_does_not_split_facing_pages() -> None:
+    texts = [x for n in (1, 2, 3) for x in (f"{n}\nCONVENTION ON HARBOUR LANTERNS {_EN}", _FR)]
+    assert english_pages(texts, title="Convention on Harbour Lanterns") == [0, 2, 4]
+
+
 def test_title_scoring_stays_fast_on_a_long_facing_copy() -> None:
     texts: list[str] = []
     for n in range(3000):

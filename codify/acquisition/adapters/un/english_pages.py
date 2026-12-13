@@ -46,6 +46,7 @@ _TITLE_WORD = re.compile(r"[a-z]{3,}")
 _HEADING_TOKEN = re.compile(r"[^\W_]+", re.UNICODE)
 _INSTRUMENT = re.compile(r"\b(CONVENTION|PROTOCOL|AGREEMENT|AMENDMENTS?|ARRANGEMENT|FINAL ACT)\b")
 _MARKUP = re.compile(r"<[^<>]*>")
+_ROMAN = re.compile(r"[IVXLC]+")
 _ANNEX = re.compile(r"\W*(annex|appendix|schedule)\b", re.I)
 _MIN_EVIDENCE = 4
 _MIXED_EVIDENCE = 20
@@ -246,9 +247,14 @@ def _choose(
         # Only a short block carries the title: a brief instrument, or its title page.
         raise AmbiguousEnglishBlocks(candidates)
     pick = _pick(texts_of or candidates, texts, labels, title)
+    size = sum(labels[i] == "en" for i in pick)
+    if not _named([pick], texts, title) and any(
+        c is not pick and DOMINANCE * sum(labels[i] == "en" for i in c) > size for c in candidates
+    ):
+        raise AmbiguousEnglishBlocks(candidates)
     later = [c for c in candidates if c[0] > pick[-1]]
     near = [c for c in candidates if c is not pick and _gap(c, pick) < _MIN_GAP]
-    if later and _ANNEX.match(texts[later[0][0]]) and later[0] not in near:
+    if later and _opens_annex(texts, labels, later[0][0]) and later[0] not in near:
         near.append(later[0])
     if near:
         spans = [range(min(c[-1], pick[-1]) + 1, max(c[0], pick[0])) for c in near]
@@ -326,11 +332,33 @@ def _heading(text: str) -> str | None:
     A conference title or a part heading does not count.
     """
     words = _HEADING_TOKEN.findall(text)[:_HEADING_WORDS]
+    # A folio number before the heading is not part of it.
+    while words and words[0].isdigit():
+        words = words[1:]
     caps = next((k for k, w in enumerate(words) if not (w.isupper() or w.isdigit())), len(words))
     if caps < 2 or words[0] in _DIVISIONS:
         return None
     lead = " ".join(words[: min(caps, _HEADING_LEAD)])
     return " ".join(words[:caps]) if _INSTRUMENT.search(lead) else None
+
+
+def _number(heading: str) -> str | None:
+    """The number or numeral right after the instrument's name, as in "PROTOCOL II"."""
+    words = heading.split()
+    kind = next((k for k, w in enumerate(words) if _INSTRUMENT.match(w)), None)
+    nxt = words[kind + 1] if kind is not None and kind + 1 < len(words) else ""
+    return nxt if nxt.isdigit() or _ROMAN.fullmatch(nxt) else None
+
+
+def _opens_annex(texts: Sequence[str], labels: Sequence[Label], first: int) -> bool:
+    """An annex heading on the block's first page or a short title page just before it."""
+    pages = [first, *(i for i in range(first - 1, max(-1, first - 1 - _TITLE_PAGES), -1))]
+    for i in pages:
+        if i != first and labels[i] != "filler":
+            break
+        if _ANNEX.match(texts[i]):
+            return True
+    return False
 
 
 def _split(
@@ -365,7 +393,9 @@ def _split(
                 and max(named, last) >= _TITLE_MATCH
                 and abs(named - last) >= _TITLE_SPLIT
             )
-            if k and (clear or (strict and previous is not None and head != previous)):
+            renumbered = previous is not None and _number(head) != _number(previous)
+            changed = strict and previous is not None and head != previous
+            if k and (clear or renumbered or changed):
                 cuts.append(position.get(j, k))
             last, previous = named, head
             break
