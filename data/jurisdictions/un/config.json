@@ -353,7 +353,7 @@
       "prefix": true
     }
   ],
-  "max_text_loss": 0.025,
+  "max_text_loss": 0.03,
   "closing_phrases": [
     "IN WITNESS WHEREOF",
     "In witness whereof",

@@ -49,6 +49,19 @@ def test_a_dropped_paragraph_is_measured_by_its_words() -> None:
     assert missing_share(source, _para("a")) == pytest.approx(0.5)
 
 
+def test_a_repeated_paragraph_must_be_repeated() -> None:
+    assert missing_share(_para("a") + "\n\n" + _para("a"), _para("a")) == pytest.approx(0.5)
+
+
+def test_a_truncated_paragraph_counts_its_missing_tail() -> None:
+    whole = " ".join([_para("a"), _para("b")])
+    assert missing_share(whole, _para("a")) == pytest.approx(0.5, abs=0.1)
+
+
+def test_a_short_obligation_is_prose() -> None:
+    assert missing_share(_para("a") + "\n\nEach Party shall submit annual reports.", _para("a")) > 0
+
+
 def test_short_lines_are_furniture_not_prose() -> None:
     assert missing_share("Page 4\n\n" + _para("a"), _para("a")) == 0
 
@@ -175,4 +188,15 @@ async def test_copied_tables_and_lists_are_not_read_as_loss(
     text = _document(2).replace("Article 2.", f"{table}\n\n{items}\n\nArticle 2.")
     await structure_mod.text_to_bluebell_scaffolded(
         text, client=_NoBodies(), country=COUNTRY, doctype=DOCTYPE
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_captured_container_heading_is_not_loss(monkeypatch: pytest.MonkeyPatch) -> None:
+    _armed(monkeypatch)
+    text = (
+        "CHAPTER I\n\nGeneral rules on the harbour authority and its wide duties\n\n" + _document(2)
+    )
+    await structure_mod.text_to_bluebell_scaffolded(
+        text, client=_Dropping(text, set()), country=COUNTRY, doctype=DOCTYPE
     )

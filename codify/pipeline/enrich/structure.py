@@ -1137,7 +1137,7 @@ async def text_to_bluebell_scaffolded(
             literal_body_eids=literal_eids,
         )
         # The prose before assembly: its table and list keywords split word runs.
-        written = [preface or "", preamble or ""]
+        written = [preface or "", preamble or "", *(a.heading or "" for a in anchors)]
         for block in by_eid.values():
             written += [block.heading or "", *block.lines]
         share = missing_share(text, "\n".join(written)) if loss_floor > 0 else 0.0

@@ -1,34 +1,36 @@
-"""How much of a source's prose an output carries, judged paragraph by paragraph."""
+"""How much of a source's prose an output carries, judged word by word."""
 
 from __future__ import annotations
 
 import re
+from collections import Counter
 
 _WORD_RE = re.compile(r"\w+")
 _PARAGRAPH_RE = re.compile(r"\n[^\S\n]*\n")
 _SHINGLE = 5
-# Shorter paragraphs are markers, headings and page furniture, which output may drop.
-_MIN_WORDS = 8
-_CARRIED = 0.5
 
 
-def _shingles(words: list[str]) -> set[tuple[str, ...]]:
-    return {tuple(words[i : i + _SHINGLE]) for i in range(len(words) - _SHINGLE + 1)}
+def _runs(words: list[str]) -> list[tuple[str, ...]]:
+    return [tuple(words[i : i + _SHINGLE]) for i in range(len(words) - _SHINGLE + 1)]
 
 
 def missing_share(source: str, output: str) -> float:
-    """Share of the source's paragraph words in paragraphs the output does not carry.
+    """Share of the source's prose words that no five-word run of the output covers.
 
-    A paragraph is carried when half its five-word runs appear in the output.
+    Each output run covers one source occurrence, so a repeated paragraph needs repeating.
+    Paragraphs shorter than one run are markers and headings, and are not counted.
     """
-    have = _shingles(_WORD_RE.findall(output.lower()))
+    have = Counter(_runs(_WORD_RE.findall(output.lower())))
     total = missing = 0
     for paragraph in _PARAGRAPH_RE.split(source):
         words = _WORD_RE.findall(paragraph.lower())
-        if len(words) < _MIN_WORDS:
+        if len(words) < _SHINGLE:
             continue
-        runs = [tuple(words[i : i + _SHINGLE]) for i in range(len(words) - _SHINGLE + 1)]
+        covered = [False] * len(words)
+        for i, run in enumerate(_runs(words)):
+            if have[run] > 0:
+                have[run] -= 1
+                covered[i : i + _SHINGLE] = [True] * _SHINGLE
         total += len(words)
-        if sum(run in have for run in runs) / len(runs) < _CARRIED:
-            missing += len(words)
+        missing += covered.count(False)
     return missing / total if total else 0.0
