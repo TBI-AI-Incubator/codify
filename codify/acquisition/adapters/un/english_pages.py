@@ -31,6 +31,8 @@ _ACCENTED = re.compile(r"[àâçèéêëîïôùûüñáíóú]")
 # Cyrillic read as Latin letters flips case inside words; I and l are too often confused to count.
 _GARBLED = re.compile(r"[a-z][A-HJ-Z]")
 _GARBLED_SHARE = 0.5
+_MIN_GARBLED = 3
+_SURNAME = re.compile(r"(Mc|Mac|O|D)[A-Z][a-z]+$")
 # Sheets the depositary adds to a copy, opening with a file note, certificate or notification.
 _BOILERPLATE = re.compile(
     r"document\s+information\W+file\s+name|\bvol-[12li]\b|hereby\s+certify"
@@ -54,6 +56,7 @@ _INSTRUMENT = re.compile(r"\b(CONVENTION|PROTOCOL|AGREEMENT|AMENDMENTS?|ARRANGEM
 _MARKUP = re.compile(r"<[^<>]*>")
 _ROMAN = re.compile(r"[IVXLC]+")
 _FURNITURE_WORD = re.compile(r"[^\W\d_]{3,}")
+_LEADER = re.compile(r"[._\-…]{3,}")
 _REFERENCE = re.compile(r"\W*C\.\s?N\.\s?\d")
 _LANGUAGE_LABEL = re.compile(
     r"\b(arabic|chinese|french|russian|spanish)\W+authentic\W+text\b|texte\W+authentique", re.I
@@ -74,9 +77,27 @@ _TITLE_PAGES = 2
 _MAX_UNCLASSIFIED = 2
 _MIN_FACING_RUNS = 3
 _TITLE_SLACK = 6
+# Running heads a page may print above the heading: the depositary, the series, a certificate.
+_LETTERHEAD = frozenset(
+    "unite natio unies treat serie recue trait certi true copy copie confo".split()
+)
+_RAW_WORD = re.compile(r"[a-z]+")
+_LETTERHEAD_WORDS = frozenset(
+    "united nations unies treaty series certified true copy copie certifiee conforme no".split()
+)
+_OTHER_INSTRUMENT = (
+    ("protocol",),
+    ("amendment",),
+    ("amendments",),
+    ("annex",),
+    ("appendix",),
+    ("final", "act"),
+    ("conference",),
+    ("resolution",),
+)
+_LINKS = frozenset("to of on for amending concerning relating".split())
 _TITLE_MATCH = 0.8
 _TITLE_HEAD = 0.7
-_TITLE_MARGIN = 0.15
 _STEM = 5
 _MIN_TEXT_CHARS = 400
 _MIN_GAP = 10
@@ -156,7 +177,8 @@ def _evidence(text: str) -> tuple[int, int, int]:
 
 def _garbled(text: str) -> bool:
     long = [w for w in _WORD.findall(text) if len(w) >= 4]
-    return bool(long) and sum(bool(_GARBLED.search(w)) for w in long) >= _GARBLED_SHARE * len(long)
+    flips = sum(bool(_GARBLED.search(w)) and not _SURNAME.match(w) for w in long)
+    return flips >= _MIN_GARBLED and flips >= _GARBLED_SHARE * len(long)
 
 
 def _other_script(text: str) -> bool:
@@ -178,15 +200,15 @@ def _strongly_other(text: str) -> bool:
     """
     if _sheet(text) or _other_script(text) or _LANGUAGE_LABEL.search(text):
         return True
-    visible = "".join(text.split())
+    visible = "".join(_LEADER.sub("", text).split())
     if visible and sum(not c.isalnum() for c in visible) > _NOISE_SYMBOLS * len(visible):
         return True
     words = _WORD.findall(text)
     lower = [w.lower() for w in words]
     script = sum(1 for w in lower if len(w) > 1 and _OTHER_SCRIPT.search(w))
     script += len(_CJK.findall(text)) // _CJK_PER_WORD
-    script += sum(1 for w in words if len(w) >= 4 and _GARBLED.search(w))
-    stops = [w for w in lower if w in _OTHER]
+    script += sum(1 for w in words if len(w) >= 4 and _GARBLED.search(w) and not _SURNAME.match(w))
+    stops = [w for k, w in enumerate(lower) if w in _OTHER and not _in_name(words, k)]
     foreign = len(stops) + sum(1 for w in lower if _ACCENTED.search(w) or w in _FOREIGN_TITLE)
     english = sum(w in _ENGLISH or w in _ENGLISH_TITLE for w in lower)
     return (
@@ -194,6 +216,12 @@ def _strongly_other(text: str) -> bool:
         or script >= _MIN_EVIDENCE
         or (not english and foreign >= _FOREIGN_HITS)
     )
+
+
+def _in_name(words: list[str], k: int) -> bool:
+    """A particle inside a proper name, as "de la Cruz" or "El Salvador"."""
+    following = next((w for w in words[k + 1 :] if w.lower() not in _OTHER), "")
+    return following[:1].isupper() and not following.isupper()
 
 
 def _furniture(text: str) -> bool:
@@ -272,9 +300,11 @@ def _stems(text: str) -> list[str]:
     return [w[:_STEM] for w in _TITLE_WORD.findall(text.lower()) if w not in _ENGLISH]
 
 
-def _title_match(title: list[str], texts: Sequence[str], first: int) -> tuple[float, float]:
-    """Share of the title's words near the top of the text at `first`, and share of one
-    page's opening words that are the title's (a protocol quoting a convention's title fails).
+def _title_match(
+    title: list[str], texts: Sequence[str], first: int, lead: str = ""
+) -> tuple[float, float]:
+    """Share of the title's words near the top of the text at `first`, and the best share of
+    one page's opening words, past letterhead, that are the title's.
     """
     words = set(title)
     if not words:
@@ -286,9 +316,28 @@ def _title_match(title: list[str], texts: Sequence[str], first: int) -> tuple[fl
     head = 0.0
     for i in [*range(max(0, first - _TITLE_PAGES), first + 1), *([] if after is None else [after])]:
         opening = _stems(texts[i])
+        lead_in = (
+            k
+            for k, w in enumerate(opening)
+            if not (w in _LETTERHEAD or _ROMAN.fullmatch(w.upper())) or w in words
+        )
+        opening = opening[next(lead_in, 0) :]
         near |= set(opening[: 2 * len(words) + _TITLE_SLACK])
-        head = max(head, sum(w in words for w in opening[: len(words)]) / len(words))
+        if not _names_other_instrument(texts[i], lead):
+            head = max(head, sum(w in words for w in opening[: len(words)]) / len(words))
     return len(words & near) / len(words), head
+
+
+def _names_other_instrument(text: str, lead: str) -> bool:
+    """An opening such as "PROTOCOL TO THE ..." or "FINAL ACT OF THE CONFERENCE ...": it
+    names another instrument, even when the title follows, unless the title leads the same way.
+    """
+    words = [w for w in _RAW_WORD.findall(text.lower()) if w not in _LETTERHEAD_WORDS][:3]
+    for kind in _OTHER_INSTRUMENT:
+        n = len(kind)
+        if words[:n] == list(kind) and len(words) > n and words[n] in _LINKS:
+            return bool(words[0] != lead)
+    return False
 
 
 def _choose(
@@ -328,8 +377,10 @@ def _gap(a: list[int], b: list[int]) -> int:
 def _title_scores(
     candidates: list[list[int]], texts: Sequence[str], title: str
 ) -> list[tuple[float, float]]:
-    words = list(dict.fromkeys(_stems(_MARKUP.sub(" ", title))))
-    return [_title_match(words, texts, c[0]) for c in candidates]
+    plain = _MARKUP.sub(" ", title)
+    words = list(dict.fromkeys(_stems(plain)))
+    lead = next(iter(_RAW_WORD.findall(plain.lower())), "")
+    return [_title_match(words, texts, c[0], lead) for c in candidates]
 
 
 def _named(candidates: list[list[int]], texts: Sequence[str], title: str) -> bool:
@@ -349,7 +400,7 @@ def _pick(
     if named:
         heads = sorted(((scores[i][1], i) for i in named), reverse=True)
         best = heads[0][1]
-        clear = len(heads) == 1 or heads[0][0] - heads[1][0] >= _TITLE_MARGIN
+        clear = sum(h >= _TITLE_MATCH for h, _ in heads) <= 1
         lone = len(heads) == 1 and all(
             j == best or size[best] >= DOMINANCE * s for j, s in enumerate(size)
         )

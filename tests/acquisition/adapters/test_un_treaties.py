@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import sys
 import time
 
 import httpx
@@ -363,6 +364,38 @@ def test_final_clause_pages_are_not_taken_for_sheets_or_foreign_pages() -> None:
     schedule = "Schedule 1 12.5 33.1 47.0 18.2 9.9 61.4 22.7 30.3 44.8 15.6 12.1 70.2 81.9 26.4"
     with pytest.raises(UnclassifiedPageAfterEnglish):
         english_pages([*[_EN, _FR] * 5, schedule, _FR])
+
+
+def test_a_heading_naming_another_instrument_does_not_match_the_title() -> None:
+    title = "International Convention on Harbour Lanterns"
+    letterhead = "UNITED NATIONS 1961 Certified true copy XXVII-7 TREATY SERIES 1961 No. 12"
+    convention = [f"{letterhead} INTERNATIONAL CONVENTION ON HARBOUR LANTERNS {_EN}", _EN, _EN]
+    for other in ("PROTOCOL TO THE", "AMENDMENTS TO THE"):
+        instrument = [f"{other} INTERNATIONAL CONVENTION ON HARBOUR LANTERNS {_EN}", _EN, _EN]
+        texts = [*instrument, *[_FR] * 12, *convention, *[_FR] * 12]
+        assert english_pages(texts, title=title) == [15, 16, 17]
+
+
+def test_two_blocks_opening_with_the_title_raise() -> None:
+    block = [f"INTERNATIONAL CONVENTION ON HARBOUR LANTERNS {_EN}", _EN, _EN]
+    with pytest.raises(AmbiguousEnglishBlocks):
+        english_pages(
+            [*block, *[_FR] * 12, *block, *[_FR] * 12],
+            title="International Convention on Harbour Lanterns",
+        )
+
+
+@pytest.mark.parametrize(
+    "page",
+    ["(Signed) J. McDonald", "For El Salvador: J. de la Cruz", "Peru: ........................"],
+)
+def test_names_and_dot_leaders_beside_the_cut_are_not_foreign(page: str) -> None:
+    ep = sys.modules["codify.acquisition.adapters.un.english_pages"]
+    assert not ep._strongly_other(page)
+    with pytest.raises(UnclassifiedPageAfterEnglish):
+        english_pages([*[_EN] * 4, page, _FR])
+    with pytest.raises(UnclassifiedPageAfterEnglish):
+        english_pages([*[_EN, _FR] * 5, page, _FR])
 
 
 def test_title_scoring_stays_fast_on_a_long_facing_copy() -> None:
