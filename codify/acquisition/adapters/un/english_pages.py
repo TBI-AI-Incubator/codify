@@ -227,7 +227,7 @@ def _choose(
         near.append(later[0])
     if near:
         spans = [range(min(c[-1], pick[-1]) + 1, max(c[0], pick[0])) for c in near]
-        mixed = [i for span in spans for i in span if labels[i] == "mixed"]
+        mixed = sorted({i for span in spans for i in span if labels[i] == "mixed"})
         if mixed:
             raise MixedLanguagePages(mixed)
         raise AmbiguousEnglishBlocks(sorted([pick, *near]))
