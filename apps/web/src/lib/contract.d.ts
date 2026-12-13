@@ -2268,9 +2268,9 @@ export interface components {
             marker_order: "keyword_first" | "number_first";
             /**
              * Marker Tolerances
-             * @description OCR damage the sources carry, tolerated for this jurisdiction only so parsing elsewhere is unchanged. `missing_separator` accepts a keyword run into its number, as in "Article24".
+             * @description OCR damage the sources carry, tolerated for this jurisdiction only so parsing elsewhere is unchanged. `missing_separator` accepts a keyword run into its number, as in "Article24"; `heading_markup` reads a heading through Markdown `#` and italic or underline wrapping its line.
              */
-            marker_tolerances?: ("missing_separator" | "keyword_glyph" | "digit_glyph" | "split_number")[];
+            marker_tolerances?: ("missing_separator" | "keyword_glyph" | "digit_glyph" | "split_number" | "heading_markup")[];
             /**
              * Ordinal Words
              * @description Ordinal words used as container numbers (as in "Part One"). Declared in the source's own casing; matching is case-sensitive.

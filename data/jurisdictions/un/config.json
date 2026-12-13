@@ -357,6 +357,9 @@
       "and",
       ",",
       ";"
+    ],
+    "marker_tolerances": [
+      "heading_markup"
     ]
   },
   "supranational_memberships": [],

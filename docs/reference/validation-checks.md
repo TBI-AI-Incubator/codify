@@ -68,6 +68,7 @@ A structure halt is a structurer gate that would have refused the document; `ing
 | `duplicate_anchor` | An unresolved `duplicate_number` ambiguity span | Landed for repair |
 | `act_boundary_suspected` | The source reads as two acts | Splitting the source |
 | `source_truncated` | More of the contents listing lacks a body than `source_truncation_floor` allows. Off by default (floor `0.0`). | A complete copy of the source |
+| `text_lost` | The structured text lacks more of the source's prose words than `max_text_loss` allows. Off by default (`0.0`). | A re-run once the cause is fixed, then repair |
 | `body_fill_failed` | Every model call failed and the bodies were copied in from the source | A re-run once the model answers |
 
 The two conditions that are not landed record `failed` with stage `structure`, write no `final.akn.xml` and grade `ungraded`.

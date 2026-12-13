@@ -176,7 +176,9 @@ _MD_BOLD_RE = re.compile(r"\*\*(.+?)\*\*")
 # A Markdown heading prefix, which a line-anchored marker boundary does not accept.
 _MD_ATX_RE = re.compile(r"(?m)^([^\S\n]*)#{1,6}[^\S\n]+")
 # Emphasis wrapping a whole line, as a transcription marks a heading.
-_MD_LINE_EMPHASIS_RE = re.compile(r"(?m)^([^\S\n]*)(\*|__?)(?=\S)([^\n*_]*?\S)\2[^\S\n]*$")
+_MD_LINE_EMPHASIS_RE = re.compile(
+    r"(?m)^([^\S\n]*)(\*|__?)(?=\S)([^\n*_]*?[^\W_][^\n*_]*?)\2[^\S\n]*$"
+)
 _HTML_LINE_EMPHASIS_RE = re.compile(
     r"(?m)^([^\S\n]*)(?:<p\b[^>\n]*>)?<(u|b|i|em|strong)>([^\n<]*?)</\2>(?:</p>)?[^\S\n]*$"
 )
@@ -196,18 +198,22 @@ def _without_markers(text: str, anchors: list[StructuralAnchor]) -> str:
     return "".join(chars)
 
 
+def unwrap_heading_markup(text: str) -> str:
+    """Remove a Markdown heading prefix, and italic or underline wrapping a whole line, which
+    a transcription puts on headings and a line-anchored marker cannot see past."""
+    text = _MD_ATX_RE.sub(r"\1", text)
+    text = _MD_LINE_EMPHASIS_RE.sub(r"\1\3", text)
+    return _HTML_LINE_EMPHASIS_RE.sub(r"\1\3", text)
+
+
 def normalise_rtl_extract(text: str) -> str:
     """Strip Bidi controls and Arabic joiners, and reorder digit/marker pairs RTL
     extraction leaves in the wrong logical order. Balanced markdown bold fences are
     unwrapped: `**` glued to a keyword (`# **مادة (٤٨)**`) defeats the anchor regex's
     column boundary. Unpaired `**` is left alone, being possibly literal source.
-    Italic, underline and Markdown heading marks on a line are removed for the same reason.
     """
     text = _MD_BOLD_RE.sub(r"\1", text)
     text = text.translate(_BIDI_CONTROLS)
-    text = _MD_ATX_RE.sub(r"\1", text)
-    text = _MD_LINE_EMPHASIS_RE.sub(r"\1\3", text)
-    text = _HTML_LINE_EMPHASIS_RE.sub(r"\1\3", text)
     text = text.translate(JOINER_STRIP_TABLE)
     text = _EMPTY_PARENS_DIGIT_RE.sub(r"(\1)", text)
     text = _PAREN_PREFIX_MADDA_RE.sub(
@@ -616,8 +622,10 @@ async def text_to_bluebell_scaffolded(
     and a blocking version names the gap where a failed run leaves nothing to find.
     Nothing measured, and stranded markers, still raise."""
     text = normalise_rtl_extract(text)
-    text, unreadable = _lift_unreadable_markers(text)
     config = load_config(country)
+    if config and config.structuring and "heading_markup" in config.structuring.marker_tolerances:
+        text = unwrap_heading_markup(text)
+    text, unreadable = _lift_unreadable_markers(text)
     regex = cached_regex(country, doctype)
     scan = scan_anchors_with_ambiguity(text, regex, country=country, doctype=doctype)
     anchors = scan.anchors
@@ -1057,11 +1065,13 @@ async def text_to_bluebell_scaffolded(
             block = by_eid.get(eid, _EMPTY_BLOCK)
             if not block.lines:
                 return True
+            if loss_floor <= 0:
+                return False
             anchor, source = source_of[eid]
             source = drop_header_only_lines(source, furniture)[0] if furniture else source
             marker = [anchor.matched_text, anchor.heading or "", block.heading or ""]
             written = "\n".join([*marker, *block.lines])
-            return loss_floor > 0 and missing_share(source, written) > _UNIT_TEXT_LOSS
+            return missing_share(source, written) > _UNIT_TEXT_LOSS
 
         with_body = [
             a.akn_eid

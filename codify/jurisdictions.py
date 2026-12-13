@@ -1347,13 +1347,16 @@ class StructuringConfig(BaseModel):
         ),
     )
     marker_tolerances: list[
-        Literal["missing_separator", "keyword_glyph", "digit_glyph", "split_number"]
+        Literal[
+            "missing_separator", "keyword_glyph", "digit_glyph", "split_number", "heading_markup"
+        ]
     ] = Field(
         default_factory=list,
         description=(
             "OCR damage the sources carry, tolerated for this jurisdiction only so parsing "
             "elsewhere is unchanged. `missing_separator` accepts a keyword run into its number,"
-            ' as in "Article24".'
+            ' as in "Article24"; `heading_markup` reads a heading through Markdown `#` and'
+            " italic or underline wrapping its line."
         ),
     )
     long_title_lead_ins: list[str] = Field(

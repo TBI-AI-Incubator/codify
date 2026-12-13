@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import contextlib
+
+import pytest
+
 from codify.pipeline.enrich.anchors import cached_regex, scan_anchors
-from codify.pipeline.enrich.structure import normalise_rtl_extract
+from codify.pipeline.enrich.structure import normalise_rtl_extract, unwrap_heading_markup
 
 _TREATY = """Article 1
 
@@ -37,7 +41,10 @@ The tribunal shall decide by a majority of its members.
 
 def _articles(text: str) -> list[str]:
     anchors = scan_anchors(
-        normalise_rtl_extract(text), cached_regex("un", "treaty"), country="un", doctype="treaty"
+        unwrap_heading_markup(normalise_rtl_extract(text)),
+        cached_regex("un", "treaty"),
+        country="un",
+        doctype="treaty",
     )
     return [a.number or "" for a in anchors if a.kind == "article"]
 
@@ -52,12 +59,46 @@ def test_an_annex_restarting_its_numbers_keeps_the_body_articles() -> None:
 
 def test_whole_line_emphasis_is_unwrapped_and_inline_emphasis_kept() -> None:
     text = '<p align="center"><u>Article 70</u></p>\n*Article 9. Use of Terms*\nsee *ibid* here'
-    assert normalise_rtl_extract(text) == "Article 70\nArticle 9. Use of Terms\nsee *ibid* here"
+    assert unwrap_heading_markup(text) == "Article 70\nArticle 9. Use of Terms\nsee *ibid* here"
+    assert unwrap_heading_markup("_____\n***") == "_____\n***"
+
+
+@pytest.mark.asyncio
+async def test_heading_markup_is_read_only_where_a_profile_declares_it() -> None:
+    from codify.pipeline.enrich.structure import text_to_bluebell_scaffolded
+
+    class _Empty:
+        async def chat_schema(self, prompt, schema, system=None, model=None):  # type: ignore[no-untyped-def]
+            return schema(bodies=[])
+
+    text = "Article 1.\n\nThe text.\n\n*Article 2 was repealed by a later law of the assembly.*\n"
+    traces: list = []
+    await text_to_bluebell_scaffolded(
+        text,
+        client=_Empty(),
+        country="xz",
+        doctype="act",
+        on_scan=traces.append,  # type: ignore[arg-type]
+    )
+    assert [a.number for a in traces[0].anchors if a.kind == "article"] == ["1"]
+    un = "Article 1\n\nThe Parties agree.\n\n<u>Article 2</u>\n\nThey cooperate.\n"
+    with contextlib.suppress(Exception):
+        await text_to_bluebell_scaffolded(
+            un,
+            client=_Empty(),
+            country="un",
+            doctype="treaty",
+            on_scan=traces.append,  # type: ignore[arg-type]
+        )
+    assert [a.number for a in traces[-1].anchors if a.kind == "article"] == ["1", "2"]
 
 
 def _schedules(text: str) -> list[str]:
     anchors = scan_anchors(
-        normalise_rtl_extract(text), cached_regex("un", "treaty"), country="un", doctype="treaty"
+        unwrap_heading_markup(normalise_rtl_extract(text)),
+        cached_regex("un", "treaty"),
+        country="un",
+        doctype="treaty",
     )
     return [a.number or "" for a in anchors if a.kind == "schedule"]
 

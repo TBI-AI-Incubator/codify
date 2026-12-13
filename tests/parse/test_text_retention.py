@@ -285,3 +285,8 @@ def test_escaped_literals_read_as_their_text() -> None:
     assert structure_mod._BLUEBELL_ESCAPE_RE.sub(r"\1", r"the harbour\_code field") == (
         "the harbour_code field"
     )
+
+
+def test_a_word_hyphenated_across_lines_reads_whole() -> None:
+    source = "The parties shall take all appropriate inter-\nnational measures without delay."
+    assert missing_share(source, source.replace("inter-\nnational", "international")) == 0
