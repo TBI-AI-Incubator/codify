@@ -197,11 +197,6 @@ def _extract_attachments(doc_root: etree._Element) -> list[BodyElement]:
             )
         )
     return out
-    for attachment in _akn_findall(container, "attachment"):
-        for tag in ("mainBody", "body"):
-            for inner in attachment.iter(f"{{{AKN_NS}}}{tag}"):
-                out.extend(_structural_children(inner))
-    return out
 
 
 def _extract_frbr(meta: etree._Element) -> dict[str, str | date | None]:
