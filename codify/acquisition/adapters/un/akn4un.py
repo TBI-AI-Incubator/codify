@@ -236,18 +236,24 @@ def collection_parts(content: bytes) -> str:
     doc = document_element(root)
     if doc is None or etree.QName(doc).localname != "documentCollection":
         return ""
-    letters = sorted(
-        filter(
-            None,
-            (
-                _part_of(d)
-                for component in root.iterfind(f"{{{AKN_NS}}}components/{{{AKN_NS}}}component")
-                for d in component
-                if isinstance(d.tag, str)
-            ),
-        )
-    )
+    letters = sorted(filter(None, _component_parts(root).values()))
     return f"{letters[0]}-{letters[-1]}" if letters else ""
+
+
+def _component_parts(root: etree._Element) -> dict[etree._Element, str]:
+    """Each component's part letter: its own URI's, else the collection's label for it."""
+    collection = document_element(root)
+    labels = {
+        ref.get("href", "").lstrip("#"): label
+        for ref in (collection.iter(f"{{{AKN_NS}}}documentRef") if collection is not None else ())
+        if len(label := (ref.get("showAs", "").split() or [""])[-1]) == 1
+    }
+    return {
+        d: _part_of(d) or labels.get(component.get("eId", ""), "")
+        for component in root.iterfind(f"{{{AKN_NS}}}components/{{{AKN_NS}}}component")
+        for d in component
+        if isinstance(d.tag, str)
+    }
 
 
 def _part_of(doc: etree._Element) -> str:
@@ -282,24 +288,10 @@ def _with_shared_references(
 
 
 def _component(root: etree._Element, part: str) -> etree._Element:
-    collection = document_element(root)
-    components = {
-        component.get("eId"): d
-        for component in root.iterfind(f"{{{AKN_NS}}}components/{{{AKN_NS}}}component")
-        for d in component
-        if isinstance(d.tag, str)
-    }
-    found = next((d for d in components.values() if _part_of(d) == part), None)
-    if found is None and part and collection is not None:
-        # A part whose own URI omits its letter is the component the collection labels with it.
-        for ref in collection.iter(f"{{{AKN_NS}}}documentRef"):
-            labelled = components.get(ref.get("href", "").lstrip("#"))
-            if ref.get("showAs", "").split()[-1:] == [part] and labelled is not None:
-                found = labelled if _part_of(labelled) == "" else None
-                break
+    found = next((d for d, p in _component_parts(root).items() if p == part), None)
     if found is None:
         raise UnResolutionMissing(f"the publication holds no part {part or '(none named)'}")
-    return _with_shared_references(copy.deepcopy(found), collection)
+    return _with_shared_references(copy.deepcopy(found), document_element(root))
 
 
 def _citations(doc: etree._Element, works: Mapping[str, str]) -> None:

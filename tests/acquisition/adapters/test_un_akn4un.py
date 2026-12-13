@@ -413,6 +413,9 @@ def test_reshape_refuses_a_labelled_component_whose_uri_names_another_part() -> 
 def test_collection_parts() -> None:
     assert collection_parts(COLLECTION) == "A-B"
     assert collection_parts(SINGLE) == ""
+    unlettered = COLLECTION.replace(f'"{_C}A/'.encode(), f'"{_C}/'.encode())
+    assert collection_parts(unlettered.replace(b'showAs="A"', b'showAs="Resolution A"')) == "A-B"
+    assert collection_parts(unlettered.replace(b'showAs="A"', b'showAs="title"')) == "B-B"
 
 
 _ARCHIVE = "86session/GA resolutions_86session_English.zip"
