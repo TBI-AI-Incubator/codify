@@ -658,3 +658,51 @@ async def test_jurisdiction_access_during_schema_upgrade(session: AsyncSession) 
     )
     created = await get_or_create_jurisdiction(session, "xa")
     assert [row.id for row in await list_jurisdictions(session)] == [created.id]
+
+
+@pytest.mark.parametrize("scope_first", [True, False])
+async def test_dense_pool_fills_past_ineligible_neighbours(
+    session: AsyncSession,
+    statements: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    scope_first: bool,
+) -> None:
+    from codify.storage.embeddings import upsert_embedding
+
+    code = f"q{uuid.uuid4().hex[:5]}"
+    version = await _law(session, code, ["Excluded", "Commentary", "Valid", "Further"])
+    scope = await current_scope(session, jurisdictions=(code,))
+    ids = list(
+        (
+            await session.scalars(
+                text("SELECT id FROM provisions WHERE version_id=:vid ORDER BY akn_eid"),
+                {"vid": version},
+            )
+        ).all()
+    )
+    assert len(ids) == 4
+    for i, pid in enumerate(ids):
+        await upsert_embedding(session, pid, [1.0, i * 0.1] + [0.0] * 766, "fixture")
+    await session.execute(
+        text("UPDATE provisions SET excluded_from_pool=true WHERE id=:id"),
+        {"id": ids[0]},
+    )
+    await session.execute(
+        text("UPDATE provisions SET normative=false WHERE id=:id"), {"id": ids[1]}
+    )
+    monkeypatch.setattr(retrieval, "SCOPE_FIRST_MAX_ROWS", 100 if scope_first else 0)
+    for include, expected in [(False, ids[2]), (True, ids[1])]:
+        matches = await hybrid_search(
+            session,
+            query_vec=[1.0] + [0.0] * 767,
+            query_text="absentterm",
+            version_ids=scope,
+            k=1,
+            candidate_pool=1,
+            rrf_k=60,
+            model_id="fixture",
+            include_non_normative=include,
+            akn_type="paragraph",
+        )
+        assert [row[0] for row in matches] == [expected]
+        assert ("eligible_row" in statements[-1]) == scope_first
