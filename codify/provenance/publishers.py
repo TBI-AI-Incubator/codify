@@ -275,8 +275,8 @@ def _oecd_parse(u: SplitResult) -> ParsedUrl | None:
 # UN official documents
 
 _UN_DOCS = "https://docs.un.org"
-# Links in UN documents also write `ch` and `sp`, other codes, or no language at all.
-_UN_DOCS_PATH = re.compile(r"^/(?:([a-z]{2})/)?(A/RES/.+)$", re.I)
+# Links in UN documents also write `ch` and `sp`, or no language at all.
+_UN_DOCS_PATH = re.compile(r"^/(?:(ar|zh|en|fr|ru|es|ch|sp)/)?(A/RES/.+)$", re.I)
 _UN_DOCS_LANGUAGE = {"ch": "zh", "sp": "es"}
 
 

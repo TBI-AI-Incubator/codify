@@ -237,6 +237,7 @@ def test_parser_reads_ids_out_of_official_urls(
         "https://eur-lex.europa.eu/homepage.html",
         "ftp://www.riigiteataja.ee/akt/1",
         "./130062026129",
+        "https://docs.un.org/xx/A/RES/86/40",
     ],
 )
 def test_parser_ignores_other_urls(url: str) -> None:

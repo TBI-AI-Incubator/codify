@@ -549,7 +549,8 @@ async def test_discovery_skips_a_corrupt_archive_and_an_unreadable_archived_file
         ),
     }
     refs = [ref async for ref in _acquirer(_serving(files)).discover(DiscoveryQuery())]
-    assert [r.number for r in refs] == ["86-12", "86-40a", "86-40b", "86-44", "86-45"]
+    assert [r.number for r in refs] == ["86-12", "86-40a", "86-40b", "86-44"]
+    assert "A/RES/86/45" not in akn4un._WORKS[COMMIT]
 
 
 async def test_an_archive_over_the_download_bound_is_skipped(
@@ -591,3 +592,69 @@ async def test_the_archive_cache_holds_its_total_bound(monkeypatch: pytest.Monke
     await acquirer._archive(COMMIT, _ARCHIVE)
     await acquirer._archive(COMMIT, other)
     assert list(akn4un._ARCHIVES) == [f"{COMMIT}/{other}"]
+
+
+def _patched(archive: bytes, field: tuple[int, int], value: int) -> bytes:
+    """The archive with one header field of its one member rewritten, as (local, central)
+    offsets."""
+    data = bytearray(archive)
+    for signature, offset in zip((b"PK\x03\x04", b"PK\x01\x02"), field, strict=True):
+        at = data.index(signature) + offset
+        data[at : at + 2] = value.to_bytes(2, "little")
+    return bytes(data)
+
+
+_FLAGS, _METHOD = (6, 8), (8, 10)
+
+
+def test_archive_members_leaves_out_an_encrypted_member() -> None:
+    encrypted = _patched(_zip({"English/86_12.xml": SINGLE}), _FLAGS, 0x1)
+    assert archive_members(encrypted) == []
+    assert archive_members(_zip({"English/86_12.xml": SINGLE})) == ["English/86_12.xml"]
+
+
+async def test_an_unreadable_archived_file_gives_way_to_another_language() -> None:
+    files = {
+        **_ARCHIVED,
+        _ARCHIVE: _patched(_zip({"English/86_40.xml": COLLECTION}), _METHOD, 99),
+        "86session/GA resolutions_86session_French.zip": _zip({"French/86_40_F.xml": COLLECTION}),
+    }
+    refs = [ref async for ref in _acquirer(_serving(files)).discover(DiscoveryQuery())]
+    parts = [r for r in refs if r.number.startswith("86-40")]
+    assert [(r.number, r.languages) for r in parts] == [("86-40a", ["fra"]), ("86-40b", ["fra"])]
+
+
+def test_collection_labels_name_parts_only_by_a_capital_letter() -> None:
+    unlettered = COLLECTION.replace(f'"{_C}A/'.encode(), f'"{_C}/'.encode()).replace(
+        f'"{_C}B/'.encode(), f'"{_C}/'.encode()
+    )
+    numbered = unlettered.replace(b'showAs="A"', b'showAs="Part 1"').replace(
+        b'showAs="B"', b'showAs="Part 2"'
+    )
+    assert collection_parts(numbered) == ""
+    lettered = unlettered.replace(b'showAs="A"', b'showAs="Part a"').replace(
+        b'showAs="B"', b'showAs="Resolution B"'
+    )
+    assert collection_parts(lettered) == "B-B"
+
+
+async def test_a_record_takes_the_parts_its_file_name_carries() -> None:
+    files = {
+        **_ARCHIVED,
+        "data_extract/86.json": _ARCHIVED["data_extract/86.json"]
+        + b'\n{"symbol": "A/RES/86/46", "adoption_date": "8 March 2031"}',
+        "86session/English/86_46A-B_E.xml": COLLECTION,
+    }
+    refs = [ref async for ref in _acquirer(_serving(files)).discover(DiscoveryQuery())]
+    assert [r.number for r in refs if "46" in r.number] == ["86-46a", "86-46b"]
+    works = akn4un._WORKS[COMMIT]
+    assert "A/RES/86/46 B" in works and "A/RES/86/46" not in works
+
+
+async def test_the_link_map_leaves_out_a_record_discovery_skips() -> None:
+    refs = [ref async for ref in _acquirer().discover(DiscoveryQuery())]
+    assert "A/RES/86/41" not in akn4un._WORKS[COMMIT]
+    assert refs[0].extra["unheld"] == "A/RES/86/41"
+    akn4un._WORKS.clear()
+    await _acquirer().fetch(refs[0])
+    assert "A/RES/86/41" not in akn4un._WORKS[COMMIT]

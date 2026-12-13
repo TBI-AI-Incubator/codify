@@ -10,10 +10,11 @@ from __future__ import annotations
 import copy
 import io
 import json
+import lzma
 import re
 import zipfile
 import zlib
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Collection, Mapping
 from datetime import datetime
 from typing import Any, ClassVar
 from urllib.parse import quote, urlsplit
@@ -72,7 +73,16 @@ _MEMBER_MAX = 32 * 1024 * 1024
 _ARCHIVE_MAX = 256 * 1024 * 1024
 _ARCHIVE_CACHE_MAX = 512 * 1024 * 1024
 # What a corrupt archive or archived file raises on reading.
-_UNREADABLE = (zipfile.BadZipFile, zlib.error, EOFError, ValueError, etree.XMLSyntaxError)
+_UNREADABLE = (
+    zipfile.BadZipFile,
+    zlib.error,
+    lzma.LZMAError,
+    EOFError,
+    OSError,
+    ValueError,
+    RuntimeError,
+    etree.XMLSyntaxError,
+)
 _UN_DOCUMENT_HOSTS = {"docs.un.org", "undocs.org", "documents.un.org"}
 _PART_URI = re.compile(r"-\d+(?P<part>[A-Z])/?$")
 
@@ -133,10 +143,13 @@ def file_index(paths: list[str]) -> dict[Key, dict[str, str]]:
 
 
 def _readable(info: zipfile.ZipInfo) -> bool:
-    """A non-empty XML file at a relative path inside the archive, within the size bound."""
+    """An unencrypted, non-empty XML file at a relative path, within the size bound."""
     name = info.filename
     unsafe = name.startswith("/") or "\\" in name or ".." in name.split("/")
-    return not unsafe and name.endswith(".xml") and 0 < info.file_size <= _MEMBER_MAX
+    encrypted = bool(info.flag_bits & 0x1)
+    return (
+        not unsafe and not encrypted and name.endswith(".xml") and 0 < info.file_size <= _MEMBER_MAX
+    )
 
 
 def archive_members(archive: bytes) -> list[str]:
@@ -166,21 +179,23 @@ def _parted(text: str) -> dict[str, str]:
 
 
 def resolution_works(
-    records: list[dict[str, Any]], parted: Mapping[str, str] | None = None
+    records: list[dict[str, Any]],
+    parted: Mapping[str, str] | None = None,
+    unheld: Collection[str] = (),
 ) -> dict[str, str]:
-    """The Codify work URI of each resolution symbol the records date, part by part.
-    `parted` names the parts of a record whose symbol names none, as discovery read them."""
+    """The Codify work URI of each resolution symbol the records date, part by part, as
+    discovery emits them: `parted` names parts it read elsewhere, `unheld` records it skips."""
     out: dict[str, str] = {}
     for record in records:
-        m = _SYMBOL.fullmatch(str(record.get("symbol") or "").strip())
+        symbol = str(record.get("symbol") or "").strip()
+        m = _SYMBOL.fullmatch(symbol)
         adopted = _adopted(str(record.get("adoption_date") or ""))
-        if m is None or not adopted:
+        if m is None or not adopted or symbol in unheld:
             continue
         base = f"A/RES/{m['session']}/{m['num']}"
         for part in _parts(m["parts"] or (parted or {}).get(base)):
-            symbol = base + (f" {part}" if part else "")
             out.setdefault(
-                symbol,
+                base + (f" {part}" if part else ""),
                 build_frbr_work_uri(
                     UnGaResolutionsAcquirer.JURISDICTION,
                     "resolution",
@@ -247,7 +262,7 @@ def _component_parts(root: etree._Element) -> dict[etree._Element, str]:
     labels = {
         ref.get("href", "").lstrip("#"): label
         for ref in (collection.iter(f"{{{AKN_NS}}}documentRef") if collection is not None else ())
-        if len(label := (ref.get("showAs", "").split() or [""])[-1]) == 1
+        if re.fullmatch("[A-Z]", label := (ref.get("showAs", "").split() or [""])[-1])
     }
     return {
         d: _part_of(d) or labels.get(component.get("eId", ""), "")
@@ -368,7 +383,9 @@ class UnGaResolutionsAcquirer(BaseAcquirer):
             if not extra.get("records"):
                 return {}
             records = await self._records(commit, extra["records"].split(","))
-            _remember_works(commit, resolution_works(records, _parted(extra.get("parted", ""))))
+            unheld = set(extra.get("unheld", "").split(","))
+            parted = _parted(extra.get("parted", ""))
+            _remember_works(commit, resolution_works(records, parted, unheld))
         return _WORKS[commit]
 
     async def _archive(self, commit: str, path: str) -> bytes:
@@ -394,12 +411,16 @@ class UnGaResolutionsAcquirer(BaseAcquirer):
                 chunks.append(chunk)
         return b"".join(chunks)
 
-    async def _archived_parts(self, commit: str, path: str) -> str:
-        try:
-            return collection_parts(await self._file(commit, path))
-        except (*_UNREADABLE, UnResolutionMissing) as exc:
-            logger.warning("un_ga_archived_file_unreadable", path=path, error=str(exc))
-            return ""
+    async def _archived_parts(self, commit: str, paths: list[str]) -> tuple[str, set[str]]:
+        """The parts the first readable file names, and the files that would not read."""
+        unreadable: set[str] = set()
+        for path in paths:
+            try:
+                return collection_parts(await self._file(commit, path)), unreadable
+            except (*_UNREADABLE, UnResolutionMissing) as exc:
+                logger.warning("un_ga_archived_file_unreadable", path=path, error=str(exc))
+                unreadable.add(path)
+        return "", unreadable
 
     async def _file(self, commit: str, path: str) -> bytes:
         """A file's bytes; `<archive>.zip/<member>` names a file inside a zip archive."""
@@ -426,6 +447,7 @@ class UnGaResolutionsAcquirer(BaseAcquirer):
                 continue
             listed.extend(f"{archive}/{name}" for name in members)
         files = file_index(listed)
+        ranged = {(s, n): p for s, n, p in files if "-" in p}
         record_paths = sorted(
             p for p in paths if p.startswith("data_extract/") and p.endswith(".json")
         )
@@ -434,6 +456,7 @@ class UnGaResolutionsAcquirer(BaseAcquirer):
         seen: set[str] = set()
         held: list[tuple[dict[str, Any], re.Match[str], str, dict[str, str] | None, str]] = []
         parted: list[str] = []
+        unheld: list[str] = []
         for record in records:
             m = _SYMBOL.fullmatch(str(record.get("symbol") or "").strip())
             adopted = _adopted(str(record.get("adoption_date") or ""))
@@ -449,14 +472,21 @@ class UnGaResolutionsAcquirer(BaseAcquirer):
                 files.get((session, num, "")) if "-" in (m["parts"] or "-") else None
             )
             parts = m["parts"] or ""
-            first = next((p for p in (found or {}).values() if ".zip/" in p), "")
-            # A record may omit the parts an archived file, already in hand, holds.
-            if not parts and ".zip/" in first:
-                parts = await self._archived_parts(commit, first)
-                if parts:
-                    parted.append(f"A/RES/{session}/{num} {parts}")
+            if not found and not parts and (session, num) in ranged:
+                # A record may omit the parts its file's name carries.
+                parts = ranged[(session, num)]
+                found = files[(session, num, parts)]
+            archived = [p for p in (found or {}).values() if ".zip/" in p]
+            if found and not parts and archived:
+                # Or the parts an archived file, already in hand, holds.
+                parts, unreadable = await self._archived_parts(commit, archived)
+                found = {lang: p for lang, p in found.items() if p not in unreadable} or None
+            if parts and not m["parts"]:
+                parted.append(f"A/RES/{session}/{num} {parts}")
+            if not found:
+                unheld.append(str(record["symbol"]).strip())
             held.append((record, m, adopted, found, parts))
-        _remember_works(commit, resolution_works(records, _parted(",".join(parted))))
+        _remember_works(commit, resolution_works(records, _parted(",".join(parted)), unheld))
         for record, m, adopted, found, parts in held:
             session, num = m["session"], m["num"]
             year = int(adopted[:4])
@@ -483,6 +513,7 @@ class UnGaResolutionsAcquirer(BaseAcquirer):
                         "commit": commit,
                         "records": ",".join(record_paths),
                         "parted": ",".join(parted),
+                        "unheld": ",".join(unheld),
                         **{f"path_{lang}": path for lang, path in found.items()},
                     },
                 )
@@ -530,7 +561,7 @@ class UnGaResolutionsAcquirer(BaseAcquirer):
         meta = {
             k: v
             for k, v in ref.extra.items()
-            if k not in ("commit", "records", "parted") and not k.startswith("path_")
+            if k not in ("commit", "records", "parted", "unheld") and not k.startswith("path_")
         }
         return AcquiredDocument(
             ref=ref,
