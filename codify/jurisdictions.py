@@ -2125,7 +2125,7 @@ class JurisdictionConfig(BaseModel):
         ge=0.0,
         le=1.0,
         description=(
-            "Share of the source's paragraph text a structured document may lack before it is "
+            "Share of the source's prose words a structured document may lack before it is "
             "refused. Also re-fills any unit missing more than a fifth of its own text. Off by "
             "default (0.0), since a threshold has to be set from a series' own documents."
         ),

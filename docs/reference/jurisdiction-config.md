@@ -54,6 +54,7 @@ Accepts unknown keys and keeps them.
 | `footnote_markers` | list of string | `[]` | `LegalEra.footnote_markers` for a jurisdiction that declares no eras. An era's own list wins where it declares one. |
 | `min_anchor_coverage` | number | `0.8` | Minimum ratio of captured structural anchors to marker literals in the source; ingest fails below it, so a partial AKN cannot ship. The default 0.80 tolerates in-prose cross-references, and 0.0 disables the check. |
 | `source_truncation_floor` | number | `0.0` | Share of a document's contents listing that may lack a body before the source is treated as truncated. Off by default (0.0), since a threshold has to be set for each series from that series' own documents. |
+| `max_text_loss` | number | `0.0` | Share of the source's prose words a structured document may lack before it is refused. Also re-fills any unit missing more than a fifth of its own text. Off by default (0.0), since a threshold has to be set from a series' own documents. |
 | `source_adapters` | list of [SourceAdapter](#sourceadapter) | `[]` | Structured acquisition adapters for this jurisdiction, read by `codify.acquisition`. |
 | `akn_sources` | list of [AknSource](#aknsource) | `[]` | Hand-curated list of upstream sources. Read alongside `source_adapters`; `effective_tier` considers both. |
 | `members` | list of string | `[]` | For a supranational jurisdiction, the codes of its members. Recorded for reference; the pipeline does not read it. |
