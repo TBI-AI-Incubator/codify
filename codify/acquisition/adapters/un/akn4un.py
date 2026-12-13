@@ -146,19 +146,28 @@ def file_index(paths: list[str]) -> dict[Key, dict[str, str]]:
 
 
 def _readable(info: zipfile.ZipInfo) -> bool:
-    """An unencrypted, non-empty XML file at a relative path, within the size bound."""
+    """An unencrypted, stored or deflated, non-empty XML file at a relative path, within the
+    size bound."""
     name = info.filename
     unsafe = name.startswith("/") or "\\" in name or ".." in name.split("/")
     encrypted = bool(info.flag_bits & 0x1)
     return (
-        not unsafe and not encrypted and name.endswith(".xml") and 0 < info.file_size <= _MEMBER_MAX
+        not unsafe
+        and not encrypted
+        and info.compress_type in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
+        and name.endswith(".xml")
+        and 0 < info.file_size <= _MEMBER_MAX
     )
 
 
 def archive_members(archive: bytes) -> list[str]:
     """The XML files a zip archive holds that `archive_member` will read."""
     with zipfile.ZipFile(io.BytesIO(archive)) as zf:
-        return [info.filename for info in zf.infolist() if _readable(info)]
+        infos = zf.infolist()
+    skipped = [i.filename for i in infos if i.filename.endswith(".xml") and not _readable(i)]
+    if skipped:
+        logger.warning("un_ga_archive_members_skipped", count=len(skipped), members=skipped[:20])
+    return [info.filename for info in infos if _readable(info)]
 
 
 def archive_member(archive: bytes, name: str) -> bytes:

@@ -617,7 +617,7 @@ def test_archive_members_leaves_out_an_encrypted_member() -> None:
 async def test_an_unreadable_archived_file_gives_way_to_another_language() -> None:
     files = {
         **_ARCHIVED,
-        _ARCHIVE: _patched(_zip({"English/86_40.xml": COLLECTION}), _METHOD, 99),
+        _ARCHIVE: _zip({"English/86_40.xml": COLLECTION[:-20]}),
         "86session/GA resolutions_86session_French.zip": _zip({"French/86_40_F.xml": COLLECTION}),
     }
     refs = [ref async for ref in _acquirer(_serving(files)).discover(DiscoveryQuery())]
@@ -698,3 +698,11 @@ async def test_a_range_named_file_joins_an_unlettered_file_in_another_language()
     refs = [ref async for ref in _acquirer(_serving(files)).discover(DiscoveryQuery())]
     parts = [(r.number, r.languages) for r in refs if r.number.startswith("86-40")]
     assert parts == [("86-40a", ["eng", "fra"]), ("86-40b", ["eng", "fra"])]
+
+
+@pytest.mark.parametrize("method", [zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA, 99])
+def test_archive_members_leaves_out_a_member_compressed_another_way(method: int) -> None:
+    other = _patched(_zip({"English/86_12.xml": SINGLE}), _METHOD, method)
+    assert archive_members(other) == []
+    with pytest.raises(UnResolutionMissing):
+        archive_member(other, "English/86_12.xml")
