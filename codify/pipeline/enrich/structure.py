@@ -987,6 +987,37 @@ async def text_to_bluebell_scaffolded(
         anchors, preface=preface, preamble=preamble, country=country, conclusions=conclusions
     )
     windows = windows_from_anchors(text, anchors)
+    loss_floor = config.max_text_loss if config is not None else 0.0
+    furniture = config.furniture_line_patterns if config is not None else []
+
+    def guard_retention(output: str, kind: str) -> str:
+        if loss_floor <= 0:
+            return output
+        source = _without_markers(text, anchors)
+        source = drop_header_only_lines(source, furniture)[0] if furniture else source
+        written = _INSERTED_KEYWORD_RE.sub(r"\1", output)
+        share = missing_share(source, _BLUEBELL_ESCAPE_RE.sub(r"\1", written))
+        if share <= loss_floor:
+            return output
+        logger.warning(
+            "text_loss_above_floor", country=country, share=round(share, 4), limit=loss_floor
+        )
+        if halt_policy != "land":
+            raise TextLossError(share=share, threshold=loss_floor)
+        halts.append(
+            StructureHalt(
+                gate="text_lost",
+                kind=kind,
+                spans=1,
+                detail=(
+                    f"{share:.1%} of the source's paragraph text is not in the "
+                    f"structured document, against a {loss_floor:.1%} limit"
+                ),
+                ratio=share,
+            )
+        )
+        return output
+
     if not windows:
         # Containers only: nothing to fill, and the skeleton ships as the document.
         logger.warning(
@@ -995,8 +1026,12 @@ async def text_to_bluebell_scaffolded(
             anchors=len(anchors),
             coverage=coverage.state if coverage else None,
         )
-        _trace(scaffold=scaffold)
-        return _remarks_under_containers(scaffold, eid_to_anchor, unreadable, text)
+        try:
+            return guard_retention(
+                _remarks_under_containers(scaffold, eid_to_anchor, unreadable, text), ""
+            )
+        finally:
+            _trace(scaffold=scaffold)
 
     # One trace per run, after body-fill, carrying what it achieved; emitted on
     # the way out of a failure too, so the scaffold is never lost with it.
@@ -1087,8 +1122,6 @@ async def text_to_bluebell_scaffolded(
         # rest re-fill in progressively smaller windows.
         has_body_source = anchors_with_body_source(text, anchors)
         basic = basic_unit_kind(config, doctype)
-        loss_floor = config.max_text_loss if config is not None else 0.0
-        furniture = config.furniture_line_patterns if config is not None else []
         # A quoted replacement's text belongs to its host, as windows treat it.
         ordered = sorted(
             (a for a in anchors if not a.quoted_amendment), key=lambda a: a.char_offset
@@ -1212,6 +1245,11 @@ async def text_to_bluebell_scaffolded(
                 )
             )
 
+        if furniture:
+            # Page furniture inside a body would be joined into its sentence on assembly.
+            for eid, block in by_eid.items():
+                kept = [ln for ln in block.lines if not drop_header_only_lines(ln, furniture)[1]]
+                by_eid[eid] = block.model_copy(update={"lines": kept})
         _place_unreadable_remarks(unreadable, anchors, by_eid, basic, text)
         filled = assemble_filled_scaffold(
             scaffold,
@@ -1219,31 +1257,7 @@ async def text_to_bluebell_scaffolded(
             BodyFillResponse(bodies=list(by_eid.values())),
             literal_body_eids=literal_eids,
         )
-        share = 0.0
-        if loss_floor > 0:
-            source = _without_markers(text, anchors)
-            source = drop_header_only_lines(source, furniture)[0] if furniture else source
-            written = _INSERTED_KEYWORD_RE.sub(r"\1", filled)
-            share = missing_share(source, _BLUEBELL_ESCAPE_RE.sub(r"\1", written))
-        if share > loss_floor:
-            logger.warning(
-                "text_loss_above_floor", country=country, share=round(share, 4), limit=loss_floor
-            )
-            if halt_policy != "land":
-                raise TextLossError(share=share, threshold=loss_floor)
-            halts.append(
-                StructureHalt(
-                    gate="text_lost",
-                    kind=basic or "",
-                    spans=1,
-                    detail=(
-                        f"{share:.1%} of the source's paragraph text is not in the "
-                        f"structured document, against a {loss_floor:.1%} limit"
-                    ),
-                    ratio=share,
-                )
-            )
-        return filled
+        return guard_retention(filled, basic or "")
     finally:
         _trace(scaffold=scaffold, body_fill=fill_trace[0] if fill_trace else None)
 

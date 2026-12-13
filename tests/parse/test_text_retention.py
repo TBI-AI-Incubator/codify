@@ -350,3 +350,50 @@ async def test_furniture_inside_a_unit_does_not_refill_it(monkeypatch: pytest.Mo
         text, client=client, country=COUNTRY, doctype=DOCTYPE, halt_policy="land"
     )
     assert client.calls == 1  # type: ignore[attr-defined]
+
+
+@pytest.mark.asyncio
+async def test_a_document_of_containers_only_is_measured(monkeypatch: pytest.MonkeyPatch) -> None:
+    from codify.jurisdictions import load_config
+
+    config = load_config(COUNTRY)
+    assert config is not None
+    armed = config.model_copy(update={"max_text_loss": 0.025, "min_anchor_coverage": 0.0})
+    monkeypatch.setattr(structure_mod, "load_config", lambda country: armed)
+    text = f"CHAPTER I\n\n{_para('a')}\n\nCHAPTER II\n\n{_para('b')}\n"
+    with pytest.raises(structure_mod.TextLossError):
+        await structure_mod.text_to_bluebell_scaffolded(
+            text, client=_NoBodies(), country=COUNTRY, doctype=DOCTYPE
+        )
+    traces: list = []
+    await structure_mod.text_to_bluebell_scaffolded(
+        text,
+        client=_NoBodies(),
+        country=COUNTRY,
+        doctype=DOCTYPE,
+        halt_policy="land",
+        on_scan=traces.append,
+    )
+    assert [h for h in traces[-1].halts if h.gate == "text_lost"]
+
+
+@pytest.mark.asyncio
+async def test_furniture_kept_in_a_body_is_left_out_of_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from codify.jurisdictions import load_config
+
+    config = load_config(COUNTRY)
+    assert config is not None
+    armed = config.model_copy(
+        update={"max_text_loss": 0.025, "furniture_line_patterns": [r"^POSTAL ADDRESS.*$"]}
+    )
+    monkeypatch.setattr(structure_mod, "load_config", lambda country: armed)
+    body = "The Parties shall\nPOSTAL ADDRESS: UNITED NATIONS NEW YORK\ncooperate without delay."
+    text = f"Article 1.\n\n{body}\n\nArticle 2.\n\n{_para('b')}\n"
+    client = _Lines({"art_1": body.split("\n"), "art_2": [_para("b")]})
+    out = await structure_mod.text_to_bluebell_scaffolded(
+        text, client=client, country=COUNTRY, doctype=DOCTYPE
+    )
+    assert "POSTAL ADDRESS" not in out
+    assert "cooperate without delay" in out
