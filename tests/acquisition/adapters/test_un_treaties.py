@@ -269,6 +269,18 @@ def test_two_instruments_in_one_english_run_are_not_published_as_one() -> None:
             english_pages(texts, title=title)
 
 
+def test_facing_instruments_with_numbered_or_similar_headings_are_not_merged() -> None:
+    numbered: list[str] = []
+    similar: list[str] = []
+    for n, part in (("1", "OIL"), ("2", "WICKS"), ("3", "GLASS")):
+        numbered += [f"PROTOCOL {n} ON HARBOUR LANTERNS {_EN}", _FR]
+        similar += [f"PROTOCOL ON HARBOUR LANTERN {part} {_EN}", _FR]
+    with pytest.raises(AmbiguousEnglishBlocks):
+        english_pages(numbered, title="Protocol 2 on Harbour Lanterns")
+    with pytest.raises(AmbiguousEnglishBlocks):
+        english_pages(similar, title="Protocol on Harbour Lantern Wicks")
+
+
 def test_a_running_heading_on_facing_pages_does_not_split_the_text() -> None:
     texts = [f"CONVENTION ON HARBOUR LANTERNS {_EN}", _FR] * 3
     assert english_pages(texts, title="Convention on Harbour Lanterns") == [0, 2, 4]
@@ -295,6 +307,10 @@ def test_classify_reads_other_scripts_and_their_latin_ocr_as_not_english() -> No
     assert classify(_FR) == "other"
     assert classify(_RU) == "other"
     assert classify(f"{_EN} {_RU}") != "en"
+    chinese = (
+        "本公约缔约国同意港口的灯笼应予点亮。各缔约国应保存登记册，并向公众开放。灯笼应予维护。"
+    )
+    assert classify(f"{_EN} {chinese}") != "en"
     assert classify(" ".join([_EN] * 4 + [_FR])) != "en"
     cyrillic_as_latin = " ".join(["HacToaiunH npOTOKOji CTaTbH KoHBeHuHH"] * 6)
     assert classify(cyrillic_as_latin) == "other"

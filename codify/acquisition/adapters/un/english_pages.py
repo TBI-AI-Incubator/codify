@@ -33,13 +33,17 @@ _BOILERPLATE = re.compile(
 )
 _BOILERPLATE_LEAD = 400
 _ACCENT_LIST = 3
+_CJK_PER_WORD = 2
 _COVER_LETTER = re.compile(r"attention: ?treaty services", re.I)
 _BOILERPLATE_CHARS = 1500
 _CLOSING = re.compile(r"in witness whereof|in faith whereof|done at|done in|hereby certify", re.I)
 _WORD = re.compile(r"[^\W\d_]+", re.UNICODE)
 _LATIN = re.compile(r"[A-Za-zÀ-ɏ]")
-_OTHER_SCRIPT = re.compile(r"[\u0400-\u04ff\u0600-\u06ff\u3040-\u30ff\u4e00-\u9fff]")
+_OTHER_SCRIPT = re.compile(r"[\u0400-\u04ff\u0600-\u06ff]")
+# Chinese and Japanese run words together, so their characters are counted instead.
+_CJK = re.compile(r"[\u3040-\u30ff\u4e00-\u9fff]")
 _TITLE_WORD = re.compile(r"[a-z]{3,}")
+_HEADING_TOKEN = re.compile(r"[^\W_]+", re.UNICODE)
 _INSTRUMENT = re.compile(r"\b(CONVENTION|PROTOCOL|AGREEMENT|AMENDMENTS?|ARRANGEMENT|FINAL ACT)\b")
 _MARKUP = re.compile(r"<[^<>]*>")
 _ANNEX = re.compile(r"\W*(annex|appendix|schedule)\b", re.I)
@@ -121,6 +125,7 @@ def _evidence(text: str) -> tuple[int, int, int]:
         sum(w in _OTHER for w in lower)
         + sum(1 for w in lower if _ACCENTED.search(w))
         + sum(1 for w in lower if len(w) > 1 and _OTHER_SCRIPT.search(w))
+        + len(_CJK.findall(text)) // _CJK_PER_WORD
     )
     return en, other, len(lower)
 
@@ -309,8 +314,8 @@ def _heading(text: str) -> str | None:
 
     A conference title or a part heading does not count.
     """
-    words = _WORD.findall(text)[:_HEADING_WORDS]
-    caps = next((k for k, w in enumerate(words) if not w.isupper()), len(words))
+    words = _HEADING_TOKEN.findall(text)[:_HEADING_WORDS]
+    caps = next((k for k, w in enumerate(words) if not (w.isupper() or w.isdigit())), len(words))
     if caps < 2 or words[0] in _DIVISIONS:
         return None
     lead = " ".join(words[: min(caps, _HEADING_LEAD)])
@@ -318,7 +323,11 @@ def _heading(text: str) -> str | None:
 
 
 def _split(
-    pages: list[int], texts: Sequence[str], labels: Sequence[Label], title: str
+    pages: list[int],
+    texts: Sequence[str],
+    labels: Sequence[Label],
+    title: str,
+    strict: bool = False,
 ) -> list[list[int]]:
     """`pages` cut where an English page, or its short title page, opens another instrument.
 
@@ -328,6 +337,7 @@ def _split(
     words = set(_stems(_MARKUP.sub(" ", title)))
     cuts: list[int] = []
     last: float | None = None
+    previous: str | None = None
     for k, i in enumerate(pages):
         if labels[i] != "en":
             continue
@@ -338,14 +348,14 @@ def _split(
             if head is None:
                 continue
             named = len(words & set(_stems(head))) / len(words) if words else 0.0
-            if (
-                k
-                and last is not None
+            clear = (
+                last is not None
                 and max(named, last) >= _TITLE_MATCH
                 and abs(named - last) >= _TITLE_SPLIT
-            ):
+            )
+            if k and (clear or (strict and previous is not None and head != previous)):
                 cuts.append(pages.index(j) if j in pages else k)
-            last = named
+            last, previous = named, head
             break
     bounds = [0, *sorted(set(cuts) - {0}), len(pages)]
     return [pages[a:b] for a, b in zip(bounds, bounds[1:])]
@@ -438,7 +448,7 @@ def english_pages(page_texts: Sequence[str], *, title: str = "") -> list[int]:
         # Mostly single English pages: short instruments in a row print two or more each.
         if len(group) >= _MIN_FACING_RUNS and 3 * single >= 2 * len(group):
             en_pages = [i for run in group for i in run if labels[i] == "en"]
-            for part in _split(en_pages, page_texts, labels, title):
+            for part in _split(en_pages, page_texts, labels, title, strict=True):
                 facing.append(part)
                 candidates.append(part)
         else:
