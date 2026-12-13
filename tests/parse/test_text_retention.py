@@ -293,3 +293,15 @@ def test_a_word_hyphenated_across_lines_reads_whole() -> None:
     assert missing_share(source, source.replace("inter-\nnational", "inter- national")) == 0
     named = "The Secretary-\nGeneral shall transmit certified copies to all States."
     assert missing_share(named, named.replace("-\n", "-")) == 0
+
+
+@pytest.mark.asyncio
+async def test_soft_wrapped_hyphenation_copied_in_is_not_loss(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _armed(monkeypatch)
+    wrapped = "The parties shall take all appropriate inter-\nnational measures without delay."
+    text = f"Article 1.\n\n{wrapped}\n\nArticle 2.\n\n{_para('b')}\n"
+    await structure_mod.text_to_bluebell_scaffolded(
+        text, client=_NoBodies(), country=COUNTRY, doctype=DOCTYPE
+    )
