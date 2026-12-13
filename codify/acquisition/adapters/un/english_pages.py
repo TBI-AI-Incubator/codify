@@ -39,7 +39,7 @@ _BOILERPLATE_CHARS = 1500
 _CLOSING = re.compile(r"in witness whereof|in faith whereof|done at|done in|hereby certify", re.I)
 _WORD = re.compile(r"[^\W\d_]+", re.UNICODE)
 _LATIN = re.compile(r"[A-Za-zÀ-ɏ]")
-_OTHER_SCRIPT = re.compile(r"[\u0400-\u04ff\u0600-\u06ff]")
+_OTHER_SCRIPT = re.compile(r"[\u0250-\u02af\u0400-\u04ff\u0600-\u06ff]")
 # Chinese and Japanese run words together, so their characters are counted instead.
 _CJK = re.compile(r"[\u3040-\u30ff\u4e00-\u9fff]")
 _TITLE_WORD = re.compile(r"[a-z]{3,}")
@@ -189,14 +189,17 @@ def _runs(labels: Sequence[Label]) -> list[range]:
 
 
 def _facing(labels: Sequence[Label], runs: list[range]) -> list[list[range]]:
-    """Runs grouped where English alternates page by page with another language."""
+    """Runs grouped where English alternates page by page with another language.
+
+    The gap must hold only other-language pages: a page without text there may be English.
+    """
     groups: list[list[range]] = [[runs[0]]] if runs else []
     for run in runs[1:]:
         prev = groups[-1][-1]
         gap = [labels[i] for i in range(prev.stop, run.start)]
         alternating = (
-            1 <= gap.count("other") <= _MAX_FACING_RUN
-            and all(label in ("other", "filler") for label in gap)
+            1 <= len(gap) <= _MAX_FACING_RUN
+            and all(label == "other" for label in gap)
             and sum(labels[i] == "en" for i in prev) <= _MAX_FACING_RUN
             and sum(labels[i] == "en" for i in run) <= _MAX_FACING_RUN
         )
@@ -219,10 +222,12 @@ def _title_match(title: list[str], texts: Sequence[str], first: int) -> tuple[fl
     words = set(title)
     if not words:
         return 0.0, 0.0
-    after = [i for i in range(first + 1, len(texts)) if _chars(texts[i]) >= _BLANK_CHARS][:1]
+    after = next(
+        (i for i in range(first + 1, len(texts)) if _chars(texts[i]) >= _BLANK_CHARS), None
+    )
     near: set[str] = set()
     head = 0.0
-    for i in [*range(max(0, first - _TITLE_PAGES), first + 1), *after]:
+    for i in [*range(max(0, first - _TITLE_PAGES), first + 1), *([] if after is None else [after])]:
         opening = _stems(texts[i])
         near |= set(opening[: 2 * len(words) + _TITLE_SLACK])
         head = max(head, sum(w in words for w in opening[: len(words)]) / len(words))
@@ -283,7 +288,9 @@ def _pick(
         heads = sorted(((scores[i][1], i) for i in named), reverse=True)
         best = heads[0][1]
         clear = len(heads) == 1 or heads[0][0] - heads[1][0] >= _TITLE_MARGIN
-        if (len(heads) == 1 or heads[0][0] >= _TITLE_HEAD) and clear:
+        dwarfed = any(DOMINANCE * size[best] <= s for s in size)
+        lone = len(heads) == 1 and not dwarfed
+        if (lone or heads[0][0] >= _TITLE_HEAD) and clear:
             return candidates[best]
         if named == [main] and dominant:
             return candidates[main]
@@ -339,6 +346,7 @@ def _split(
     running head repeats, and OCR slips can make one heading read as two.
     """
     words = set(_stems(_MARKUP.sub(" ", title)))
+    position = {p: k for k, p in enumerate(pages)}
     cuts: list[int] = []
     last: float | None = None
     previous: str | None = None
@@ -358,7 +366,7 @@ def _split(
                 and abs(named - last) >= _TITLE_SPLIT
             )
             if k and (clear or (strict and previous is not None and head != previous)):
-                cuts.append(pages.index(j) if j in pages else k)
+                cuts.append(position.get(j, k))
             last, previous = named, head
             break
     bounds = [0, *sorted(set(cuts) - {0}), len(pages)]
@@ -386,13 +394,11 @@ def _names_after(text: str) -> bool:
 
 
 def _closing_stop(texts: Sequence[str], labels: Sequence[Label], stop: int) -> int:
-    """End of the English text: following pages stay while they show only English, and
-    through a closing formula, since a short page may be another language's heading alone.
+    """End of the English text, looking past blank pages: following pages stay while they
+    show only English, and through a closing formula; unread text before the next language raises.
     """
     end = stop
     while end < len(texts) and (labels[end] in ("unknown", "filler") or _english_only(texts[end])):
-        if _chars(texts[end]) < _BLANK_CHARS:
-            break
         end += 1
     text_pages = [i for i in range(stop, end) if _chars(texts[i]) >= _SHORT_CHARS]
     if len(text_pages) > _MAX_UNCLASSIFIED:
@@ -400,12 +406,17 @@ def _closing_stop(texts: Sequence[str], labels: Sequence[Label], stop: int) -> i
     if end < len(texts) and labels[end] == "en":
         return end
     keep = stop
-    while keep < end and _english_only(texts[keep]):
-        keep += 1
+    for i in range(stop, end):
+        if _english_only(texts[i]):
+            keep = i + 1
+        elif _chars(texts[i]) >= _BLANK_CHARS:
+            break
     foreign = next((i for i in range(stop, end) if _evidence(texts[i])[1]), end)
     closings = [i for i in range(stop, foreign) if _CLOSING.search(texts[i])]
     keep = max(keep, closings[-1] + 1) if closings else keep
-    unclassified = [i for i in text_pages if i >= keep]
+    # A page leaning to another language with no English opens the next language's text.
+    opens = foreign if foreign < end and not _evidence(texts[foreign])[0] else end
+    unclassified = [i for i in text_pages if keep <= i < opens]
     after = next((i for i in range(keep, len(texts)) if _chars(texts[i]) >= _BLANK_CHARS), None)
     if after is not None and _names_after(texts[after]):
         unclassified.append(after)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import time
 
 import httpx
 import pytest
@@ -182,9 +183,48 @@ def test_facing_pages_keep_pages_inside_an_english_run_for_the_blank_page_check(
     assert english_pages([_EN, _FR, _EN, "", _EN, _FR, _EN, _FR]) == [0, 2, 3, 4, 6]
 
 
+def test_a_page_without_text_between_facing_pages_of_another_language_raises() -> None:
+    texts = [_EN, _FR, "", _FR, _EN, _FR, "", _FR, _EN, _FR, "", _FR, _EN, _FR]
+    with pytest.raises(AmbiguousEnglishBlocks):
+        english_pages(texts)
+    short = [_EN, _FR, "Article 9 Done.", _FR, _EN, _FR, "Article 9 Done.", _FR, _EN, _FR]
+    with pytest.raises(AmbiguousEnglishBlocks):
+        english_pages(short)
+
+
+def test_pages_after_a_blank_page_past_the_text_are_still_examined() -> None:
+    spanish = "Las Partes en la presente Convención acuerdan que los faroles se encenderán."
+    assert english_pages([*[_EN] * 5, "", "DONE at Lantern Town", spanish, _ES]) == list(range(7))
+    table = " ".join(["Item 14 Lot 9 Block"] * 12)
+    with pytest.raises(UnclassifiedPageAfterEnglish) as err:
+        english_pages([*[_EN] * 5, "", table, _FR, _FR])
+    assert err.value.page == 6
+
+
+def test_a_lone_title_match_does_not_beat_a_dominant_text_it_does_not_open() -> None:
+    body = "The Parties agree that each State shall keep a register of ships, open to the public."
+    rectification = (
+        "PROCES-VERBAL of rectification of the original of the Convention on Harbour Lanterns "
+        f"{body} {body} {body}"
+    )
+    texts = ["", *[body] * 40, *[_FR] * 12, rectification, f"{body} {body} {body}", *[_FR] * 4]
+    with pytest.raises(AmbiguousEnglishBlocks):
+        english_pages(texts, title="Convention on Harbour Lanterns")
+
+
+def test_title_scoring_stays_fast_on_a_long_facing_copy() -> None:
+    texts: list[str] = []
+    for n in range(3000):
+        texts += [f"PROTOCOL {n} ON HARBOUR LANTERNS {_EN}", _FR]
+    started = time.monotonic()
+    with pytest.raises(AmbiguousEnglishBlocks):
+        english_pages(texts, title="Protocol 7 on Harbour Lanterns")
+    assert time.monotonic() - started < 2
+
+
 def test_facing_pages_keep_the_english_and_drop_the_other_language() -> None:
-    texts = ["", _EN, _FR, _EN, _FR, "", _EN, _FR, _EN, _FR, ""]
-    assert english_pages(texts) == [1, 3, 6, 8]
+    texts = ["", _EN, _FR, _EN, _FR, _EN, _FR, _EN, _FR, ""]
+    assert english_pages(texts) == [1, 3, 5, 7]
 
 
 def test_facing_pages_keep_an_english_closing_page_after_the_last_english_page() -> None:
