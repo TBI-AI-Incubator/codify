@@ -221,8 +221,7 @@ def _choose(
     Raises too when a candidate within a few pages, or an annex next after, may continue it.
     """
     texts_of = [c for c in candidates if sum(_chars(texts[i]) for i in c) >= _MIN_TEXT_CHARS]
-    candidates = texts_of or candidates
-    pick = _pick(candidates, texts, labels, title)
+    pick = _pick(texts_of or candidates, texts, labels, title)
     later = [c for c in candidates if c[0] > pick[-1]]
     near = [c for c in candidates if c is not pick and _gap(c, pick) < _MIN_GAP]
     if later and _ANNEX.match(texts[later[0][0]]) and later[0] not in near:
@@ -307,7 +306,8 @@ def _closing_stop(texts: Sequence[str], labels: Sequence[Label], stop: int) -> i
     keep = stop
     while keep < end and _english_only(texts[keep]):
         keep += 1
-    closings = [i for i in range(stop, end) if _CLOSING.search(texts[i])]
+    foreign = next((i for i in range(stop, end) if _evidence(texts[i])[1]), end)
+    closings = [i for i in range(stop, foreign) if _CLOSING.search(texts[i])]
     keep = max(keep, closings[-1] + 1) if closings else keep
     unclassified = [i for i in text_pages if i >= keep]
     if unclassified:

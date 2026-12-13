@@ -102,9 +102,10 @@ def test_blank_pages_before_the_text_are_not_claimed() -> None:
     assert english_pages([_FR, "", "", _EN, _EN, "", _ES]) == [3, 4]
 
 
-def test_a_stray_certificate_page_is_ignored_beside_a_dominant_block() -> None:
-    texts = [_EN] * 6 + [_FR] * 4 + ["I certify that this is a true copy. " + _EN]
+def test_a_certificate_and_a_distant_stray_page_are_ignored_beside_a_dominant_block() -> None:
+    texts = [_EN] * 6 + [_FR] * 4 + ["I hereby certify that this is a true copy. " + _EN]
     assert english_pages(texts) == list(range(6))
+    assert english_pages([_EN] * 6 + [_FR] * 12 + [_EN]) == list(range(6))
 
 
 def test_no_english_raises_and_counts_pages_without_text() -> None:
@@ -145,6 +146,7 @@ def test_a_short_closing_page_stays_but_a_heading_in_no_known_language_does_not(
     assert english_pages([_EN, _EN, "", "TITRE EN FRANCAIS", "", _FR]) == [0, 1]
     assert english_pages([_EN, _EN, "IN WITNESS WHEREOF", _FR]) == [0, 1, 2]
     assert english_pages([_EN, _EN, "C.N.12.1990 (Annex)", _FR]) == [0, 1]
+    assert english_pages([_EN, _EN, "PROTOCOLE DE LA", "IN WITNESS WHEREOF", _FR]) == [0, 1]
 
 
 def test_facing_pages_keep_the_english_and_drop_the_other_language() -> None:
@@ -189,6 +191,11 @@ def test_an_annex_after_the_chosen_text_raises_rather_than_being_dropped() -> No
     texts = [*[_EN] * 10, *[_FR] * 12, f"ANNEX I {_EN}", _EN, _EN]
     with pytest.raises(AmbiguousEnglishBlocks):
         english_pages(texts)
+
+
+def test_a_short_english_page_near_the_choice_raises() -> None:
+    with pytest.raises(AmbiguousEnglishBlocks):
+        english_pages([*[_EN] * 6, _FR, _FR, f"ANNEX {_EN}", _FR])
 
 
 def test_a_cut_mostly_without_text_is_not_trusted() -> None:
