@@ -171,6 +171,17 @@ def test_two_pages_without_text_inside_the_english_are_not_trusted() -> None:
         english_pages([_EN, "", "", _EN, _FR])
 
 
+def test_a_garbled_scan_after_the_text_stays_out_despite_stray_english_words() -> None:
+    scan = " ".join(["HacToaiunH npOTOKOji CTaTbH KoHBeHuHH"] * 6) + " the of"
+    assert english_pages([_EN, _EN, _EN, scan, _FR]) == [0, 1, 2]
+
+
+def test_facing_pages_keep_pages_inside_an_english_run_for_the_blank_page_check() -> None:
+    with pytest.raises(UnconfirmedEnglishPages):
+        english_pages([_EN, _FR, _EN, "", "", _EN, _FR, _EN, _FR])
+    assert english_pages([_EN, _FR, _EN, "", _EN, _FR, _EN, _FR]) == [0, 2, 3, 4, 6]
+
+
 def test_facing_pages_keep_the_english_and_drop_the_other_language() -> None:
     texts = ["", _EN, _FR, _EN, _FR, "", _EN, _FR, _EN, _FR, ""]
     assert english_pages(texts) == [1, 3, 6, 8]

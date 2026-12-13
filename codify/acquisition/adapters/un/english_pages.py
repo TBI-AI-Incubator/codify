@@ -135,6 +135,13 @@ def _garbled(text: str) -> bool:
     return bool(long) and sum(bool(_GARBLED.search(w)) for w in long) >= _GARBLED_SHARE * len(long)
 
 
+def _other_script(text: str) -> bool:
+    """Mostly another script, or another script read as garbled Latin."""
+    letters = [c for c in text if c.isalpha()]
+    latin = sum(1 for c in letters if _LATIN.match(c))
+    return bool(letters) and latin < len(letters) / 2 or _garbled(text)
+
+
 def classify(text: str) -> Label:
     """`en`, `other`, `mixed` (running text in both), `unknown` text, or `filler` (little or none).
 
@@ -145,10 +152,7 @@ def classify(text: str) -> Label:
     sheet = _BOILERPLATE.search(text[:_BOILERPLATE_LEAD])
     if _COVER_LETTER.search(text) or (sheet and _chars(text) < _BOILERPLATE_CHARS):
         return "other"
-    letters = [c for c in text if c.isalpha()]
-    if letters and sum(1 for c in letters if _LATIN.match(c)) < len(letters) / 2:
-        return "other"
-    if _garbled(text):
+    if _other_script(text):
         return "other"
     en, other, words = _evidence(text)
     if en + other >= _MIN_EVIDENCE:
@@ -372,7 +376,7 @@ def _accents(text: str) -> tuple[int, int, int]:
 def _english_only(text: str) -> bool:
     """Some English and nothing else, allowing accented names no more often than English."""
     en, accented, other = _accents(text)
-    return en > 0 and other == 0 and accented <= en
+    return en > 0 and other == 0 and accented <= en and not _other_script(text)
 
 
 def _names_after(text: str) -> bool:
@@ -447,7 +451,7 @@ def english_pages(page_texts: Sequence[str], *, title: str = "") -> list[int]:
         single = sum(sum(labels[i] == "en" for i in run) == 1 for run in group)
         # Mostly single English pages: short instruments in a row print two or more each.
         if len(group) >= _MIN_FACING_RUNS and 3 * single >= 2 * len(group):
-            en_pages = [i for run in group for i in run if labels[i] == "en"]
+            en_pages = [i for run in group for i in run]
             for part in _split(en_pages, page_texts, labels, title, strict=True):
                 facing.append(part)
                 candidates.append(part)
