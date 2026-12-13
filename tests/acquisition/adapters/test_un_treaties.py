@@ -55,6 +55,10 @@ _ES = (
 )
 _RU = "Государства участники настоящей Конвенции договорились о следующем порядке"
 _LIST = "Done at Lantern Town. Signed: A. Smith."
+_BILINGUAL_CLAUSES = (
+    "The Parties shall maintain the register of lanterns in the harbour and publish it yearly. "
+    "Les Parties tiennent le registre des lanternes dans le port de la ville et le publient."
+)
 
 
 def make_pdf(pages: list[str]) -> bytes:
@@ -252,8 +256,13 @@ def test_numbered_instruments_in_one_english_run_are_not_published_as_one() -> N
 
 
 def test_a_folio_number_before_a_running_heading_does_not_split_facing_pages() -> None:
-    texts = [x for n in (1, 2, 3) for x in (f"{n}\nCONVENTION ON HARBOUR LANTERNS {_EN}", _FR)]
-    assert english_pages(texts, title="Convention on Harbour Lanterns") == [0, 2, 4]
+    for folio in ("{n}\n", "- {n} - "):
+        texts = [
+            x
+            for n in (1, 2, 3)
+            for x in (f"{folio.format(n=n)}CONVENTION ON HARBOUR LANTERNS {_EN}", _FR)
+        ]
+        assert english_pages(texts, title="Convention on Harbour Lanterns") == [0, 2, 4]
 
 
 _TABLE = " ".join(["Item 14 Lot 9 Block"] * 12)
@@ -324,6 +333,7 @@ _TRUTH = {
         " ".join([_EN, _FR, _EN, _FR]),
         f"IN WITNESS WHEREOF the Parties. {_FR} {_FR}",
         "The Parties shall maintain the register. Les Parties tiennent le registre.",
+        _BILINGUAL_CLAUSES,
     ],
     "blank": [""],
 }
@@ -410,10 +420,34 @@ def test_a_short_foreign_heading_inside_the_english_raises(heading: str) -> None
         english_pages([*[_EN] * 3, heading, *[_EN] * 3, _FR])
 
 
-def test_a_short_bilingual_page_inside_the_english_raises() -> None:
-    bilingual = "The Parties shall maintain the register. Les Parties tiennent le registre."
+@pytest.mark.parametrize(
+    "bilingual",
+    [
+        "The Parties shall maintain the register. Les Parties tiennent le registre.",
+        _BILINGUAL_CLAUSES,
+    ],
+)
+def test_a_bilingual_page_with_little_english_inside_the_english_raises(bilingual: str) -> None:
     with pytest.raises(MixedLanguagePages):
         english_pages([_EN, bilingual, _EN, _FR])
+
+
+def test_a_bilingual_clause_page_before_the_english_raises() -> None:
+    with pytest.raises(UnclassifiedPageBeforeEnglish):
+        english_pages([_BILINGUAL_CLAUSES, _EN, _EN, _FR])
+
+
+def test_a_multilingual_title_page_before_the_english_is_left_out() -> None:
+    title_page = (
+        "CONVENTION ON THE LIGHTING OF LANTERNS OF THE HARBOUR CONVENTION CONCERNANT LA "
+        "LUMIERE DE LANTERNES DE PORT CONVENCION SOBRE LA LUZ DE FAROLES DE PUERTO MARITIMO"
+    )
+    assert english_pages([title_page, _EN, _EN, _FR]) == [1, 2]
+
+
+def test_garbled_ocr_with_a_stray_foreign_word_stays_inside_the_english() -> None:
+    ocr = " ".join(["(3-d~tby1 l.l-di- the of 4-bu~ene) de"] * 8)
+    assert english_pages([_EN, _EN, ocr, _EN, _EN, _FR]) == [0, 1, 2, 3, 4]
 
 
 def test_a_decimal_schedule_beside_facing_pages_raises_rather_than_being_dropped() -> None:
@@ -421,15 +455,12 @@ def test_a_decimal_schedule_beside_facing_pages_raises_rather_than_being_dropped
         english_pages([*[_EN, _FR] * 5, "Schedule 1 " + "0.1 " * 60, _FR])
 
 
-def test_certified_true_copy_above_the_heading_is_not_a_depositary_sheet() -> None:
-    first = f"CERTIFIED TRUE COPY INTERNATIONAL CONVENTION ON HARBOUR LANTERNS {_EN}"
-    texts = [_FR, first, _EN, _EN, _EN, _FR]
-    assert english_pages(texts, title="International Convention on Harbour Lanterns") == [
-        1,
-        2,
-        3,
-        4,
-    ]
+@pytest.mark.parametrize(
+    "title", ["International Convention on Harbour Lanterns", "Treaty on Harbour Lanterns"]
+)
+def test_certified_true_copy_above_the_title_is_not_a_depositary_sheet(title: str) -> None:
+    texts = [_FR, f"CERTIFIED TRUE COPY {title.upper()} {_EN}", _EN, _EN, _EN, _FR]
+    assert english_pages(texts, title=title) == [1, 2, 3, 4]
 
 
 def test_a_one_page_block_opening_with_the_title_beside_a_longer_one_raises() -> None:

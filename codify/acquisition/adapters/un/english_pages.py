@@ -58,6 +58,8 @@ _ROMAN = re.compile(r"[IVXLC]+")
 _FURNITURE_WORD = re.compile(r"[^\W\d_]{3,}")
 _LEADER = re.compile(r"[._\-…]{3,}")
 _NUMERIC_MARK = re.compile(r"(?<=\d)[.,]|[.,](?=\d)")
+_PLAIN_WORD = re.compile(r"[^\W\d_]+[.,;:]?")
+_PROSE = 0.6
 _REFERENCE = re.compile(r"\W*C\.\s?N\.\s?\d")
 _LANGUAGE_LABEL = re.compile(
     r"\b(arabic|chinese|french|russian|spanish)\W+authentic\W+text\b|texte\W+authentique", re.I
@@ -193,7 +195,7 @@ def _other_script(text: str) -> bool:
 def _sheet(text: str) -> bool:
     """A depositary's file note, certificate, notification or cover letter."""
     lead = _BOILERPLATE.search(text[:_BOILERPLATE_LEAD]) or (
-        _CERTIFIED.match(text) and _heading(text) is None
+        _CERTIFIED.match(text) and not _titled(text)
     )
     return bool(_COVER_LETTER.search(text) or (lead and _chars(text) < _BOILERPLATE_CHARS))
 
@@ -467,7 +469,12 @@ def _settle_edges(
             # An English closing formula beside another language is the treaty's own end.
             bilingual = bool(english) and not _sheet(texts[i])
             closing = bool(_CLOSING.search(texts[i])) and not _sheet(texts[i])
-            if _strongly_other(texts[i]) and not (english_side and bilingual) and not closing:
+            if (
+                _strongly_other(texts[i])
+                and not (english_side and bilingual)
+                and not closing
+                and not (_bilingual_prose(texts[i], labels[i]) and _running(texts[i]))
+            ):
                 foreign += 1
             elif (
                 labels[i] != "en"
@@ -510,11 +517,18 @@ def _past_letterhead(text: str) -> list[str]:
             k
             for k, w in enumerate(words)
             if w.strip("().,:;").lower() not in _LETTERHEAD_WORDS
+            and any(c.isalpha() for c in w)
             and not any(c.isdigit() for c in w)
         ),
         len(words),
     )
     return words[k:]
+
+
+def _titled(text: str) -> bool:
+    """Capitals right after the letterhead, as a title opens."""
+    words = _HEADING_TOKEN.findall(" ".join(_past_letterhead(text)))[:2]
+    return len(words) == 2 and all(w.isupper() for w in words)
 
 
 def _number(heading: str) -> str | None:
@@ -649,6 +663,28 @@ def _mixed_beside(texts: Sequence[str], labels: Sequence[Label], pages: list[int
     return sorted(found)
 
 
+def _bilingual_prose(text: str, label: Label) -> bool:
+    """Foreign stopwords in clean prose on a page read as neither language; garbled OCR is
+    not prose.
+    """
+    words = text.split()
+    prose = sum(bool(_PLAIN_WORD.fullmatch(w)) for w in words) >= _PROSE * len(words)
+    return label == "unknown" and bool(_stops(text)) and prose
+
+
+def _running(text: str) -> bool:
+    """Mostly lower-case words, as running text is and a title page is not."""
+    words = text.split()
+    return 2 * sum(w[:1].islower() for w in words) > len(words)
+
+
+def _foreign_inside(text: str, label: Label) -> bool:
+    """A kept page not read as English that shows another language."""
+    if label == "filler":
+        return bool(_stops(text)) or _strongly_other(text)
+    return _bilingual_prose(text, label)
+
+
 def english_pages(page_texts: Sequence[str], *, title: str = "") -> list[int]:
     """Zero-based indices of the treaty's English pages; facing pages lose the other language.
 
@@ -682,12 +718,7 @@ def english_pages(page_texts: Sequence[str], *, title: str = "") -> list[int]:
         pages = list(range(pages[0], _closing_stop(page_texts, labels, pages[-1] + 1)))
     pages = _settle_edges(page_texts, labels, pages, is_facing)
     mixed = _mixed_beside(page_texts, labels, pages)
-    # A short page kept beside English is trusted only while it shows no other language.
-    mixed += [
-        i
-        for i in pages
-        if labels[i] == "filler" and (_stops(page_texts[i]) or _strongly_other(page_texts[i]))
-    ]
+    mixed += [i for i in pages if _foreign_inside(page_texts[i], labels[i])]
     if mixed:
         raise MixedLanguagePages(sorted(set(mixed)))
     english = sum(labels[i] == "en" for i in pages)
