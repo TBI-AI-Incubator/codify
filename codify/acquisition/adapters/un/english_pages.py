@@ -226,6 +226,9 @@ def _choose(
     Raises too when a candidate within a few pages, or an annex next after, may continue it.
     """
     texts_of = [c for c in candidates if sum(_chars(texts[i]) for i in c) >= _MIN_TEXT_CHARS]
+    if texts_of and not _named(texts_of, texts, title) and _named(candidates, texts, title):
+        # Only a short block carries the title: a brief instrument, or its title page.
+        raise AmbiguousEnglishBlocks(candidates)
     pick = _pick(texts_of or candidates, texts, labels, title)
     later = [c for c in candidates if c[0] > pick[-1]]
     near = [c for c in candidates if c is not pick and _gap(c, pick) < _MIN_GAP]
@@ -244,14 +247,24 @@ def _gap(a: list[int], b: list[int]) -> int:
     return a[0] - b[-1] - 1 if a[0] > b[-1] else b[0] - a[-1] - 1
 
 
+def _title_scores(
+    candidates: list[list[int]], texts: Sequence[str], title: str
+) -> list[tuple[float, float]]:
+    words = list(dict.fromkeys(_stems(_MARKUP.sub(" ", title))))
+    return [_title_match(words, texts, c[0]) for c in candidates]
+
+
+def _named(candidates: list[list[int]], texts: Sequence[str], title: str) -> bool:
+    return any(near >= _TITLE_MATCH for near, _ in _title_scores(candidates, texts, title))
+
+
 def _pick(
     candidates: list[list[int]], texts: Sequence[str], labels: Sequence[Label], title: str
 ) -> list[int]:
     if len(candidates) == 1:
         return candidates[0]
     size = [sum(labels[i] == "en" for i in c) for c in candidates]
-    words = list(dict.fromkeys(_stems(_MARKUP.sub(" ", title))))
-    scores = [_title_match(words, texts, c[0]) for c in candidates]
+    scores = _title_scores(candidates, texts, title)
     named = [i for i, (near, _) in enumerate(scores) if near >= _TITLE_MATCH]
     main = size.index(max(size))
     dominant = all(j == main or size[main] >= DOMINANCE * s for j, s in enumerate(size))

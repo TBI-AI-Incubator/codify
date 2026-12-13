@@ -198,6 +198,13 @@ def test_the_title_picks_one_instrument_from_a_copy_holding_several() -> None:
         english_pages(texts, title="Agreement on Bridges")
 
 
+def test_a_brief_instrument_named_by_the_title_is_not_passed_over() -> None:
+    protocol = "PROTOCOL ON LANTERN OIL The Parties shall keep the oil in the store of the harbour."
+    texts = [*[_EN] * 9, *[_FR] * 12, protocol, *[_FR] * 12]
+    with pytest.raises(AmbiguousEnglishBlocks):
+        english_pages(texts, title="Protocol on Lantern Oil")
+
+
 def test_an_annex_after_the_chosen_text_raises_rather_than_being_dropped() -> None:
     texts = [*[_EN] * 10, *[_FR] * 12, f"ANNEX I {_EN}", _EN, _EN]
     with pytest.raises(AmbiguousEnglishBlocks):
