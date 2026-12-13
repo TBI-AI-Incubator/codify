@@ -1207,9 +1207,11 @@ def scan_anchors_with_ambiguity(
                 )
             )
             continue
-        # A heading reads "PART II, FINAL CLAUSES"; only a provision number opens a citation run.
-        if _kind_from_match(match) not in CONTAINER_KINDS | {"schedule"} and _opens_citation_run(
-            text, match.end(), country
+        # A heading reads "PART II, FINAL CLAUSES": punctuation after a container's number
+        # does not open a citation run, though a word ("Part XI of this") still does.
+        if _opens_citation_run(text, match.end(), country) and not (
+            _kind_from_match(match) in CONTAINER_KINDS | {"schedule"}
+            and text[match.end() : match.end() + 8].lstrip(" \t")[:1] in (",", ";")
         ):
             spans.append(
                 AmbiguitySpan(

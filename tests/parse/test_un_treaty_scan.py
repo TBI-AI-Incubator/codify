@@ -142,3 +142,36 @@ def test_repair_spans_follow_the_structurer_scan() -> None:
     start, end = spans["art_1"]
     assert "Article 2" not in text[start:end]
     assert text[slice(*spans["art_2"])].lstrip().startswith("<u>Article 2")
+
+
+def test_a_part_named_in_prose_is_not_a_heading() -> None:
+    text = _TREATY.replace(
+        "The meeting of the Parties shall consider",
+        "Part XI of this Agreement applies to the meeting, which shall consider",
+    )
+    anchors = scan_anchors(
+        unwrap_heading_markup(normalise_rtl_extract(text)),
+        cached_regex("un", "treaty"),
+        country="un",
+        doctype="treaty",
+    )
+    assert not [a for a in anchors if a.kind == "part"]
+
+
+def test_repair_spans_start_where_the_raw_heading_does() -> None:
+    from codify.repair.grounding import eid_to_span
+
+    text = "*Article 1*\n\nFirst body.\n\n<u>Article 2</u>\n\nSecond body.\n"
+    spans = eid_to_span(text, country="un", doctype="treaty")
+    assert spans["art_1"][0] == 0
+    assert text[spans["art_2"][0] :].lstrip().startswith("<u>Article 2</u>")
+    assert "Article 2" not in text[slice(*spans["art_1"])]
+
+
+def test_quality_scans_read_heading_markup_for_the_un() -> None:
+    from codify.jurisdictions import load_config
+    from codify.quality.corpus_scan import scan_text
+
+    text = "Article 1\n\nThe Parties agree.\n\n<u>Article 2</u>\n\nThey cooperate.\n"
+    scan = scan_text(text, config=load_config("un"), country="un", doctype="treaty")
+    assert scan.anchors == 2

@@ -8,6 +8,8 @@ Synthetic jurisdiction throughout.
 
 from __future__ import annotations
 
+import unicodedata
+
 import pytest
 
 from codify.pipeline.enrich import structure as structure_mod
@@ -302,6 +304,22 @@ async def test_soft_wrapped_hyphenation_copied_in_is_not_loss(
     _armed(monkeypatch)
     wrapped = "The parties shall take all appropriate inter-\nnational measures without delay."
     text = f"Article 1.\n\n{wrapped}\n\nArticle 2.\n\n{_para('b')}\n"
+    await structure_mod.text_to_bluebell_scaffolded(
+        text, client=_NoBodies(), country=COUNTRY, doctype=DOCTYPE
+    )
+
+
+def test_unicode_forms_compare_alike() -> None:
+    composed = "Les Parties décident de coopérer pleinement afin de réaliser les objectifs."
+    decomposed = unicodedata.normalize("NFD", composed).replace("fi", "\ufb01")
+    assert missing_share(decomposed, composed) == 0
+
+
+@pytest.mark.asyncio
+async def test_escaped_literals_copied_in_are_not_loss(monkeypatch: pytest.MonkeyPatch) -> None:
+    _armed(monkeypatch)
+    rows = "\n".join(f"| field_{i} | harbour_code_{i} | lantern_value_{i} |" for i in range(8))
+    text = _document(1).replace("Article 2.", f"| a | b | c |\n|---|---|---|\n{rows}\n\nArticle 2.")
     await structure_mod.text_to_bluebell_scaffolded(
         text, client=_NoBodies(), country=COUNTRY, doctype=DOCTYPE
     )

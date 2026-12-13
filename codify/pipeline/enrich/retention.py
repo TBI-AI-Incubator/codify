@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections import Counter
 
 # Scripts written without spaces count a character as a word.
@@ -24,10 +25,12 @@ def missing_share(source: str, output: str) -> float:
     """Share of the source's prose words that no five-word run of the output covers.
 
     Each output run covers one source occurrence, so a repeated paragraph needs repeating.
-    Hyphens between words are dropped on both sides, wrapped or not.
+    Both sides are compared in NFKC form, with hyphens between words dropped.
     Paragraphs shorter than one run are markers and headings, and are not counted.
     """
-    source, output = (_HYPHEN_RE.sub(r"\1\2", t) for t in (source, output))
+    source, output = (
+        _HYPHEN_RE.sub(r"\1\2", unicodedata.normalize("NFKC", t)) for t in (source, output)
+    )
     have = Counter(_runs(_WORD_RE.findall(output.lower())))
     total = missing = 0
     for paragraph in _PARAGRAPH_RE.split(source):

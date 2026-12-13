@@ -157,6 +157,7 @@ codify.pipeline.enrich.scripts.arabic:abjad_letter_class
 codify.pipeline.enrich.scripts:ScriptPack
 codify.pipeline.enrich.scripts:resolve_pack
 codify.pipeline.enrich.structure:ScanTrace
+codify.pipeline.enrich.structure:normalise_for_scan
 codify.pipeline.enrich.structure:normalise_rtl_extract
 codify.pipeline.enrich.structure:text_to_bluebell_scaffolded
 codify.pipeline.enrich.structured_meta:inject_passive_mods
