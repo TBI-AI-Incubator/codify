@@ -138,7 +138,10 @@ def file_index(paths: list[str]) -> dict[Key, dict[str, str]]:
             continue
         parts = m.groupdict().get("parts") or ""
         key = (m["session"], m["num"], f"{parts[0]}-{parts[1]}" if len(parts) == 2 else parts)
-        out.setdefault(key, {})[language] = path
+        held = out.setdefault(key, {})
+        # A loose file wins over an archived copy of the same edition.
+        if ".zip/" not in path or language not in held:
+            held[language] = path
     return out
 
 
@@ -164,8 +167,9 @@ def archive_member(archive: bytes, name: str) -> bytes:
         info = next((i for i in zf.infolist() if i.filename == name and _readable(i)), None)
         if info is None:
             raise UnResolutionMissing(f"the archive holds no readable {name}")
-        # zipfile stops at the declared size, which `_readable` bounds; a longer stream fails.
-        return zf.read(info)
+        # Small reads inflate no further than the declared size; a longer stream fails its CRC.
+        with zf.open(info) as f:
+            return b"".join(iter(lambda: f.read(64 * 1024), b""))
 
 
 def _parted(text: str) -> dict[str, str]:
@@ -472,10 +476,10 @@ class UnGaResolutionsAcquirer(BaseAcquirer):
                 files.get((session, num, "")) if "-" in (m["parts"] or "-") else None
             )
             parts = m["parts"] or ""
-            if not found and not parts and (session, num) in ranged:
+            if not parts and (session, num) in ranged:
                 # A record may omit the parts its file's name carries.
                 parts = ranged[(session, num)]
-                found = files[(session, num, parts)]
+                found = {**(found or {}), **files[(session, num, parts)]}
             archived = [p for p in (found or {}).values() if ".zip/" in p]
             if found and not parts and archived:
                 # Or the parts an archived file, already in hand, holds.

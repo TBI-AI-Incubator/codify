@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import tracemalloc
 import zipfile
 from collections.abc import Callable
 from urllib.parse import quote
@@ -658,3 +659,42 @@ async def test_the_link_map_leaves_out_a_record_discovery_skips() -> None:
     akn4un._WORKS.clear()
     await _acquirer().fetch(refs[0])
     assert "A/RES/86/41" not in akn4un._WORKS[COMMIT]
+
+
+def test_archive_member_decompresses_no_further_than_the_bound(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("English/86_12.xml", b"<a/>" + b" " * (64 * 1024 * 1024))
+    # The member declares one byte; its payload inflates to 64 MiB.
+    understated = bytearray(buffer.getvalue())
+    for signature, offset in ((b"PK\x03\x04", 22), (b"PK\x01\x02", 24)):
+        at = understated.index(signature) + offset
+        understated[at : at + 4] = (1).to_bytes(4, "little")
+    tracemalloc.start()
+    try:
+        with pytest.raises(zipfile.BadZipFile):
+            archive_member(bytes(understated), "English/86_12.xml")
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert peak < 8 * 1024 * 1024
+
+
+def test_file_index_prefers_a_loose_file_to_an_archived_copy() -> None:
+    loose = "86session/English/86_12_E.xml"
+    archived = f"{_ARCHIVE}/English/86_12.xml"
+    assert file_index([loose, archived])[("86", "12", "")] == {"eng": loose}
+    assert file_index([archived, loose])[("86", "12", "")] == {"eng": loose}
+
+
+async def test_a_range_named_file_joins_an_unlettered_file_in_another_language() -> None:
+    files = {
+        **_ARCHIVED,
+        _ARCHIVE: _zip({"English/86_40A-B_E.xml": COLLECTION}),
+        "86session/French/86_40_F.xml": COLLECTION,
+    }
+    refs = [ref async for ref in _acquirer(_serving(files)).discover(DiscoveryQuery())]
+    parts = [(r.number, r.languages) for r in refs if r.number.startswith("86-40")]
+    assert parts == [("86-40a", ["eng", "fra"]), ("86-40b", ["eng", "fra"])]
