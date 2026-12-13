@@ -97,7 +97,7 @@ def _html_text(text: str) -> str:
             for cell in cells:
                 spans = {k: v for k in ("colspan", "rowspan") if (v := cell.get(k, "")).isdigit()}
                 words = " ".join(cell.text_content().split())
-                etree.SubElement(etree.SubElement(row, cell.tag, spans), "p").text = escape(words)
+                etree.SubElement(etree.SubElement(row, cell.tag, spans), "p").text = words
         if len(grid):
             # A caption, or text stray outside the cells, reads after the table: before it,
             # `from_printed` would take it for the heading of the unit above.
