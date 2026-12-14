@@ -203,6 +203,7 @@ def _split_num(chars: str) -> str:
 def _num_pattern_with(
     ordinals: Mapping[str, int],
     *,
+    complete_wrapped_ordinals: bool = False,
     digit_glyphs: bool = False,
     split_numbers: bool = False,
     slash_letter: bool = False,
@@ -232,6 +233,13 @@ def _num_pattern_with(
     alts = "|".join(
         re.sub(r"\\ ", r"\\s+", re.escape(f)) for f in sorted(forms, key=lambda f: (-len(f), f))
     )
+    if complete_wrapped_ordinals:
+        # A wrapped number must finish a heading. Otherwise the first word
+        # of the next sentence ("ten days") could turn article 2 into 12.
+        # Keep ordinary inline headings on a single line, longest first.
+        inline = alts.replace(r"\s+", r"[^\S\r\n]+")
+        end = r"(?=[^\S\r\n]*(?:مكرر(?:ة)?\b[^\S\r\n]*)?(?:[:.،؛)\]–—-]|\r?\n|\Z))"
+        alts = rf"(?:{alts}){end}|{inline}"
     # Scoped case-sensitivity: the coverage denominator compiles with (?i),
     # and a case-blind ordinal counts the prose the scanner refuses, which
     # reads back as lost coverage.
@@ -561,6 +569,7 @@ def _marker_num_pattern(config: JurisdictionConfig | None) -> str:
     numbering = config.numbering if config else None
     pattern = _num_pattern_with(
         structuring.heading_ordinals() if structuring else {},
+        complete_wrapped_ordinals=bool(structuring and structuring.arabic_feminine_ordinals),
         digit_glyphs="digit_glyph" in tolerances,
         split_numbers="split_number" in tolerances,
         slash_letter=numbering is not None and numbering.insertion_style == "slash_alpha",
@@ -576,7 +585,7 @@ def _marker_num_pattern(config: JurisdictionConfig | None) -> str:
         )
         pattern += (
             r"(?!(?<=[ء-ي])\s+بعد\s+ال[ء-ي]*م(?:ائة|ئة))"
-            rf"(?!(?:{units})\s+(?:عشرة?|وال(?:عشر|ثلاث|أربع|خمس|ست|سبع|ثمان|تسع)(?:ون|ين))\b)"
+            rf"(?!(?:{units})[^\S\r\n]+(?:عشرة?|وال(?:عشر|ثلاث|أربع|خمس|ست|سبع|ثمان|تسع)(?:ون|ين))\b)"
         )
     return pattern
 

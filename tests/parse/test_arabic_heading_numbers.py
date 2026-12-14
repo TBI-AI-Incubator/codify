@@ -109,6 +109,19 @@ def test_unsupported_hundreds_do_not_fall_back_to_a_teen_or_its_units() -> None:
     assert not scan_anchors(text, cached_regex("sa", "act"), country="sa", doctype="act")
 
 
+def test_first_body_word_cannot_extend_a_heading_across_lines() -> None:
+    text = "المادة الثانية\nعشرة أيام هي مدة الاعتراض.\nالمادة الثالثة\nوالعشرون يوماً للرد."
+    anchors = scan_anchors(text, cached_regex("sa", "act"), country="sa", doctype="act")
+    assert [a.akn_eid for a in anchors] == ["art_2", "art_3"]
+    assert all("أيام" not in a.matched_text and "عشرة" not in a.matched_text for a in anchors)
+
+
+def test_completed_teen_may_wrap_onto_a_heading_line() -> None:
+    text = "المادة الثانية\nعشرة:\nيطبق الحكم.\nالمادة الثالثة\nعشرة\nينشر القرار."
+    anchors = scan_anchors(text, cached_regex("sa", "act"), country="sa", doctype="act")
+    assert [a.akn_eid for a in anchors] == ["art_12", "art_13"]
+
+
 def test_number_words_in_prose_after_complete_tens_and_hundreds() -> None:
     text = "المادة العشرون\nعشرة أيام هي مدة الاعتراض.\nالمادة المائتان\nعشرة أيام للتنفيذ."
     anchors = scan_anchors(text, cached_regex("sa", "act"), country="sa", doctype="act")
