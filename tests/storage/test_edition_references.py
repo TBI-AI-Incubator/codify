@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from codify.akn import Document, Paragraph
 from codify.storage.corpora import DEFAULT_CORPUS_ID, _create_corpus
-from codify.storage.models import CrossReference, Provision
+from codify.storage.models import CrossReference, Law, Provision, RegistryWork, Version
 from codify.storage.repository import save_document
 from codify.storage.resolve_refs import RESOLVER_VERSION, resolve_references_for_version
 from codify.testing import postgres_url
@@ -35,6 +35,7 @@ async def _edition(
     parent: UUID | None = None,
     language: str = "eng",
     corpus: UUID = DEFAULT_CORPUS_ID,
+    xml: str = "",
 ) -> dict[str, Provision]:
     # The correction changes the expression URI but keeps the legal date.
     doc = Document(
@@ -58,6 +59,7 @@ async def _edition(
         corpus_id=corpus,
         jurisdiction_code="xa",
         law_title="Sample",
+        akn_xml=xml,
         parent_version_id=parent,
         year=2020,
     )
@@ -157,3 +159,55 @@ async def test_publisher_citation_uses_the_wording_held_on_its_date(session: Asy
     ):
         hit = await _law_version_in_force(session, cache, work, day)
         assert hit is not None and hit[1] == expected
+
+
+async def test_registry_points_to_the_local_copy_of_a_shared_work(session: AsyncSession) -> None:
+    work = f"/akn/xa/act/2020/{uuid4().hex}"
+    registered = await _edition(session, work)
+    law = (
+        await session.execute(
+            select(Law)
+            .join(Version, Law.id == Version.law_id)
+            .where(Version.id == registered["art_1"].version_id)
+        )
+    ).scalar_one()
+    key = uuid4().hex
+    session.add(
+        RegistryWork(
+            jurisdiction_id=law.jurisdiction_id,
+            external_id=key,
+            ref=key,
+            title="Shared",
+            law_id=law.id,
+        )
+    )
+    corpus = await _create_corpus(session)
+    source = (await _edition(session, f"/akn/xa/act/2020/{uuid4().hex}", corpus=corpus))["art_1"]
+    link = _link(session, source, f"/go/{key}")
+    await resolve_references_for_version(session, source.version_id)
+    assert link.target_law_id is None
+
+    local = await _edition(session, work, corpus=corpus)
+    await resolve_references_for_version(session, source.version_id)
+    expected = await session.scalar(
+        select(Version.law_id).where(Version.id == local["art_1"].version_id)
+    )
+    assert expected is not None and expected != law.id
+    assert link.target_law_id == expected
+
+
+async def test_named_fragment_uses_the_enclosing_row_of_that_edition(session: AsyncSession) -> None:
+    work = f"/akn/xa/act/2020/{uuid4().hex}"
+    xml = """<akomaNtoso xmlns="http://docs.oasis-open.org/legaldocml/ns/akn/3.0">
+        <act><body><paragraph eId="art_1"><content><p eId="detail">Text.</p></content>
+        </paragraph></body></act></akomaNtoso>"""
+    root = (await _edition(session, work, xml=xml))["art_1"]
+    child = (await _edition(session, work, "2023-01-01", parent=root.version_id, xml=xml))["art_1"]
+    historical = _link(session, child, f"{work}/eng@2020-01-01#detail")
+    current = _link(session, child, f"{work}#detail")
+    missing = _link(session, child, f"{work}/eng@2020-01-01#absent")
+    stats = await resolve_references_for_version(session, child.version_id)
+    assert historical.target_provision_id == root.id
+    assert current.target_provision_id == child.id
+    assert missing.target_provision_id is missing.target_law_id is None
+    assert stats.resolved_enclosing == 2

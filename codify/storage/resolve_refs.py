@@ -790,14 +790,16 @@ async def _registry_target(
         await session.execute(
             text_clause(
                 """
-                SELECT rw.law_id
+                SELECT target.id
                 FROM registry_works rw
                 JOIN versions v ON v.id = :version_id
                 JOIN laws l ON l.id = v.law_id
-                JOIN laws target ON target.id = rw.law_id AND target.corpus_id = v.corpus_id
+                JOIN laws registered ON registered.id = rw.law_id
+                JOIN laws target ON target.frbr_work_uri = registered.frbr_work_uri
+                    AND target.jurisdiction_id = rw.jurisdiction_id
+                    AND target.corpus_id = v.corpus_id
                 WHERE rw.jurisdiction_id = l.jurisdiction_id
                   AND rw.ref = :ref
-                  AND rw.law_id IS NOT NULL
                 LIMIT 1
                 """
             ),
@@ -906,7 +908,7 @@ async def _anchors(
         )
     ).scalar_one_or_none()
     try:
-        root = parse_xml(xml) if xml else None
+        root = await on_the_cpu_pool(parse_xml, xml) if xml else None
     except (ValueError, etree.XMLSyntaxError):
         root = None
     if root is None:
@@ -932,12 +934,45 @@ async def _anchors(
     ).all()
     cache[key] = _Anchors(
         # The same names the mapper reads, over the same parse.
-        index=element_index(root),
+        index=await on_the_cpu_pool(element_index, root),
         provisions={e: i for e, i, excluded in provisions if excluded is not True},
         sections={e: i for e, i in sections},
         placeholders={e for e, _, excluded in provisions if excluded is True},
     )
     return cache[key]
+
+
+async def _stamp_edition_unit(
+    session: AsyncSession,
+    ref: CrossReference,
+    version_id: uuid.UUID,
+    eid: str,
+    stats: ResolveStats,
+    anchors: dict[str, _Anchors | None],
+) -> None:
+    """Resolve inside one edition. A law-level fallback could reopen different text."""
+    if await _stamp_unit(session, ref, version_id, eid, stats):
+        return
+    doc = await _anchors(session, version_id, anchors)
+    if doc is None:
+        stats.missing_same_doc += 1
+        return
+    if eid not in doc.index:
+        stats.anchor_not_in_document += 1
+        return
+    near = nearest_stored_row(doc.index, eid, doc.provisions, doc.sections, doc.placeholders)
+    if near is None:
+        stats.missing_same_doc += 1
+        return
+    name, kind = near
+    if name in doc.provisions:
+        ref.target_provision_id = doc.provisions[name]
+    else:
+        ref.target_section_id = doc.sections[name]
+    if kind == "container":
+        stats.resolved_container += 1
+    else:
+        stats.resolved_enclosing += 1
 
 
 async def resolve_references_for_version(
@@ -1003,39 +1038,7 @@ async def resolve_references_for_version(
         if ref.resolution_origin is None and uri and not uri.startswith("#"):
             ref.resolution_origin = _origin_of(uri)
         if uri.startswith("#"):
-            # Same-document target the ingest-time rewrite missed.
-            pid = await _provision_in_version(session, version_id, uri[1:])
-            if pid is not None:
-                ref.target_provision_id = pid
-                stats.resolved_provision += 1
-                continue
-            sid = await _section_in_version(session, version_id, uri[1:])
-            if sid is not None:
-                ref.target_section_id = sid
-                stats.resolved_section += 1
-                continue
-            doc = await _anchors(session, version_id, anchors)
-            near = (
-                nearest_stored_row(
-                    doc.index, uri[1:], doc.provisions, doc.sections, doc.placeholders
-                )
-                if doc is not None
-                else None
-            )
-            if doc is not None and near is not None:
-                if near[0] in doc.provisions:
-                    ref.target_provision_id = doc.provisions[near[0]]
-                else:
-                    ref.target_section_id = doc.sections[near[0]]
-                if near[1] == "container":
-                    stats.resolved_container += 1
-                else:
-                    stats.resolved_enclosing += 1
-                continue
-            if doc is not None and uri[1:] not in doc.index:
-                stats.anchor_not_in_document += 1
-            else:
-                stats.missing_same_doc += 1
+            await _stamp_edition_unit(session, ref, version_id, uri[1:], stats, anchors)
             continue
         official = parse_official_url(uri)
         if official is not None and await _stamp_official(
@@ -1113,11 +1116,10 @@ async def resolve_references_for_version(
         if not await _law_is_named(session, cache, ref, law_id, source_text, named_work, stats):
             continue
         if eid:
-            if await _stamp_unit(session, ref, target_version_id, eid, stats):
+            if pinned or target_version_id == version_id:
+                await _stamp_edition_unit(session, ref, target_version_id, eid, stats, anchors)
                 continue
-            if pinned:
-                # A law-level fallback would silently reopen a different text.
-                stats.missing_same_doc += 1
+            if await _stamp_unit(session, ref, target_version_id, eid, stats):
                 continue
             stats.fragment_fallback += 1  # unheld unit; fall back to the law
         ref.target_law_id = law_id
