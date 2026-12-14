@@ -77,6 +77,19 @@ def test_missing_and_empty_articles_cannot_hide_in_quotes_or_annexes() -> None:
     assert report.compared == 1
 
 
+@pytest.mark.parametrize("name", ["schedule", "annex", "attachment"])
+def test_inline_annex_does_not_supply_or_duplicate_body_articles(name: str) -> None:
+    body = _article("1", "النص.")
+    appendix = _article("1", "الجدول.") + _article("2", "المبلغ.")
+    report = _audit(
+        "مادة (1)\nالنص.\nمادة (2)\nالمبلغ.",
+        body + f'<hcontainer name="{name}">{appendix}</hcontainer>',
+    )
+    assert report.compared == 1
+    assert report.missing_articles == ["2"]
+    assert not report.ambiguous
+
+
 def test_repeated_numbers_abstain_on_either_side() -> None:
     report = _audit(
         "مادة (1)\nنص ٩.\nمادة (1)\nنص ٥.\nمادة (2)\nنص ٣.",

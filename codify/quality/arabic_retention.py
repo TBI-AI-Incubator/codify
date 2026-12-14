@@ -128,6 +128,21 @@ def _article_text(el: etree._Element, *, prose_only: bool = False) -> str:
     return "".join(parts)
 
 
+def _outside_body(el: etree._Element, body: etree._Element) -> bool:
+    """Check wrappers inside the body only. The instrument itself can be a schedule."""
+    for parent in el.iterancestors():
+        if parent is body:
+            break
+        tag = local_name(parent.tag)
+        if tag in BORROWED_ANCESTORS or tag in {"attachments", "attachment", "schedule", "annex"}:
+            return True
+        if tag in {"doc", "hcontainer", "blockContainer"} and (
+            parent.get("name") or ""
+        ).strip().casefold() in {"schedule", "annex", "attachment"}:
+            return True
+    return False
+
+
 def _akn_articles(xml: str | bytes) -> dict[str, list[etree._Element]]:
     body = main_body(parse_xml(xml))
     if body is None:
@@ -139,7 +154,7 @@ def _akn_articles(xml: str | bytes) -> dict[str, list[etree._Element]]:
         raise ValueError("The AKN expression must be Arabic")
     articles: dict[str, list[etree._Element]] = defaultdict(list)
     for el in body.iter(f"{{{AKN_NS}}}article"):
-        if any(local_name(a.tag) in BORROWED_ANCESTORS for a in el.iterancestors()):
+        if _outside_body(el, body):
             continue
         num = el.find("akn:num", NS)
         if num is None:
