@@ -2714,7 +2714,12 @@ def _prefixed_dotted_re(prefixes: Sequence[str]) -> re.Pattern[str]:
         # Content on the same line, or the end of it: a heading may follow on the next line.
         # A wrapped citation ("as per" then "OC 1.7.") also ends here, so a config that
         # sets this form should declare `prose_precursors` to keep those out.
-        r"(?P<num>\d{1,3}(?:\.\d{1,3})*)\.?(?:\*\*)?(?:[^\S\n]+(?=\S)|[^\S\n]*(?=\n|$))"
+        # An extractor can also run the number straight into its heading ("OC 1.1Object and
+        # Scope", "OC 10.DATA EXCHANGE"). Accept that only when a capital and a second letter
+        # follow at once, so a digit, a symbol, a bare letter ("OC 3.1A") or a lower-case unit
+        # ("6.6kV") glued to the number still is not a marker.
+        r"(?P<num>\d{1,3}(?:\.\d{1,3})*)\.?(?:\*\*)?"
+        r"(?:[^\S\n]+(?=\S)|[^\S\n]*(?=\n|$)|(?=[A-ZÀ-ÖØ-Þ][^\W\d_]))"
     )
 
 
