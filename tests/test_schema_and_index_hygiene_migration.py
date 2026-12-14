@@ -17,7 +17,9 @@ from sqlalchemy.engine import make_url
 pytestmark = pytest.mark.integration
 
 _CORE_INI = Path(__file__).resolve().parents[1] / "alembic.ini"
-_BASE_URL = os.environ.get("POSTGRES_URL", "postgresql://codify:codify@localhost:5432/codify")
+_BASE_URL = os.environ.get(
+    "POSTGRES_URL", "postgresql://codify:codify@localhost:5432/codify"
+)
 _REVISION = "0036_schema_and_index_hygiene"
 _PREVIOUS = "0035_corpus_ownership"
 _NIL = "'00000000-0000-0000-0000-000000000000'"
@@ -37,7 +39,11 @@ WHERE n.nspname = 'public'
 
 
 def _sync(url: str) -> str:
-    return make_url(url).set(drivername="postgresql+psycopg").render_as_string(hide_password=False)
+    return (
+        make_url(url)
+        .set(drivername="postgresql+psycopg")
+        .render_as_string(hide_password=False)
+    )
 
 
 @pytest.fixture
@@ -54,7 +60,9 @@ def temp_db() -> Iterator[str]:
     with admin.connect() as conn:
         conn.execute(text(f'CREATE DATABASE "{name}"'))
     try:
-        yield (make_url(_BASE_URL).set(database=name).render_as_string(hide_password=False))
+        yield (
+            make_url(_BASE_URL).set(database=name).render_as_string(hide_password=False)
+        )
     finally:
         os.environ["POSTGRES_URL"] = _BASE_URL
         with admin.connect() as conn:
@@ -99,7 +107,7 @@ def _has_text_search(url: str) -> bool:
         "SELECT id FROM amendment_effects WHERE target_frbr_uri LIKE '/akn/uk/act/2020/1/%'",
         (
             f"SELECT id FROM versions WHERE law_id = {_NIL} "
-            "ORDER BY expression_date DESC, ingested_at DESC, id DESC LIMIT 1"
+            "ORDER BY expression_date DESC, ingested_at DESC, id ASC LIMIT 1"
         ),
         (
             f"SELECT id FROM lens_runs WHERE version_id = {_NIL} AND lens_name = 'eu_acquis' "

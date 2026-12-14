@@ -2,12 +2,16 @@
 
 Dropped column:
 - `provisions.text_search`: unread generated tsvector (~11.7 GB on the demo corpus)
-  whose GIN index was removed in `0027_query_index_hygiene`.
+  whose GIN index was removed in `0027_query_index_hygiene`. `DROP COLUMN` marks
+  the column dropped without rewriting the table; existing heap/TOAST space is
+  reclaimed as rows are rewritten or via compaction (`pg_repack` / `VACUUM FULL`).
+  Downgrade restores the stored generated column, which rewrites `provisions`
+  under `ACCESS EXCLUSIVE` (offline-only on a large corpus).
 
 Replaced with tighter composites (built before dropping the old index):
 - `provisions_akn_wid_idx (akn_wid)` -> `provisions_version_wid_idx (version_id, akn_wid)`
 - `versions_law_id_idx (law_id)`
-  -> `versions_law_date_ingested_idx (law_id, expression_date DESC, ingested_at DESC, id DESC)`
+  -> `versions_law_date_ingested_idx (law_id, expression_date DESC, ingested_at DESC, id ASC)`
 - `lens_runs_version_lens_started_idx (version_id, lens_name, started_at DESC)`
   -> `lens_runs_version_lens_started_id_idx (version_id, lens_name, started_at DESC, id DESC)`
 
@@ -46,7 +50,7 @@ _ADDED: dict[str, str] = {
         "amendment_effects (target_frbr_uri text_pattern_ops)"
     ),
     "versions_law_date_ingested_idx": (
-        "versions (law_id, expression_date DESC, ingested_at DESC, id DESC)"
+        "versions (law_id, expression_date DESC, ingested_at DESC, id ASC)"
     ),
     "lens_runs_version_lens_started_id_idx": (
         "lens_runs (version_id, lens_name, started_at DESC, id DESC)"
@@ -84,7 +88,9 @@ def _index_valid(name: str) -> bool | None:
     row = (
         op.get_bind()
         .execute(
-            sa.text("SELECT i.indisvalid FROM pg_index i WHERE i.indexrelid = to_regclass(:n)"),
+            sa.text(
+                "SELECT i.indisvalid FROM pg_index i WHERE i.indexrelid = to_regclass(:n)"
+            ),
             {"n": name},
         )
         .one_or_none()
@@ -98,28 +104,52 @@ def _build(name: str, definition: str) -> None:
     op.execute(f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {name} ON {definition}")
 
 
+def _run_concurrent(
+    to_build: dict[str, str],
+    to_drop: dict[str, str],
+) -> None:
+    # `env.py` sets a 30 s session lock_timeout, which aborts CONCURRENTLY waits
+    # behind live queries and leaves INVALID indexes. CONCURRENTLY only holds
+    # SHARE UPDATE EXCLUSIVE, so normal reads and writes do not queue.
+    with op.get_context().autocommit_block():
+        prev_timeout = op.get_bind().execute(sa.text("SHOW lock_timeout")).scalar_one()
+        op.execute("SET lock_timeout = '0'")
+        try:
+            for name, definition in to_build.items():
+                _build(name, definition)
+            for name in to_drop:
+                op.execute(f"DROP INDEX CONCURRENTLY IF EXISTS {name}")
+        finally:
+            op.get_bind().execute(
+                sa.text("SELECT set_config('lock_timeout', :t, false)"),
+                {"t": prev_timeout},
+            )
+
+
 def upgrade() -> None:
+    # Partitioned indexes cannot be dropped CONCURRENTLY in PostgreSQL. Run
+    # this in its own transaction before the autocommit block so `provisions`
+    # and `provision_embeddings` are never ACCESS EXCLUSIVE locked together
+    # (dense search locks `provision_embeddings` then `provisions`).
+    op.execute("SET LOCAL lock_timeout = '5s'")
+    op.execute(f"DROP INDEX IF EXISTS {_DROPPED_PARTITIONED}")
+    _run_concurrent(_ADDED, _DROPPED_NON_PARTITIONED)
+    # Run the irreversible column drop last in its own transaction after every
+    # CONCURRENTLY step succeeds.
     op.execute("SET LOCAL lock_timeout = '5s'")
     op.execute("ALTER TABLE provisions DROP COLUMN IF EXISTS text_search")
-    # Partitioned indexes cannot be dropped CONCURRENTLY in PostgreSQL.
-    op.execute(f"DROP INDEX IF EXISTS {_DROPPED_PARTITIONED}")
-    with op.get_context().autocommit_block():
-        for name, definition in _ADDED.items():
-            _build(name, definition)
-        for name in _DROPPED_NON_PARTITIONED:
-            op.execute(f"DROP INDEX CONCURRENTLY IF EXISTS {name}")
 
 
 def downgrade() -> None:
-    with op.get_context().autocommit_block():
-        for name, definition in _DROPPED_NON_PARTITIONED.items():
-            _build(name, definition)
-        for name in _ADDED:
-            op.execute(f"DROP INDEX CONCURRENTLY IF EXISTS {name}")
+    # Split the two non-concurrent table locks across separate transactions,
+    # mirroring upgrade(). Note: adding the stored generated column rewrites
+    # `provisions` under ACCESS EXCLUSIVE (offline-only on a large corpus).
     op.execute("SET LOCAL lock_timeout = '5s'")
     op.execute(
         f"CREATE INDEX IF NOT EXISTS {_DROPPED_PARTITIONED} ON provision_embeddings (model_id)"
     )
+    _run_concurrent(_DROPPED_NON_PARTITIONED, _ADDED)
+    op.execute("SET LOCAL lock_timeout = '5s'")
     op.execute(
         "ALTER TABLE provisions ADD COLUMN IF NOT EXISTS text_search tsvector "
         "GENERATED ALWAYS AS (to_tsvector('simple'::regconfig, text)) STORED"
