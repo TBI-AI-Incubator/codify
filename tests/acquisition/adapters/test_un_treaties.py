@@ -958,6 +958,15 @@ def test_tesseract_missing_a_language_counts_as_absent(
     assert (treaties._tesseract() == "/x/tesseract") is found
 
 
+def test_tesseract_that_will_not_answer_counts_as_absent(monkeypatch: pytest.MonkeyPatch) -> None:
+    def hang(*args: object, **kwargs: object) -> None:
+        raise subprocess.TimeoutExpired("tesseract", 120)
+
+    monkeypatch.setattr(treaties.shutil, "which", lambda _: "/x/tesseract")
+    monkeypatch.setattr(treaties.subprocess, "run", hang)
+    assert treaties._tesseract() is None
+
+
 @pytest.mark.skipif(treaties._tesseract() is None, reason="needs Tesseract and its languages")
 def test_read_scans_reads_an_image_page() -> None:
     from PIL import Image, ImageDraw, ImageFont

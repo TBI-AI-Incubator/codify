@@ -172,9 +172,12 @@ def _tesseract() -> str | None:
     binary = shutil.which("tesseract")
     if binary is None:
         return None
-    listed = subprocess.run(  # noqa: S603, fixed arguments
-        [binary, "--list-langs"], capture_output=True, text=True, timeout=_SCAN_TIMEOUT
-    ).stdout.split()
+    try:
+        listed = subprocess.run(  # noqa: S603, fixed arguments
+            [binary, "--list-langs"], capture_output=True, text=True, timeout=_SCAN_TIMEOUT
+        ).stdout.split()
+    except (OSError, subprocess.SubprocessError):
+        return None
     return binary if set(_SCAN_LANGUAGES) <= set(listed) else None
 
 
