@@ -281,3 +281,33 @@ def test_a_wrapped_citation_alone_on_its_line_is_not_a_clause_with_a_precursor_d
         "QA 6.2 Definitions. Terms in capitals have the meaning given in the glossary.\n"
     )
     assert [a.number for a in _scan(text)] == ["QA 6.1", "QA 6.2"]
+
+
+def test_a_number_run_into_its_heading_is_a_clause() -> None:
+    text = (
+        "QA 1.1Object and Scope\nThe object of this code.\n"
+        "QA 10.DATA EXCHANGE\nData shall be exchanged.\n"
+        "QB 3.4États du réseau\nLes états.\n"
+    )
+    found = _scan(text)
+    assert [a.number for a in found] == ["QA 1.1", "QA 10", "QB 3.4"]
+    assert text[found[0].char_offset :].startswith("QA 1.1Object")
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "QA 6.6kV is the declared level.",  # lower-case unit glued to the number
+        "QA 6.6654 is a quantity, not a clause number.",  # a digit run too long
+        "QA 3.1A sub-clause letter",  # a bare capital, no second letter
+        "QA 3.1(a) a bracketed limb",
+        "QA 3.1-QA 3.2 a range",
+        "QA 3.1–heading with a dash",
+        "QA 3.1état lower-case accent",
+        "QA 3.1 § symbol after a space is still a space-form marker",
+    ],
+)
+def test_a_number_glued_to_anything_but_a_word_is_not_a_glued_heading(line: str) -> None:
+    # The last case is the space form and anchors as before; the rest are not markers.
+    expected = ["QA 3.1"] if "space-form" in line else []
+    assert [a.number for a in _scan(line + "\n")] == expected
