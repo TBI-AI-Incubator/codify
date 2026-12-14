@@ -28,11 +28,14 @@ _SYSTEM = (
     "per key, keeping each fragment in its original place. Copy numbers, signs, "
     "percentages and literal tags exactly. Return plain text without commentary."
 )
+# Keep literal tags out of the script check. Inequalities such as "< 5" are prose.
+_TAG = re.compile(r"""</?[a-zA-Z!?](?:"[^"]*"|'[^']*'|[^"'<>])*>""")
 # Compare each fragment separately so even moving an amount into a link fails.
 _PROTECTED = regex.compile(
-    r"<[^>]*>|[<>]|(?:[+−-]\s*)?\d+(?:[.,/٬٫’'\u00a0\u202f]\d+)*|[%٪‰\p{Sc}]"
+    _TAG.pattern
+    + r"|(?:[+−-]\s*)?[.,٫]?\d+(?:[.,/٬٫’'\u00a0\u202f]\d+)*"
+    + r"|[\p{N}\p{Sm}\p{Sc}\p{Pd}%٪‰‱]"
 )
-_TAG = re.compile(r"<[^>]*>")
 _INVALID_XML = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
 
 
@@ -87,11 +90,12 @@ def _slots(p: etree._Element, keys: Iterator[int]) -> Iterator[_Slot]:
 def _replacement(slot: _Slot, text: str, alien: list[re.Pattern[str]]) -> str | None:
     source = slot.source
     target = _sanitise_target_text(text).strip()
+    prose = _TAG.sub("", target)
     if (
-        not any(c.isalpha() for c in _TAG.sub("", target))
+        not any(c.isalpha() for c in prose)
         or _INVALID_XML.search(target)
         or _UNTRANSLATED_MARKER in target
-        or _has_alien_letters(target, alien)
+        or _has_alien_letters(prose, alien)
         or _PROTECTED.findall(target) != _PROTECTED.findall(source)
     ):
         return None

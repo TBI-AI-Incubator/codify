@@ -132,3 +132,40 @@ async def test_missing_or_changed_amount_does_not_shift_a_neighbouring_cell() ->
         out, flags = await _translate(source, pairs)
         assert out == source.replace("المبلغ", "Amount")
         assert [f["location"] for f in flags] == ["first"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("amount", "altered"),
+    [
+        (".5%", "5%"),
+        ("٫٥٪", "٥٪"),
+        ("12½%", "12¼%"),
+        ("≤ 5", "≥ 5"),
+        ("5–8", "5 8"),
+        ("3 − 2", "3 2"),
+    ],
+)
+async def test_preserve_fractions_signs_and_ranges(amount: str, altered: str) -> None:
+    source = (
+        f'<preface xmlns="{AKN_NS}"><table><tr><td><p>الرسم {amount}</p></td></tr>'
+        "</table></preface>"
+    )
+    out, flags = await _translate(source, [(0, f"Fee {altered}")])
+    assert out == source
+    assert flags[0]["code"] == "translate_table_cell_fallback"
+    out, flags = await _translate(source, [(0, f"Fee {amount}")])
+    assert out == source.replace("الرسم", "Fee")
+    assert not flags
+
+
+@pytest.mark.asyncio
+async def test_preserved_literal_tag_attributes_are_not_prose() -> None:
+    source = _SOURCE.replace("&lt;br&gt;", '&lt;br title="رسم"&gt;')
+    good = [*_GOOD[:2], (2, 'fee 14.50%<br title="رسم">')]
+    out, flags = await _translate(source, good)
+    assert 'fee 14.50%&lt;br title="رسم"&gt;' in out
+    assert not flags
+    out, flags = await _translate(source, [*_GOOD[:2], (2, 'fee 14.50%<br title="fee">')])
+    assert out == source
+    assert flags[0]["code"] == "translate_table_cell_fallback"
