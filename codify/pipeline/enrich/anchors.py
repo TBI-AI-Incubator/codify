@@ -15,6 +15,7 @@ from typing import Literal
 import structlog
 
 from codify.akn.eid import eid_abbrev
+from codify.arabic_ordinals import feminine_number
 from codify.jurisdictions import (
     HierarchyEntry,
     JurisdictionConfig,
@@ -558,12 +559,20 @@ def _marker_num_pattern(config: JurisdictionConfig | None) -> str:
     structuring = config.structuring if config else None
     tolerances = set(structuring.marker_tolerances if structuring else ())
     numbering = config.numbering if config else None
-    return _num_pattern_with(
-        structuring.ordinal_words if structuring else {},
+    pattern = _num_pattern_with(
+        structuring.heading_ordinals() if structuring else {},
         digit_glyphs="digit_glyph" in tolerances,
         split_numbers="split_number" in tolerances,
         slash_letter=numbering is not None and numbering.insertion_style == "slash_alpha",
     )
+    if structuring and structuring.arabic_feminine_ordinals:
+        # An unsupported following hundred must not turn a long number into
+        # its units (or a compound into its first word on backtracking).
+        pattern += (
+            r"(?!(?<=[ء-ي])\s+(?:بعد\s+ال[ء-ي]*م(?:ائة|ئة)"
+            r"|وال(?:عشر|ثلاث|أربع|خمس|ست|سبع|ثمان|تسع)(?:ون|ين)\b))"
+        )
+    return pattern
 
 
 def _number_first(config: JurisdictionConfig | None) -> bool:
@@ -4514,6 +4523,8 @@ def _normalise_number(num: str | None) -> str:
         return inserted
     if (folded := ordinal_word_folds().get(re.sub(r"\s+", " ", stripped))) is not None:
         return folded
+    if (ordinal := feminine_number(stripped)) is not None:
+        return ordinal
     if len(stripped) == 1 and "ء" <= stripped <= "ي":
         rank = _ABJAD_RANK.get(stripped.translate(_ABJAD_FOLD))
         if rank is not None:

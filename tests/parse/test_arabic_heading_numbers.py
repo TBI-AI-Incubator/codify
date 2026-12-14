@@ -1,0 +1,74 @@
+"""Invented heading sequences with postposed hundreds and article insertions."""
+
+from __future__ import annotations
+
+from lxml import etree
+
+from codify.arabic_ordinals import feminine_ordinals
+from codify.jurisdictions import load_config
+from codify.pipeline.enrich.anchors import cached_regex, scan_anchors
+from codify.pipeline.enrich.bluebell import ordinal_eid_words, parse_to_akn
+
+
+def test_feminine_ordinal_series_is_opt_in() -> None:
+    words = feminine_ordinals()
+    assert set(words.values()) == set(range(1, 300))
+    assert words["الحادية والتسعون"] == 91
+    assert words["الحادية والتسعين بعد المائتين"] == 291
+    assert words["الأولى بعد المائة"] == 101
+    assert words["المئتان"] == 200
+    assert "الأولى والعشرون" not in words
+    assert "الثالثة بعد المائتين" not in cached_regex("eg", "act").pattern.replace("\\s+", " ")
+    profile = load_config("sa").structuring
+    assert profile and profile.arabic_feminine_ordinals
+
+
+def test_untargeted_parses_keep_their_existing_identifiers() -> None:
+    xml = parse_to_akn(
+        "BODY\n  ARTICLE السادسة بعد المائتين\n    يدون القرار.\n",
+        country="eg",
+        doctype="act",
+        date="2025",
+        number="1",
+        language="ara",
+    )
+    article = etree.fromstring(xml.encode()).find(".//{*}article")
+    assert article is not None
+    assert article.get("eId") != "art_206"
+
+
+def test_article_numbers_survive_repeated_words_and_insertions() -> None:
+    headings = [
+        ("الأولى", "1"),
+        ("العشرون", "20"),
+        ("الحادية والعشرون", "21"),
+        ("الحادية والعشرون مكرر", "21bis"),
+        ("المائة", "100"),
+        ("الأولى بعد المائة", "101"),
+        ("الثانية والأربعون بعد المائة", "142"),
+        ("المائتان", "200"),
+        ("الأولى بعد المائتين", "201"),
+        ("الثانية والأربعين بعد المائتين", "242"),
+        ("الثانية والأربعين بعد المائتين مكرر", "242bis"),
+    ]
+    text = "".join(f"المادة {word}:\nيسجل القرار.\n" for word, _ in headings)
+    text += "تطبق أحكام المادة الثالثة والعشرين بعد المائتين.\n"
+    text += "يختلف القرار عما تقرره المادة الستون من النظام.\n"
+    text += "المادة الثالثة والعشرون بعد الثلاثمائة:\nيعرض الطلب.\n"
+    anchors = scan_anchors(text, cached_regex("sa", "act"), country="sa", doctype="act")
+    ids = [f"art_{n}" for _, n in headings]
+    assert [a.akn_eid for a in anchors] == ids
+    xml = parse_to_akn(
+        "BODY\n" + "".join(f"  ARTICLE {a.number}\n    يسجل القرار.\n" for a in anchors),
+        country="sa",
+        doctype="act",
+        date="2025",
+        number="9",
+        language="ara",
+    )
+    articles = etree.fromstring(xml.encode()).findall(".//{*}article")
+    assert [el.get("eId") for el in articles] == ids
+    assert [el.findtext("{*}num") for el in articles] == [word for word, _ in headings]
+    # This series is local to new parses. The existing backfill constructs
+    # a database regex from the global list and cannot take this expansion.
+    assert "الثانيةوالأربعينبعدالمائتين" not in ordinal_eid_words()

@@ -9,8 +9,9 @@ from bluebell.parser import AkomaNtosoParser
 from cobalt.uri import FrbrUri
 from lxml import etree
 
+from codify.arabic_ordinals import feminine_number
 from codify.frbr import UNKNOWN_YEAR
-from codify.jurisdictions import open_structure_root
+from codify.jurisdictions import open_structure_root, try_load_config
 from codify.lang import normalise_digits
 from codify.pipeline.enrich.arabic_normalise import (
     ARABIC_JOINERS,
@@ -81,7 +82,13 @@ def parse_to_akn(
     # eId normalisation runs AFTER demotion so freshly-merged eIds stay
     # ASCII-folded; arabic_normalise runs last because its <p>-walk doesn't
     # care about structural changes upstream.
-    normalise_eid_digits(xml_element)
+    config = try_load_config(country)
+    normalise_eid_digits(
+        xml_element,
+        feminine_ordinals=bool(
+            config and config.structuring and config.structuring.arabic_feminine_ordinals
+        ),
+    )
     # The editor operates on reviewed text. A Latin prefix in an Arabic
     # table, for example, may be a code rather than a misread list marker.
     if normalise_ocr:
@@ -192,7 +199,7 @@ def _restore_unfoldable_segments(eid: str, folded: str) -> str:
     return "__".join(o if not f.isascii() else f for o, f in zip(original, out))
 
 
-def _ascii_fold_eid(eid: str) -> str:
+def _ascii_fold_eid(eid: str, *, feminine_ordinals: bool = False) -> str:
     """Fold an eId to ASCII: marker punctuation first, then non-ASCII digits, one
     marker letter, and ordinal words. Container eIds derived from ordinal-word ``<num>``
     text (``chp_الأول``) violate AKN 3.0's URL-safe naming, so each ``__``-segment's num
@@ -205,6 +212,12 @@ def _ascii_fold_eid(eid: str) -> str:
             prefix, _, num = part.partition("_")
             if not num:
                 continue
+            if feminine_ordinals:
+                # Keep the suffix for the normal bis and collision handling below.
+                match = re.fullmatch(r"(ال[^_]+?)(مكررة?.*|_.*|)", num)
+                if match and (ordinal := feminine_number(match[1])) is not None:
+                    num = ordinal + match[2]
+                    parts[i] = f"{prefix}_{num}"
             latin = _latinise_num(num)
             if latin is not None:
                 parts[i] = f"{prefix}_{latin}"
@@ -268,7 +281,7 @@ def _fold_ordinal_words(eid: str) -> str:
     return "__".join(parts)
 
 
-def normalise_eid_digits(root: etree._Element) -> None:
+def normalise_eid_digits(root: etree._Element, *, feminine_ordinals: bool = False) -> None:
     """Fold non-ASCII digits and ordinal words in eIds so cross-references resolve and eIds
     stay URL-safe. Mutates in place; ``<num>`` keeps its original script.
 
@@ -304,7 +317,7 @@ def normalise_eid_digits(root: etree._Element) -> None:
                 break
         else:
             eid_with_parent = eid
-        normalised = _ascii_fold_eid(eid_with_parent)
+        normalised = _ascii_fold_eid(eid_with_parent, feminine_ordinals=feminine_ordinals)
         if normalised == eid:
             # Unchanged: either already ASCII, or the fold could not resolve
             # it (the residual sweep below reports the latter).
