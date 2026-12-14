@@ -3856,6 +3856,12 @@
       "StructuringConfig": {
         "additionalProperties": true,
         "properties": {
+          "arabic_feminine_ordinals": {
+            "default": false,
+            "description": "Read feminine heading numbers through 299, including postposed hundreds.",
+            "title": "Arabic Feminine Ordinals",
+            "type": "boolean"
+          },
           "body_opens_with_container": {
             "default": false,
             "description": "True where the drafting standard puts every article inside a container, so an article before the first one is a citation in the opening material. Some laws cite the constitution that way in the legal-basis recital.",

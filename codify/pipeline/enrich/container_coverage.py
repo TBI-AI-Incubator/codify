@@ -226,7 +226,9 @@ def container_coverage_probe(
     first = _number_first(config)
     # Number-first, the leading token is the ordinal: a numeral or a declared word.
     words = (
-        set(config.structuring.ordinal_words) if first and config and config.structuring else set()
+        set(config.structuring.heading_ordinals())
+        if first and config and config.structuring
+        else set()
     )
     present = 0
     found = 0

@@ -15,6 +15,7 @@ from typing import Literal
 import structlog
 
 from codify.akn.eid import eid_abbrev
+from codify.arabic_ordinals import feminine_number
 from codify.jurisdictions import (
     HierarchyEntry,
     JurisdictionConfig,
@@ -202,6 +203,7 @@ def _split_num(chars: str) -> str:
 def _num_pattern_with(
     ordinals: Mapping[str, int],
     *,
+    complete_wrapped_ordinals: bool = False,
     digit_glyphs: bool = False,
     split_numbers: bool = False,
     slash_letter: bool = False,
@@ -231,6 +233,13 @@ def _num_pattern_with(
     alts = "|".join(
         re.sub(r"\\ ", r"\\s+", re.escape(f)) for f in sorted(forms, key=lambda f: (-len(f), f))
     )
+    if complete_wrapped_ordinals:
+        # A wrapped number must finish a heading. Otherwise the first word
+        # of the next sentence ("ten days") could turn article 2 into 12.
+        # Keep ordinary inline headings on a single line, longest first.
+        inline = alts.replace(r"\s+", r"[^\S\r\n]+")
+        end = rf"(?={_BIS_SUFFIX}[^\S\r\n]*(?:[:.،؛)\]–—-]|\r?\n|\Z))"
+        alts = rf"(?:{alts}){end}|{inline}"
     # Scoped case-sensitivity: the coverage denominator compiles with (?i),
     # and a case-blind ordinal counts the prose the scanner refuses, which
     # reads back as lost coverage.
@@ -558,12 +567,27 @@ def _marker_num_pattern(config: JurisdictionConfig | None) -> str:
     structuring = config.structuring if config else None
     tolerances = set(structuring.marker_tolerances if structuring else ())
     numbering = config.numbering if config else None
-    return _num_pattern_with(
-        structuring.ordinal_words if structuring else {},
+    pattern = _num_pattern_with(
+        structuring.heading_ordinals() if structuring else {},
+        complete_wrapped_ordinals=bool(structuring and structuring.arabic_feminine_ordinals),
         digit_glyphs="digit_glyph" in tolerances,
         split_numbers="split_number" in tolerances,
         slash_letter=numbering is not None and numbering.insertion_style == "slash_alpha",
     )
+    if structuring and structuring.arabic_feminine_ordinals:
+        # Both the profile and the built-in grammar can fall back to a
+        # shorter ordinal. Only a unit can start a teen or compound ten.
+        # After a completed ten, عشرة may begin the body on the next line.
+        units = "|".join(
+            rf"(?<=\b{re.escape(word)})"
+            for word, value in AR_ORDINAL_TO_INT.items()
+            if 1 <= value <= 9
+        )
+        pattern += (
+            r"(?!(?<=[ء-ي])\s+بعد\s+ال[ء-ي]*م(?:ائة|ئة))"
+            rf"(?!(?:{units})[^\S\r\n]+(?:عشرة?|وال(?:عشر|ثلاث|أربع|خمس|ست|سبع|ثمان|تسع)(?:ون|ين))\b)"
+        )
+    return pattern
 
 
 def _number_first(config: JurisdictionConfig | None) -> bool:
@@ -777,6 +801,9 @@ def _normalise_num(num: str | None) -> str | None:
     homoglyphs to Latin ("РОЗДІЛ І" → num "I") so eIds are ASCII and unique."""
     if num is None:
         return None
+    # A heading can wrap in the source, but each scaffold marker is one line.
+    # The raw match still spans the complete heading for the body slicer.
+    num = " ".join(num.split())
     bis = _split_bis(num)
     if bis is not None:
         base, idx = bis
@@ -949,7 +976,11 @@ def _declare_out_of_order(
 
 
 def _declare_numbering_gaps(
-    anchors: list[StructuralAnchor], spans: list[AmbiguitySpan], basic_kind: str | None
+    anchors: list[StructuralAnchor],
+    spans: list[AmbiguitySpan],
+    basic_kind: str | None,
+    *,
+    config: JurisdictionConfig | None = None,
 ) -> None:
     """Holes in each container's numbering, classified but not closed."""
     groups: dict[tuple[str, str], list[StructuralAnchor]] = {}
@@ -968,7 +999,7 @@ def _declare_numbering_gaps(
         numbered = [
             (int(n), a)
             for a in members
-            if (n := _normalise_number(a.number)).isdigit() and n != "0"
+            if (n := _normalise_number(a.number, config=config)).isdigit() and n != "0"
         ]
         if len(numbered) < 2:
             continue
@@ -997,7 +1028,12 @@ def _declare_numbering_gaps(
 
 
 def _declare_toc_without_body(
-    text: str, anchors: list[StructuralAnchor], spans: list[AmbiguitySpan], basic_kind: str | None
+    text: str,
+    anchors: list[StructuralAnchor],
+    spans: list[AmbiguitySpan],
+    basic_kind: str | None,
+    *,
+    config: JurisdictionConfig | None = None,
 ) -> None:
     """Cover-listed units no anchor claims. Keyed on the basic unit, not on
     `article`, or a `section`-based hierarchy reports every number absent."""
@@ -1014,7 +1050,7 @@ def _declare_toc_without_body(
         for a in anchors
         if a.kind == basic_kind
         and not a.quoted_amendment
-        and (n := _normalise_number(a.number)).isdigit()
+        and (n := _normalise_number(a.number, config=config)).isdigit()
     }
     absent = sorted(n for n in set(listed) if n not in present)
     if not absent:
@@ -1165,7 +1201,12 @@ def scan_anchors_with_ambiguity(
     )
     raw: list[StructuralAnchor] = []
     for match in regex.finditer(text):
-        if match.start() < toc_end:
+        # The match can start on the last newline of the contents page.
+        # Both the cover cutoff and quote mask refer to the marker itself.
+        marker_start = match.start()
+        while marker_start < match.end() and text[marker_start] in " \t\r\n":
+            marker_start += 1
+        if marker_start < toc_end:
             continue
         # A keyword match must not turn a dotted number into its integer prefix.
         if _partial_decimal_number(text, match):
@@ -1179,12 +1220,6 @@ def scan_anchors_with_ambiguity(
                 )
             )
             continue
-        # The match can begin on leading whitespace/newlines; quote state
-        # belongs to the marker's first real character (a mask that resets
-        # at a blank line has already released it there).
-        marker_start = match.start()
-        while marker_start < match.end() and text[marker_start] in " \t\r\n":
-            marker_start += 1
         if effective_quote[marker_start]:
             spans.append(
                 AmbiguitySpan(
@@ -1426,7 +1461,10 @@ def scan_anchors_with_ambiguity(
     raw = _fire(
         fires, "exclude_closing_tail", raw, _exclude_closing_tail(text, raw, country, spans)
     )
-    raw = _fire(fires, "drop_toc_duplicates", raw, _drop_toc_duplicates(raw, rank_map, spans))
+    config = load_config(country) if country else None
+    raw = _fire(
+        fires, "drop_toc_duplicates", raw, _drop_toc_duplicates(raw, rank_map, spans, config=config)
+    )
     raw = _fire(
         fires,
         "drop_lone_compilation_container",
@@ -1493,7 +1531,13 @@ def scan_anchors_with_ambiguity(
     mark = len(spans)
     _declare_act_boundary_suspected(text, raw, spans, country)
     fires["declare_act_boundary_suspected"] = len(spans) - mark
-    assigned = _assign_eids(raw, rank_map, spans, _abbrev_map_for(country, doctype))
+    assigned = _assign_eids(
+        raw,
+        rank_map,
+        spans,
+        _abbrev_map_for(country, doctype),
+        config=load_config(country) if country else None,
+    )
     # eIds assigned, not collisions raised: this pass runs on every document and
     # a zero here would read as dead code in a table read for deletions.
     fires["assign_eids"] = sum(1 for a in assigned if a.akn_eid)
@@ -1502,11 +1546,11 @@ def scan_anchors_with_ambiguity(
     # they found nothing. Counted by `emitted_by` because
     # `_declare_numbering_gaps` also calls `_declare_out_of_order`.
     mark = len(spans)
-    _declare_numbering_gaps(assigned, spans, basic_kind)
+    _declare_numbering_gaps(assigned, spans, basic_kind, config=config)
     for name in ("declare_numbering_gaps", "declare_out_of_order"):
         fires[name] = sum(1 for sp in spans[mark:] if sp.emitted_by == name)
     mark = len(spans)
-    _declare_toc_without_body(text, assigned, spans, basic_kind)
+    _declare_toc_without_body(text, assigned, spans, basic_kind, config=config)
     fires["declare_toc_without_body"] = len(spans) - mark
     mark = len(spans)
     _declare_untwinned_tail(text, assigned, spans, basic_kind, country)
@@ -3512,7 +3556,10 @@ def _drop_orphan_children(
 
 
 def _provisional_parents(
-    anchors: list[StructuralAnchor], rank_map: dict[str, float] | None = None
+    anchors: list[StructuralAnchor],
+    rank_map: dict[str, float] | None = None,
+    *,
+    config: JurisdictionConfig | None = None,
 ) -> list[tuple[tuple[str, str] | None, ...]]:
     """Ancestor (kind, num) chain per anchor."""
     chains: list[tuple[tuple[str, str] | None, ...]] = []
@@ -3522,7 +3569,7 @@ def _provisional_parents(
         while stack and stack[-1][0] >= rank:
             stack.pop()
         chains.append(tuple(item for _, item in stack))
-        stack.append((rank, (a.kind, _normalise_number(a.number))))
+        stack.append((rank, (a.kind, _normalise_number(a.number, config=config))))
     return chains
 
 
@@ -3588,6 +3635,8 @@ def _sequence_survivor(
     siblings: list[int],
     positions: list[int],
     in_schedule: bool = False,
+    *,
+    config: JurisdictionConfig | None = None,
 ) -> int | None:
     """The candidate whose siblings read as `n-1` and `n+1`, or None for keep-last."""
     kind = anchors[positions[0]].kind
@@ -3611,7 +3660,7 @@ def _sequence_survivor(
     if any(b - a == 1 for a, b in zip(sorted(places), sorted(places)[1:])):
         return None
     # A run that doubles back anywhere near a candidate says nothing about any of them.
-    scored = [_sequence_score(anchors, siblings, p) for p in positions]
+    scored = [_sequence_score(anchors, siblings, p, config=config) for p in positions]
     fits = [score for score in scored if score is not None]
     if len(fits) != len(scored):
         return None
@@ -3639,15 +3688,28 @@ def _subtrees_read_cleanly(anchors: list[StructuralAnchor], positions: list[int]
 
 
 def _sequence_score(
-    anchors: list[StructuralAnchor], siblings: list[int], position: int
+    anchors: list[StructuralAnchor],
+    siblings: list[int],
+    position: int,
+    *,
+    config: JurisdictionConfig | None = None,
 ) -> int | None:
     """How well a candidate's siblings read as `n-1` and `n+1`; None if nothing can be read."""
-    number = _roman_or_digit(anchors[position].number)
+
+    def value(index: int) -> int | None:
+        raw = anchors[index].number
+        if raw and config and config.structuring and config.structuring.arabic_feminine_ordinals:
+            folded = _normalise_number(raw, config=config)
+            if folded.isdecimal():
+                return int(folded)
+        return _roman_or_digit(raw)
+
+    number = value(position)
     if number is None:
         return None
     at = siblings.index(position)
-    before = _roman_or_digit(anchors[siblings[at - 1]].number) if at > 0 else None
-    after = _roman_or_digit(anchors[siblings[at + 1]].number) if at + 1 < len(siblings) else None
+    before = value(siblings[at - 1]) if at > 0 else None
+    after = value(siblings[at + 1]) if at + 1 < len(siblings) else None
     if before is not None and after is not None and before >= after:
         return None
     return (1 if before == number - 1 else 0) + (1 if after == number + 1 else 0)
@@ -3657,6 +3719,8 @@ def _drop_toc_duplicates(
     anchors: list[StructuralAnchor],
     rank_map: dict[str, float] | None = None,
     spans: list[AmbiguitySpan] | None = None,
+    *,
+    config: JurisdictionConfig | None = None,
 ) -> list[StructuralAnchor]:
     """Drop anchors sharing (ancestor chain, kind, number), keeping the one the sibling
     sequence places there and the later occurrence otherwise.
@@ -3667,10 +3731,10 @@ def _drop_toc_duplicates(
     """
     if not anchors:
         return anchors
-    chains = _provisional_parents(anchors, rank_map)
+    chains = _provisional_parents(anchors, rank_map, config=config)
     groups: dict[tuple[tuple[tuple[str, str] | None, ...], str, str], list[int]] = {}
     for idx, a in enumerate(anchors):
-        key = (chains[idx], a.kind, _normalise_number(a.number))
+        key = (chains[idx], a.kind, _normalise_number(a.number, config=config))
         groups.setdefault(key, []).append(idx)
     siblings: dict[tuple[tuple[tuple[str, str] | None, ...], str], list[int]] = {}
     for idx, a in enumerate(anchors):
@@ -3679,7 +3743,9 @@ def _drop_toc_duplicates(
     for key, positions in groups.items():
         if len(positions) > 1:
             in_schedule = any(c and c[0] == "schedule" for c in chains[positions[0]])
-            chosen = _sequence_survivor(anchors, siblings[(key[0], key[1])], positions, in_schedule)
+            chosen = _sequence_survivor(
+                anchors, siblings[(key[0], key[1])], positions, in_schedule, config=config
+            )
             # A sequence-selected drop is a restatement, not a contents twin, which is
             # the reading this pass otherwise asserts. `corpus_scan` aggregates the
             # reason, so sharing one would count these as evidence for the premise
@@ -4493,7 +4559,7 @@ def _bis_idx_ascii(idx: str) -> str:
     return latin
 
 
-def _normalise_number(num: str | None) -> str:
+def _normalise_number(num: str | None, *, config: JurisdictionConfig | None = None) -> str:
     """Canonicalise a number for eid derivation and TOC-vs-body dedup.
 
     Arabic-Indic digits fold to ASCII, and Arabic ordinal words to their integer via
@@ -4506,7 +4572,7 @@ def _normalise_number(num: str | None) -> str:
     bis = _split_bis(num)
     if bis is not None:
         base, idx = bis
-        return f"{_normalise_number(base)}bis{_bis_idx_ascii(idx)}"
+        return f"{_normalise_number(base, config=config)}bis{_bis_idx_ascii(idx)}"
     stripped = normalise_digits(num).strip()
     if not stripped:
         return "0"
@@ -4514,6 +4580,13 @@ def _normalise_number(num: str | None) -> str:
         return inserted
     if (folded := ordinal_word_folds().get(re.sub(r"\s+", " ", stripped))) is not None:
         return folded
+    if (
+        config
+        and config.structuring
+        and config.structuring.arabic_feminine_ordinals
+        and (ordinal := feminine_number(stripped)) is not None
+    ):
+        return ordinal
     if len(stripped) == 1 and "ء" <= stripped <= "ي":
         rank = _ABJAD_RANK.get(stripped.translate(_ABJAD_FOLD))
         if rank is not None:
@@ -4657,6 +4730,8 @@ def _assign_eids(
     rank_map: dict[str, float] | None = None,
     spans: list[AmbiguitySpan] | None = None,
     abbrevs: dict[str, str] | None = None,
+    *,
+    config: JurisdictionConfig | None = None,
 ) -> list[StructuralAnchor]:
     """Walk anchors in document order; derive depth, parent_eid and akn_eid.
 
@@ -4691,7 +4766,7 @@ def _assign_eids(
         num = (
             _prefixed_dotted_eid_token(anchor.number or "")
             if anchor.source_pass == _PREFIXED_DOTTED_PASS
-            else _normalise_number(anchor.number)
+            else _normalise_number(anchor.number, config=config)
         )
         own = f"{abbrev}_{num}"
         # The suffix makes the eId unique but hides why: a genuine repeat, a
@@ -4863,7 +4938,7 @@ def _marker_numbers(
         candidates.append(first_alias)
     floor = _closing_floor(text, config.code, min(candidates)) if candidates else None
     from_declared = {
-        _normalise_number(a.number)
+        _normalise_number(a.number, config=config)
         for a in declared_found
         if a.kind == kind
         and a.number
@@ -4903,7 +4978,7 @@ def _marker_numbers(
             continue
         if _wrapped_sentence(text, m, kind, aliases):
             continue
-        number = _normalise_number(_repair_damaged_num(m))
+        number = _normalise_number(_repair_damaged_num(m), config=config)
         if _captioned_replacement(text, m.start(_group_name(kind)), number, config.code, triggers):
             continue
         distinct.add(number)
@@ -5057,7 +5132,7 @@ def anchor_coverage(
     # `anchor_summary`: they borrow another act's structure and `_assign_eids`
     # never emits them, so counting them credits coverage never assembled.
     captured = {
-        _normalise_number(a.number) if a.number else f"anon_{i}"
+        _normalise_number(a.number, config=config) if a.number else f"anon_{i}"
         for i, a in enumerate(anchors)
         if a.kind == kind and not a.quoted_amendment
     }

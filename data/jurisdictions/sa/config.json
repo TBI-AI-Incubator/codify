@@ -219,7 +219,10 @@
       "showAs": "Codify"
     }
   ],
-  "structuring": {},
+  "structuring": {
+    "arabic_feminine_ordinals": true,
+    "marker_boundary": "line_anchored"
+  },
   "display": {
     "heading_type": "marginal_note",
     "heading_case": "title_case",

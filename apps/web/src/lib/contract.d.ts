@@ -2200,6 +2200,12 @@ export interface components {
         /** StructuringConfig */
         StructuringConfig: {
             /**
+             * Arabic Feminine Ordinals
+             * @description Read feminine heading numbers through 299, including postposed hundreds.
+             * @default false
+             */
+            arabic_feminine_ordinals: boolean;
+            /**
              * Body Opens With Container
              * @description True where the drafting standard puts every article inside a container, so an article before the first one is a citation in the opening material. Some laws cite the constitution that way in the legal-basis recital.
              * @default false

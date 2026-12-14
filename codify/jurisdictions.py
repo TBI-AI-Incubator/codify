@@ -25,6 +25,7 @@ from pydantic import (
     model_validator,
 )
 
+from codify.arabic_ordinals import feminine_ordinals
 from codify.data_paths import data_dir
 
 # Atlas models live in a sibling module. The three container models are used by
@@ -1262,6 +1263,11 @@ class StructuringConfig(BaseModel):
         default_factory=list,
         description="Precursors that mark a citation only when adjacent on the same line.",
     )
+    arabic_feminine_ordinals: bool = Field(
+        default=False,
+        strict=True,
+        description="Read feminine heading numbers through 299, including postposed hundreds.",
+    )
     ordinal_words: dict[str, int] = Field(
         default_factory=dict,
         description=(
@@ -1269,6 +1275,12 @@ class StructuringConfig(BaseModel):
             "source's own casing; matching is case-sensitive."
         ),
     )
+
+    def heading_ordinals(self) -> dict[str, int]:
+        if self.arabic_feminine_ordinals:
+            return feminine_ordinals() | self.ordinal_words
+        return self.ordinal_words
+
     insertion_suffixes: dict[str, str] = Field(
         default_factory=dict,
         description=(

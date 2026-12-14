@@ -211,6 +211,7 @@ Accepts unknown keys and keeps them.
 | `marker_order` | `"keyword_first"` or `"number_first"` | `"keyword_first"` | `number_first` where the number precedes the keyword (as in "15. §"). |
 | `prose_precursors` | list of string | `[]` | Words ending the previous line when a citation wraps onto the next, which a boundary rule cannot see. Empty falls back to the script pack's list. |
 | `sameline_precursors` | list of string | `[]` | Precursors that mark a citation only when adjacent on the same line. |
+| `arabic_feminine_ordinals` | boolean | `false` | Read feminine heading numbers through 299, including postposed hundreds. |
 | `ordinal_words` | map of string to integer | `{}` | Ordinal words used as container numbers (as in "Part One"). Declared in the source's own casing; matching is case-sensitive. |
 | `insertion_suffixes` | map of string to string | `{}` | Words after a marker's number that mark an inserted unit ("5 bis"), mapped to the eId form. One shared table, like `ordinal_words`: never blank, a number, or a bare Latin letter. |
 | `citation_successors` | list of string | `[]` | Words that, following a marker's number on its own line, make the line a citation list rather than a provision ("Article 5 to Article 9 apply"). |

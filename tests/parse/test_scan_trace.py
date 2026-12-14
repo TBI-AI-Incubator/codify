@@ -199,7 +199,9 @@ async def test_a_surviving_number_collision_stops_the_run(monkeypatch) -> None: 
     from codify.pipeline.enrich import structure as structure_mod
 
     monkeypatch.setattr(
-        anchors_mod, "_drop_toc_duplicates", lambda anchors, rank_map=None, spans=None: anchors
+        anchors_mod,
+        "_drop_toc_duplicates",
+        lambda anchors, rank_map=None, spans=None, *, config=None: anchors,
     )
     monkeypatch.setattr(anchors_mod, "_repair_article_digit_ocr", lambda anchors: anchors)
     seen: list[ScanTrace] = []
