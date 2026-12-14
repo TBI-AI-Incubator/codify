@@ -118,7 +118,17 @@
       0,
       5
     ],
+    "drop_annex_cross_references": [
+      0,
+      0,
+      5
+    ],
     "drop_caption_twins": [
+      0,
+      0,
+      5
+    ],
+    "drop_contents_annex_entries": [
       0,
       0,
       5
@@ -266,7 +276,17 @@
         0,
         1
       ],
+      "drop_annex_cross_references": [
+        0,
+        0,
+        1
+      ],
       "drop_caption_twins": [
+        0,
+        0,
+        1
+      ],
+      "drop_contents_annex_entries": [
         0,
         0,
         1
@@ -403,7 +423,17 @@
         0,
         4
       ],
+      "drop_annex_cross_references": [
+        0,
+        0,
+        4
+      ],
       "drop_caption_twins": [
+        0,
+        0,
+        4
+      ],
+      "drop_contents_annex_entries": [
         0,
         0,
         4
