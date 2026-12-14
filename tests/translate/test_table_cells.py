@@ -32,6 +32,26 @@ async def _translate(source: str, pairs: list[tuple[int, str]]) -> tuple[str, li
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("source_text", "pairs"),
+    [
+        ('في ال<ref href="#x">قرار</ref>', [(0, "In the"), (1, "order")]),
+        ('<ref href="#x">2003</ref>م', [(0, "AD")]),
+        ('<ref href="#x">قرار</ref><ref href="#y">جديد</ref>', [(0, "New"), (1, "order")]),
+    ],
+)
+async def test_link_inside_a_word_requires_review(
+    source_text: str, pairs: list[tuple[int, str]]
+) -> None:
+    source = (
+        f'<preface xmlns="{AKN_NS}"><table><tr><td><p>{source_text}</p></td></tr></table></preface>'
+    )
+    out, flags = await _translate(source, pairs)
+    assert out == source
+    assert flags[0]["code"] == "translate_table_cell_fallback"
+
+
+@pytest.mark.asyncio
 async def test_keyed_fragments_preserve_links_spans_and_spacing() -> None:
     out, flags = await _translate(_SOURCE, list(reversed(_GOOD)))
     assert not flags

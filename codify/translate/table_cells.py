@@ -6,7 +6,7 @@ import json
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass
-from itertools import batched, count
+from itertools import batched, count, pairwise
 from typing import cast
 
 import regex
@@ -108,6 +108,22 @@ def _replacement(slot: _Slot, text: str, alien: list[re.Pattern[str]]) -> str | 
     return source.replace(source.strip(), target, 1)
 
 
+def _joined_english(p: etree._Element, slots: list[_Slot], replacements: list[str | None]) -> bool:
+    """A reference can start inside a source word. Don't silently join translated words.
+
+    Include untranslated numeric labels and punctuation between fragments. Inserting
+    a space unconditionally could itself change a legal identifier.
+    """
+    changes = {(s.node, s.field): v for s, v in zip(slots, replacements, strict=True)}
+    fragments = [changes.get((p, "text"), p.text)]
+    for ref in p:
+        fragments.extend(changes.get((ref, key), getattr(ref, key)) for key in ("text", "tail"))
+    return any(
+        left[-1].isalnum() and right[0].isalnum() and (left[-1].isalpha() or right[0].isalpha())
+        for left, right in pairwise(part for part in fragments if part)
+    )
+
+
 async def translate_table_cells(
     akn_xml: str, *, target_language: str, notes_block: str, llm: LLMClient
 ) -> tuple[str, list[dict[str, str]]]:
@@ -140,8 +156,16 @@ async def translate_table_cells(
             replacements = [_replacement(s, replies.get(s.key, ""), alien) for s in slots]
             # A name or abbreviation can legitimately stay unchanged. A complete
             # echo needs review even when the languages share a script.
-            if None in replacements or all(
-                value == slot.source for slot, value in zip(slots, replacements, strict=True)
+            if (
+                None in replacements
+                or all(
+                    value == slot.source for slot, value in zip(slots, replacements, strict=True)
+                )
+                or (
+                    len(p)
+                    and target_language.strip().lower() in {"en", "eng", "english"}
+                    and _joined_english(p, slots, replacements)
+                )
             ):
                 flags.append(
                     {
