@@ -142,3 +142,11 @@ def test_reject_a_declared_translation() -> None:
     xml = _xml(_article("1", "Permitted.")).replace("<body>", metadata + "<body>")
     with pytest.raises(ValueError, match="Arabic"):
         audit_arabic_retention("مادة (1)\nلا يجوز.", xml, jurisdiction="xz")
+
+
+def test_percent_sign_next_to_a_number_does_not_attach_to_a_distant_cell() -> None:
+    report = _audit(
+        "مادة (1)\nالقيم ٢٠ ٪٥ و١٥٪ ١٢.",
+        _article("1", "القيم 20 5 و15% 12."),
+    )
+    assert report.losses == [Loss("1", "art_1", "percentage", "5", 1, 0)]

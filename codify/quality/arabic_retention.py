@@ -40,7 +40,8 @@ from codify.pipeline.enrich.structure import (
 # losing its % must fail only the second comparison. Consume each sign once.
 _NUMBER = re.compile(
     r"(?P<prefix>%\s*(?:\(\s*)?)?(?P<value>\d+(?:[.,]\d+)*)"
-    r"(?P<suffix>\s*(?:\)\s*)?%)?"
+    # In a flattened table row such as "20 %5", the sign belongs to 5.
+    r"(?P<suffix>\s*\)\s*%|%|\s+%(?!\d|\(\d))?"
 )
 _NEGATION = re.compile(r"\b[وف]?(لا|لم|لن|ليس|ليست|غير|دون|الا)\b")
 _NUMBER_LABEL = re.compile(r"^(?:ال)?مادة\s*")
