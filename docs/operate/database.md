@@ -186,10 +186,9 @@ psql "$POSTGRES_URL" -c "SELECT indexname FROM pg_indexes WHERE tablename = 'pro
 -----------------------------------------------------------------
  provision_embeddings_p_defaul_provision_id_model_id_jurisdi_key
  provision_embeddings_p_default_embedding_idx
- provision_embeddings_p_default_model_id_idx
  provision_embeddings_p_default_pkey
  provision_embeddings_p_default_version_id_idx
-(5 rows)
+(4 rows)
 ```
 
 `provision_embeddings_p_default_embedding_idx` is the HNSW index.

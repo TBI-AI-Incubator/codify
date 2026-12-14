@@ -28,6 +28,9 @@ if TYPE_CHECKING:
 
 logger = structlog.get_logger()
 
+# Stay well under asyncpg's 32,767 bind-parameter limit (250 * 6 = 1,500).
+_UPSERT_BATCH_SIZE = 250
+
 
 async def upsert_embedding(
     session: AsyncSession,
@@ -57,7 +60,14 @@ async def upsert_embedding(
     stmt = (
         pg_insert(ProvisionEmbedding)
         .from_select(
-            ["id", "provision_id", "embedding", "model_id", "version_id", "jurisdiction_id"],
+            [
+                "id",
+                "provision_id",
+                "embedding",
+                "model_id",
+                "version_id",
+                "jurisdiction_id",
+            ],
             scope,
         )
         .on_conflict_do_update(
@@ -116,7 +126,7 @@ async def embed_version_provisions(
     """
     model_id = model_id or embedding_model_id(client.model, path_context=path_context)
     stmt = (
-        select(Provision, Section, Law.title)
+        select(Provision, Section, Law.title, Law.jurisdiction_id)
         .outerjoin(Section, Provision.section_id == Section.id)
         .join(Version, Version.id == Provision.version_id)
         .join(Law, Law.id == Version.law_id)
@@ -124,6 +134,9 @@ async def embed_version_provisions(
         .order_by(Provision.position)
     )
     rows = (await session.execute(stmt)).all()
+    if not rows:
+        return 0
+    jurisdiction_id = rows[0][3]
     # A marker for an image nobody transcribed is not law, and embedded it clusters
     # tightly enough to answer a query with a filename. The provision row itself
     # stays; the acquisition gap that produced it is a separate matter.
@@ -134,16 +147,23 @@ async def embed_version_provisions(
         # would otherwise stay in the index with nothing to revisit it.
         await session.execute(
             delete(ProvisionEmbedding).where(
-                ProvisionEmbedding.provision_id.in_([r[0].id for r in skipped])
+                ProvisionEmbedding.jurisdiction_id == jurisdiction_id,
+                ProvisionEmbedding.version_id == version_id,
+                ProvisionEmbedding.provision_id.in_([r[0].id for r in skipped]),
             )
         )
-        logger.info("embed_skipped_placeholders", version_id=str(version_id), skipped=len(skipped))
+        logger.info(
+            "embed_skipped_placeholders",
+            version_id=str(version_id),
+            skipped=len(skipped),
+        )
     if missing_only and rows:
         held = set(
             (
                 await session.execute(
                     select(ProvisionEmbedding.provision_id).where(
-                        ProvisionEmbedding.version_id == version_id
+                        ProvisionEmbedding.jurisdiction_id == jurisdiction_id,
+                        ProvisionEmbedding.version_id == version_id,
                     )
                 )
             )
@@ -156,12 +176,41 @@ async def embed_version_provisions(
 
     items = [
         (_context(law_title, section, path_context=path_context), provision.text)
-        for provision, section, law_title in rows
+        for provision, section, law_title, _jurisdiction_id in rows
     ]
     vectors = await client.embed_documents(items)
 
-    for (provision, _section, _law), vector in zip(rows, vectors, strict=True):
-        await upsert_embedding(session, provision.id, vector, model_id)
+    # Sort by provision_id so concurrent writers acquire ON CONFLICT row locks
+    # in matching order and never deadlock.
+    to_upsert = sorted(
+        (
+            (provision.id, vector)
+            for (provision, _section, _law, _jid), vector in zip(rows, vectors, strict=True)
+        ),
+        key=lambda pair: pair[0],
+    )
+    for start in range(0, len(to_upsert), _UPSERT_BATCH_SIZE):
+        batch = to_upsert[start : start + _UPSERT_BATCH_SIZE]
+        insert_stmt = pg_insert(ProvisionEmbedding).values(
+            [
+                {
+                    "id": uuid.uuid4(),
+                    "provision_id": provision_id,
+                    "embedding": vector,
+                    "model_id": model_id,
+                    "version_id": version_id,
+                    "jurisdiction_id": jurisdiction_id,
+                }
+                for provision_id, vector in batch
+            ]
+        )
+        await session.execute(
+            insert_stmt.on_conflict_do_update(
+                index_elements=["provision_id", "model_id", "jurisdiction_id"],
+                set_={"embedding": insert_stmt.excluded.embedding},
+            )
+        )
+    await session.flush()
 
     return len(rows)
 
@@ -189,7 +238,11 @@ async def embed_and_stamp(
     from codify.storage.versions import mark_version_embedded
 
     count = await embed_version_provisions(
-        session, version_id, client=client, path_context=path_context, missing_only=missing_only
+        session,
+        version_id,
+        client=client,
+        path_context=path_context,
+        missing_only=missing_only,
     )
     # A version whose every provision is a non-transcription marker embeds nothing
     # and is still finished: without the stamp it stays unembedded forever and
@@ -335,8 +388,30 @@ async def embed_provisions_cached(
             ((eids[i], vec) for i, vec in zip(miss_idx, fresh, strict=True) if i in cacheable),
             key=lambda pair: pair[0],
         )
-        for eid, vec in to_upsert:
-            await upsert_unit_embedding(session, version_id, eid, vec, model_id, digests[eid])
+        for start in range(0, len(to_upsert), _UPSERT_BATCH_SIZE):
+            batch = to_upsert[start : start + _UPSERT_BATCH_SIZE]
+            insert_stmt = pg_insert(VersionUnitEmbedding).values(
+                [
+                    {
+                        "id": uuid.uuid4(),
+                        "version_id": version_id,
+                        "akn_eid": eid,
+                        "embedding": vec,
+                        "model_id": model_id,
+                        "text_sha256": digests[eid],
+                    }
+                    for eid, vec in batch
+                ]
+            )
+            await session.execute(
+                insert_stmt.on_conflict_do_update(
+                    index_elements=["version_id", "akn_eid", "model_id"],
+                    set_={
+                        "embedding": insert_stmt.excluded.embedding,
+                        "text_sha256": insert_stmt.excluded.text_sha256,
+                    },
+                )
+            )
         await session.flush()
 
     out: list[list[float]] = []

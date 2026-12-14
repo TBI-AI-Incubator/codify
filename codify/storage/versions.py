@@ -64,7 +64,10 @@ async def get_version(
 
 
 async def get_version_by_expression(
-    session: AsyncSession, expression_uri: str, *, corpus_id: uuid.UUID = DEFAULT_CORPUS_ID
+    session: AsyncSession,
+    expression_uri: str,
+    *,
+    corpus_id: uuid.UUID = DEFAULT_CORPUS_ID,
 ) -> Version | None:
     rows = await session.execute(
         select(Version).where(
@@ -75,7 +78,10 @@ async def get_version_by_expression(
 
 
 async def get_version_akn_length(
-    session: AsyncSession, version_id: uuid.UUID, *, corpus_id: uuid.UUID = DEFAULT_CORPUS_ID
+    session: AsyncSession,
+    version_id: uuid.UUID,
+    *,
+    corpus_id: uuid.UUID = DEFAULT_CORPUS_ID,
 ) -> int | None:
     """The body's length in characters, measured in the database; None for no such version."""
     result = await session.execute(
@@ -148,13 +154,14 @@ def current_version_sql(
 
 def _flag_answers_today(alias: str) -> str:
     """A dated flag suffices unless another expression could change the language or ordering."""
+    # `versions_current_law_idx` guarantees at most one `is_current` row per law,
+    # so `{alias}` is that flag row; compare siblings directly against it.
     return f"""{alias}.is_current AND {alias}.expression_date <= CURRENT_DATE
-        AND NOT EXISTS (SELECT FROM versions sibling JOIN versions flag
-            ON flag.law_id = sibling.law_id AND flag.is_current
+        AND NOT EXISTS (SELECT FROM versions sibling
             WHERE sibling.law_id = {alias}.law_id AND NOT sibling.is_current
-              AND (sibling.language <> flag.language OR sibling.parent_version_id IS NOT NULL
-                OR (sibling.expression_date = flag.expression_date
-                    AND sibling.ingested_at = flag.ingested_at)))"""  # noqa: S608
+              AND (sibling.language <> {alias}.language OR sibling.parent_version_id IS NOT NULL
+                OR (sibling.expression_date = {alias}.expression_date
+                    AND sibling.ingested_at = {alias}.ingested_at)))"""  # noqa: S608
 
 
 async def latest_version_for_law(
@@ -551,7 +558,11 @@ def scope_filter(
     trusted = f"""SELECT FROM versions f
         WHERE f.law_id = sv.law_id AND {_flag_answers_today("f")}"""  # noqa: S608
     winner = current_version_sql("sv.law_id", allow_future=False)
-    preds.append(f"CASE WHEN EXISTS ({trusted}) THEN sv.is_current ELSE sv.id = {winner} END")
+    # Test the common `sv.is_current` path directly on `sv` so the planner can
+    # short-circuit without re-reading `versions f` or evaluating `winner`.
+    preds.append(
+        f"(({_flag_answers_today('sv')}) OR (NOT EXISTS ({trusted}) AND sv.id = {winner}))"
+    )
     return joins, " AND ".join(preds), params
 
 
@@ -1037,7 +1048,8 @@ async def update_repaired_akn(
     await session.execute(stmt)
     # Anchors name elements of the text just replaced; a re-read of the source writes them again.
     await session.execute(
-        text("DELETE FROM official_anchors WHERE version_id = :vid"), {"vid": version_id}
+        text("DELETE FROM official_anchors WHERE version_id = :vid"),
+        {"vid": version_id},
     )
 
 
