@@ -188,6 +188,22 @@ The text lane runs the PDF lane's stages after extraction. The scaffold is built
 
 </details>
 
+## Check Arabic articles against the transcription
+
+Run this offline on an Arabic bundle. Use the jurisdiction and document class that produced the AKN. The example uses the synthetic Arabic jurisdiction `xz`.
+
+```bash
+uv run python -m codify.quality.arabic_retention bundle/source.txt bundle/final.akn.xml --jurisdiction xz --doctype act
+```
+
+The command prints JSON and leaves the files and grade unchanged. It repeats the configured scan and compares decimal article numbers in the main body up to the first recognised schedule.
+
+- `unanchored` lists numbers the coverage check expected but the scanner missed. `missing_articles` lists scanned numbers with no matching AKN article. The text may have moved under another heading. `empty_articles` lists matches with no body text.
+- `losses` gives the article, AKN eId and counts where the transcription has more occurrences of a number, a percentage or a common Arabic negation. A change from `٥٪` to `5` loses the percentage alone. Repetition elsewhere in the same article can mask a loss.
+- `compared` counts article pairs checked for token losses. Zero means no comparison was possible. Check `ambiguous` for repeated numbers, `empty_source` for markers without source text and `unsupported_numbers` for the count of non-decimal source labels.
+
+Check leads against the original page. OCR errors, page furniture, footnotes and changes in notation can all affect counts. This check cannot detect omissions already present in the transcription or establish the meaning of a clause.
+
 ## What can go wrong
 
 ![From structure gate to grade, top to bottom. Structure gates: a gate that fires lands the document and adds a structure_halted finding of severity error; two errors, AnchorCoverageError and BodyFillError, mean it cannot land, so the run fails with no final.akn.xml and grade ungraded. Validate: each finding names its check, its severity and usually an eId; the worked example has one, missing_container_title, warning, on part_II. Grade: any error makes it blocking, any warning makes it warning, otherwise clean, and info never counts; the worked example grades warning.](../figures/v10a-structure-to-grade.svg "A gate that fires lands the document with an error finding that grades it blocking, and only the two errors under Run fails stop the run (from the source, with the worked example's real finding).")
