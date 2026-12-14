@@ -1426,6 +1426,11 @@ def scan_anchors_with_ambiguity(
     raw = _fire(
         fires, "exclude_closing_tail", raw, _exclude_closing_tail(text, raw, country, spans)
     )
+    # A replacement can share a number with the host. Record its position
+    # before deduplication removes the evidence that it was quoted.
+    quoted_lines = frozenset(
+        _marker_line_start(text, a.char_offset) for a in raw if a.quoted_amendment
+    )
     raw = _fire(fires, "drop_toc_duplicates", raw, _drop_toc_duplicates(raw, rank_map, spans))
     raw = _fire(
         fires,
@@ -1491,7 +1496,7 @@ def scan_anchors_with_ambiguity(
         1 for sp in spans if sp.emitted_by == "declare_orphaned_drops"
     )
     mark = len(spans)
-    _declare_act_boundary_suspected(text, raw, spans, country, doctype)
+    _declare_act_boundary_suspected(text, raw, spans, country, doctype, quoted_lines)
     fires["declare_act_boundary_suspected"] = len(spans) - mark
     assigned = _assign_eids(raw, rank_map, spans, _abbrev_map_for(country, doctype))
     # eIds assigned, not collisions raised: this pass runs on every document and
@@ -4420,6 +4425,7 @@ def _declare_act_boundary_suspected(
     spans: list[AmbiguitySpan],
     country: str,
     doctype: str = "",
+    quoted_lines: frozenset[int] = frozenset(),
 ) -> None:
     """Declare evidence of multiple instruments. Some sources restart at a
     named heading without a closing formula, even if no marker was folded."""
@@ -4434,7 +4440,7 @@ def _declare_act_boundary_suspected(
         # The segmenter scans raw markers, never the anchor pipeline.
         from codify.pipeline.segment import segment
 
-        decision = segment(text, (), config=config, doctype=doctype)
+        decision = segment(text, (), config=config, doctype=doctype, quoted_lines=quoted_lines)
         restarts = [part for part in decision.segments if "restart" in part.signals]
         if restarts:
             for part in restarts:

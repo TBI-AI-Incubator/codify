@@ -117,6 +117,32 @@ def test_restart_guard_requires_opt_in() -> None:
     assert not _suspected(first + "\n".join(_act(2, "THE CHANNEL ACT", 4)))
 
 
+def test_guard_ignores_an_amendment_replacing_the_first_article(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    code = "xw"
+    cfg = _config(segmentation={"act_heading_patterns": [HEADING], "guard_number_restarts": True})
+    cfg.update(
+        code=code,
+        amendments={
+            "style": "textual_commonwealth",
+            "trigger_phrases": ["substitute the following article"],
+        },
+    )
+    host = "Article 1\nFirst.\nArticle 2\nSecond.\nArticle 3\n"
+    replacement = "ACT No. 7 OF 2020\nArticle 1\nText.\n"
+    with isolated_configs(monkeypatch, tmp_path / "jurisdictions", {code: cfg}):
+        regex = cached_regex(code, "code")
+        text = host + "We substitute the following article:\n" + replacement + "Article 4\nEnd."
+        scan = scan_anchors_with_ambiguity(text, regex, country=code, doctype="code")
+        assert scan.fires["mark_embedded_amendment_articles"] == 1
+        assert not any(s.kind == "act_boundary_suspected" for s in scan.ambiguity)
+        separate = scan_anchors_with_ambiguity(
+            host + "End.\n" + replacement, regex, country=code, doctype="code"
+        )
+        assert any(s.kind == "act_boundary_suspected" for s in separate.ambiguity)
+
+
 @pytest.mark.usefixtures("armed")
 def test_two_acts_numbered_from_one_declare_the_boundary() -> None:
     text = _two_acts()

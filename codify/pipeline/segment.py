@@ -32,6 +32,7 @@ from codify.pipeline.enrich.anchors import (
     _fold_mojibake_quotes,
     _is_prose_reference,
     _kind_from_match,
+    _marker_line_start,
     _normalise_number,
     _opens_citation_run,
     _partial_decimal_number,
@@ -529,6 +530,7 @@ def segment(
     config: JurisdictionConfig,
     furniture: Mapping[int, str] | None = None,
     doctype: str | None = None,
+    quoted_lines: frozenset[int] = frozenset(),
 ) -> Segmentation:
     """Split `text` into the acts it holds, or say why it cannot.
 
@@ -546,7 +548,12 @@ def segment(
         # A heading check without pages cannot reconcile a contents entry to
         # a page. Its dotted leader is still enough to withhold it as evidence
         # of the preceding act's numbering. Never invent a page or cut here.
-        markers = [m for m in markers if not _leads_to_page(text, m.offset, None, config.code)]
+        markers = [
+            m
+            for m in markers
+            if _marker_line_start(text, m.offset) not in quoted_lines
+            and not _leads_to_page(text, m.offset, None, config.code)
+        ]
     blocks, entries = _contents(text, rules, headings, markers, pages, config.code)
     checks = _Rules(config, blocks)
     # A region kept apart opens on its heading alone: its entry is no act to find.
