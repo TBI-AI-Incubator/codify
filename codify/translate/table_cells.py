@@ -34,7 +34,7 @@ _TAG = re.compile(r"""</?[a-zA-Z!?](?:"[^"]*"|'[^']*'|[^"'<>])*>""")
 # Compare each fragment separately so even moving an amount into a link fails.
 _PROTECTED = regex.compile(
     _TAG.pattern
-    + r"|(?:[+−-]\s*)?[.,٫]?\d+(?:(?:[.,/٬٫’'\u00a0\u202f]|\s*[:：]\s*)\d+)*"
+    + r"|(?:[+−-]\s*)?[.,٫]?\d+(?:(?:[.,٬٫’'\u00a0\u202f]|\s*[:：/／]\s*)\d+)*"
     + r"|[\p{N}\p{Sm}\p{Sc}\p{Pd}%٪‰‱]"
 )
 _INVALID_XML = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
@@ -137,12 +137,16 @@ async def translate_table_cells(
             replies.clear()
         for p, slots in batch:
             replacements = [_replacement(s, replies.get(s.key, ""), alien) for s in slots]
-            if None in replacements:
+            # A name or abbreviation can legitimately stay unchanged. A complete
+            # echo needs review even when the languages share a script.
+            if None in replacements or all(
+                value == slot.source for slot, value in zip(slots, replacements, strict=True)
+            ):
                 flags.append(
                     {
                         "location": p.get("eId")
                         or next((a.get("eId") for a in p.iterancestors() if a.get("eId")), "table"),
-                        "issue": "Table translation missing or unsafe. Source paragraph retained.",
+                        "issue": "Table translation missing, unchanged or unsafe. Source retained.",
                         "code": "translate_table_cell_fallback",
                     }
                 )
