@@ -88,9 +88,7 @@ def _index_valid(name: str) -> bool | None:
     row = (
         op.get_bind()
         .execute(
-            sa.text(
-                "SELECT i.indisvalid FROM pg_index i WHERE i.indexrelid = to_regclass(:n)"
-            ),
+            sa.text("SELECT i.indisvalid FROM pg_index i WHERE i.indexrelid = to_regclass(:n)"),
             {"n": name},
         )
         .one_or_none()
