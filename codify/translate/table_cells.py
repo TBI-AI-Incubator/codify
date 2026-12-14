@@ -108,8 +108,10 @@ def _replacement(slot: _Slot, text: str, alien: list[re.Pattern[str]]) -> str | 
     return source.replace(source.strip(), target, 1)
 
 
-def _joined_english(p: etree._Element, slots: list[_Slot], replacements: list[str | None]) -> bool:
-    """A reference can start inside a source word. Don't silently join translated words.
+def _unsafe_boundary(
+    p: etree._Element, slots: list[_Slot], replacements: list[str | None], target_language: str
+) -> bool:
+    """A reference can start inside a source word, decimal, time or fraction.
 
     Include untranslated numeric labels and punctuation between fragments. Inserting
     a space unconditionally could itself change a legal identifier.
@@ -118,7 +120,13 @@ def _joined_english(p: etree._Element, slots: list[_Slot], replacements: list[st
     fragments = [changes.get((p, "text"), p.text)]
     for ref in p:
         fragments.extend(changes.get((ref, key), getattr(ref, key)) for key in ("text", "tail"))
-    return any(
+    # A separator at the edge of a fragment may only be recognisable when
+    # both digits are visible. Keep the per-fragment check against moving amounts.
+    source = "".join(p.itertext())
+    target = "".join(part for part in fragments if part)
+    if _PROTECTED.findall(source) != _PROTECTED.findall(target):
+        return True
+    return target_language.strip().lower() in {"en", "eng", "english"} and any(
         left[-1].isalnum() and right[0].isalnum() and (left[-1].isalpha() or right[0].isalpha())
         for left, right in pairwise(part for part in fragments if part)
     )
@@ -161,11 +169,7 @@ async def translate_table_cells(
                 or all(
                     value == slot.source for slot, value in zip(slots, replacements, strict=True)
                 )
-                or (
-                    len(p)
-                    and target_language.strip().lower() in {"en", "eng", "english"}
-                    and _joined_english(p, slots, replacements)
-                )
+                or (len(p) and _unsafe_boundary(p, slots, replacements, target_language))
             ):
                 flags.append(
                     {

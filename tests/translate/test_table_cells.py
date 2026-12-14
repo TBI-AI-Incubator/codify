@@ -52,6 +52,25 @@ async def test_link_inside_a_word_requires_review(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("body", "good", "bad"),
+    [
+        ('الرسم 1.<ref href="#x">5</ref>', "Fee 1.", "Fee 1"),
+        ('<ref href="#x">1</ref> / 4 الرسم', "/ 4 fee", "4 fee"),
+        ('<ref href="#x">8</ref>:30 الموعد', ":30 start", "30 start"),
+    ],
+)
+async def test_numeric_separator_crossing_reference(body: str, good: str, bad: str) -> None:
+    source = f'<preface xmlns="{AKN_NS}"><table><tr><td><p>{body}</p></td></tr></table></preface>'
+    out, flags = await _translate(source, [(0, bad)])
+    assert out == source
+    assert flags[0]["code"] == "translate_table_cell_fallback"
+    out, flags = await _translate(source, [(0, good)])
+    assert out != source
+    assert not flags
+
+
+@pytest.mark.asyncio
 async def test_keyed_fragments_preserve_links_spans_and_spacing() -> None:
     out, flags = await _translate(_SOURCE, list(reversed(_GOOD)))
     assert not flags
