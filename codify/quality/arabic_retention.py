@@ -44,7 +44,7 @@ _NUMBER = re.compile(
     # In a flattened table row such as "20 %5", the sign belongs to 5.
     r"(?P<suffix>\s*\)\s*%|%|\s+%(?!\d|\(\d))?"
 )
-_NEGATION = re.compile(r"\b[وف]?(لا|لم|لن|ليس|ليست|غير|دون|الا)\b")
+_NEGATION = re.compile(r"\b[وف]?(?:ب(?=لا|غير|دون))?(لا|لم|لن|ليس|ليست|غير|دون|الا)\b")
 _NUMBER_LABEL = re.compile(r"^(?:ال)?مادة\s*")
 _BLOCKS = {"p", "num", "heading", "subheading", "td", "th", "br", "eol"}
 
@@ -156,10 +156,19 @@ def _source_articles(
         and span.detail.get("kind") == "article"
     ]
     repeated = {number_run(normalise_digits(str(span.detail["number"]))) for span in duplicates}
+    # The fallback points at the number below the heading. Its keyword holds
+    # the whole preceding heading, which belongs with this article's text.
+    headings: dict[int, int] = {}
+    for anchor in anchors:
+        if anchor.source_pass == "numbered_heading_fallback":  # noqa: S105
+            pos = anchor.char_offset
+            while pos and text[pos - 1].isspace():
+                pos -= 1
+            headings[anchor.char_offset] = pos - len(anchor.keyword)
     # Even a discarded marker closes the preceding article's text.
     stops = sorted(
         [
-            a.char_offset
+            headings.get(a.char_offset, a.char_offset)
             for a in anchors
             if not a.quoted_amendment and KIND_RANK.get(a.kind, 99) <= KIND_RANK["article"]
         ]
@@ -177,9 +186,9 @@ def _source_articles(
             continue
         stop = stops[bisect_right(stops, anchor.char_offset)]
         section = text[anchor.char_offset : stop].lstrip()
-        if anchor.source_pass == "numbered_heading_fallback":  # noqa: S105
-            # Its offset starts at the number, its match one line earlier.
-            section = re.sub(r"^\d+\s*[-–—]", "", section, count=1)
+        if anchor.char_offset in headings:
+            body = re.sub(r"^\d+\s*[-–—]", "", section, count=1)
+            section = f"{anchor.keyword} {body}"
         else:
             section = section.removeprefix(anchor.matched_text)
         bodies[number_run(number)].append(section)

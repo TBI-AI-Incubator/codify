@@ -189,3 +189,28 @@ def test_subdivision_labels_alone_do_not_satisfy_body_presence() -> None:
     )
     assert report.empty_articles == ["1"]
     assert report.compared == 0
+
+
+def test_prepositional_forms_preserve_the_negation_token() -> None:
+    report = _audit(
+        "مادة (1)\nبلا إذن وبغير ترخيص وبدون رسوم.\nمادة (2)\nبلا إذن وبدون رسوم.",
+        _article("1", "بإذن وترخيص ورسوم.") + _article("2", "لا إذن ودون رسوم."),
+    )
+    assert report.compared == 2
+    assert report.losses == [
+        Loss("1", "art_1", "negation", word, 1, 0) for word in ("لا", "غير", "دون")
+    ]
+
+
+@pytest.mark.parametrize("heading", ["غير الملزم", "الملزم"])
+def test_fallback_heading_tokens_belong_to_their_own_article(heading: str) -> None:
+    report = _audit(
+        "الرسوم\n١ - تسدد الرسوم.\nغير الملزم\n٢ - ينشر القرار.\nالنفاذ\n٣ - يعمل به.",
+        _article("1", "تسدد الرسوم.")
+        + f'<article eId="art_2"><num>2</num><heading>{heading}</heading>'
+        + "<content><p>ينشر القرار.</p></content></article>"
+        + _article("3", "يعمل به."),
+    )
+    assert report.compared == 3
+    expected = [] if heading == "غير الملزم" else [Loss("2", "art_2", "negation", "غير", 1, 0)]
+    assert report.losses == expected
