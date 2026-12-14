@@ -152,6 +152,26 @@ def test_percent_sign_next_to_a_number_does_not_attach_to_a_distant_cell() -> No
     assert report.losses == [Loss("1", "art_1", "percentage", "5", 1, 0)]
 
 
+@pytest.mark.parametrize("values", ["(20) %5", "20 %( 5 )", "20 %5", "(20) %(5)"])
+def test_rate_prefers_the_attached_value(values: str) -> None:
+    report = _audit(f"مادة (1)\nالقيم {values}.", _article("1", "القيم 20 5."))
+    assert report.losses == [Loss("1", "art_1", "percentage", "5", 1, 0)]
+
+
+@pytest.mark.parametrize("values", ["20%5", "20 % 5", "(20) % (5)"])
+def test_unassigned_sign_is_reported_without_guessing(values: str) -> None:
+    report = _audit(f"مادة (1)\nالقيم {values}.", _article("1", "القيم 20 5."))
+    assert report.ambiguous_rates == ["1"]
+    assert not report.losses
+
+
+@pytest.mark.parametrize("values", ["%5%10", "5%10%", "5% 10%", "٪٥ ٪١٠"])
+def test_consecutive_rates_keep_both_signs(values: str) -> None:
+    report = _audit(f"مادة (1)\nالقيم {values}.", _article("1", "القيم 5 10."))
+    assert [loss.token for loss in report.losses] == ["5", "10"]
+    assert not report.ambiguous_rates
+
+
 def test_duplicate_markers_after_the_signature_cannot_mask_a_body_loss() -> None:
     report = _audit(
         "مادة (1)\nلا يجوز الطلب.\nصدر بمدينة النور.\nملحق (1)\n"

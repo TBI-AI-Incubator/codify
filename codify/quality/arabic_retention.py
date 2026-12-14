@@ -37,13 +37,9 @@ from codify.pipeline.enrich.structure import (
     normalise_rtl_extract,
 )
 
-# Count numbers separately from their use as rates. A 5 still present after
-# losing its % must fail only the second comparison. Consume each sign once.
-_NUMBER = re.compile(
-    r"(?P<prefix>%\s*(?:\(\s*)?)?(?P<value>\d+(?:[.,]\d+)*)"
-    # In a flattened table row such as "20 %5", the sign belongs to 5.
-    r"(?P<suffix>\s*\)\s*%|%|\s+%(?!\d|\(\d))?"
-)
+_NUMBER = re.compile(r"(?P<bracket>\([^\S\n]*)?(?P<value>\d+(?:[.,]\d+)*)(?(bracket)[^\S\n]*\))")
+_PREFIX = re.compile(r"%[^\S\n]*")
+_SUFFIX = re.compile(r"[^\S\n]*%")
 _NEGATION = re.compile(r"\b[وف]?(?:ب(?=لا|غير|دون))?(لا|لم|لن|ليس|ليست|غير|دون|الا)\b")
 _NUMBER_LABEL = re.compile(r"^(?:ال)?مادة\s*")
 _BLOCKS = {"p", "num", "heading", "subheading", "td", "th", "br", "eol"}
@@ -68,23 +64,56 @@ class Report:
     empty_source: list[str] = field(default_factory=list)
     unanchored: list[str] = field(default_factory=list)
     ambiguous: list[str] = field(default_factory=list)
+    ambiguous_rates: list[str] = field(default_factory=list)
     missing_articles: list[str] = field(default_factory=list)
     empty_articles: list[str] = field(default_factory=list)
     losses: list[Loss] = field(default_factory=list)
 
 
-def _tokens(text: str) -> Counter[tuple[str, str]]:
+def _rates(text: str, numbers: list[re.Match[str]]) -> tuple[set[int], bool]:
+    """Match each sign once. Prefer an attached value over a spaced neighbour.
+
+    In a flattened row, "(20) %5" means 5 percent. A tie like "20 % 5"
+    needs the page unless another sign already accounts for one value.
+    """
+    choices: dict[int, list[tuple[int, int]]] = {m.start(): [] for m in re.finditer("%", text)}
+    starts = {m.start(): i for i, m in enumerate(numbers)}
+    for prefix in _PREFIX.finditer(text):
+        if (index := starts.get(prefix.end())) is not None:
+            choices[prefix.start()].append((int(len(prefix[0]) > 1), index))
+    for i, number in enumerate(numbers):
+        if suffix := _SUFFIX.match(text, number.end()):
+            choices[suffix.end() - 1].append((int(len(suffix[0]) > 1), i))
+
+    rates: set[int] = set()
+    ties: list[tuple[int, int]] = []
+    for options in choices.values():
+        if len(options) == 2 and options[0][0] == options[1][0]:
+            ties.append((options[0][1], options[1][1]))
+        elif options:
+            rates.add(min(options)[1])
+    # Propagate an unambiguous endpoint through adjacent rates in either direction.
+    for sequence in (ties, reversed(ties)):
+        for left, right in sequence:
+            if left in rates or right in rates:
+                rates.update((left, right))
+    return rates, len(rates) != len(choices)
+
+
+def _tokens(text: str) -> tuple[Counter[tuple[str, str]], bool]:
     text = normalise_digits(normalise_rtl_extract(unicodedata.normalize("NFKC", text)))
     text = text.translate(str.maketrans("٪٫٬", "%.,"))
     tokens: Counter[tuple[str, str]] = Counter()
-    for match in _NUMBER.finditer(text):
+    numbers = list(_NUMBER.finditer(text))
+    rates, uncertain = _rates(text, numbers)
+    for i, match in enumerate(numbers):
         value = match["value"]
         tokens["number", value] += 1
-        if match["prefix"] or match["suffix"]:
+        if i in rates:
             tokens["percentage", value] += 1
     for word in _NEGATION.findall(fold_arabic_for_match(text)):
         tokens["negation", word] += 1
-    return tokens
+    return tokens, uncertain
 
 
 def _article_text(el: etree._Element, *, prose_only: bool = False) -> str:
@@ -226,8 +255,13 @@ def audit_arabic_retention(
             and not is_lifted_note(child)
         ]
         report.compared += 1
-        before, after = _tokens(spans[0]), _tokens(" ".join(content))
+        before, source_uncertain = _tokens(spans[0])
+        after, target_uncertain = _tokens(" ".join(content))
+        if source_uncertain or target_uncertain:
+            report.ambiguous_rates.append(number)
         for key in before - after:
+            if key[0] == "percentage" and target_uncertain:
+                continue
             report.losses.append(Loss(number, article.get("eId"), *key, before[key], after[key]))
     return report
 
