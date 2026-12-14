@@ -16,6 +16,7 @@ a migrated PostgreSQL database.
 | [uv](https://docs.astral.sh/uv/) | the source checkout | Pins dependencies in `uv.lock`. |
 | Git | the source checkout | |
 | Poppler | ingesting PDFs | Renders PDF pages to images. `brew install poppler` (macOS), `apt install poppler-utils` (Debian, Ubuntu). |
+| Tesseract, optional | cutting UN treaty copies without a text layer | Reads the language of scanned pages. `brew install tesseract tesseract-lang` (macOS), `apt install tesseract-ocr tesseract-ocr-fra tesseract-ocr-spa` (Debian, Ubuntu). |
 | Docker with Compose | the database | |
 | An OpenAI-compatible model endpoint | ingesting scans, search, comparison | Not needed here or for the [Quickstart](quickstart.md). |
 
