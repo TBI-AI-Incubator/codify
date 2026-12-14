@@ -566,11 +566,17 @@ def _marker_num_pattern(config: JurisdictionConfig | None) -> str:
         slash_letter=numbering is not None and numbering.insertion_style == "slash_alpha",
     )
     if structuring and structuring.arabic_feminine_ordinals:
-        # An unsupported following hundred must not turn a long number into
-        # its units (or a compound into its first word on backtracking).
+        # Both the profile and the built-in grammar can fall back to a
+        # shorter ordinal. Only a unit can start a teen or compound ten.
+        # After a completed ten, عشرة may begin the body on the next line.
+        units = "|".join(
+            rf"(?<=\b{re.escape(word)})"
+            for word, value in AR_ORDINAL_TO_INT.items()
+            if 1 <= value <= 9
+        )
         pattern += (
-            r"(?!(?<=[ء-ي])\s+(?:بعد\s+ال[ء-ي]*م(?:ائة|ئة)"
-            r"|عشرة?\b|وال(?:عشر|ثلاث|أربع|خمس|ست|سبع|ثمان|تسع)(?:ون|ين)\b))"
+            r"(?!(?<=[ء-ي])\s+بعد\s+ال[ء-ي]*م(?:ائة|ئة))"
+            rf"(?!(?:{units})\s+(?:عشرة?|وال(?:عشر|ثلاث|أربع|خمس|ست|سبع|ثمان|تسع)(?:ون|ين))\b)"
         )
     return pattern
 
@@ -961,7 +967,11 @@ def _declare_out_of_order(
 
 
 def _declare_numbering_gaps(
-    anchors: list[StructuralAnchor], spans: list[AmbiguitySpan], basic_kind: str | None
+    anchors: list[StructuralAnchor],
+    spans: list[AmbiguitySpan],
+    basic_kind: str | None,
+    *,
+    config: JurisdictionConfig | None = None,
 ) -> None:
     """Holes in each container's numbering, classified but not closed."""
     groups: dict[tuple[str, str], list[StructuralAnchor]] = {}
@@ -980,7 +990,7 @@ def _declare_numbering_gaps(
         numbered = [
             (int(n), a)
             for a in members
-            if (n := _normalise_number(a.number)).isdigit() and n != "0"
+            if (n := _normalise_number(a.number, config=config)).isdigit() and n != "0"
         ]
         if len(numbered) < 2:
             continue
@@ -1009,7 +1019,12 @@ def _declare_numbering_gaps(
 
 
 def _declare_toc_without_body(
-    text: str, anchors: list[StructuralAnchor], spans: list[AmbiguitySpan], basic_kind: str | None
+    text: str,
+    anchors: list[StructuralAnchor],
+    spans: list[AmbiguitySpan],
+    basic_kind: str | None,
+    *,
+    config: JurisdictionConfig | None = None,
 ) -> None:
     """Cover-listed units no anchor claims. Keyed on the basic unit, not on
     `article`, or a `section`-based hierarchy reports every number absent."""
@@ -1026,7 +1041,7 @@ def _declare_toc_without_body(
         for a in anchors
         if a.kind == basic_kind
         and not a.quoted_amendment
-        and (n := _normalise_number(a.number)).isdigit()
+        and (n := _normalise_number(a.number, config=config)).isdigit()
     }
     absent = sorted(n for n in set(listed) if n not in present)
     if not absent:
@@ -1177,7 +1192,12 @@ def scan_anchors_with_ambiguity(
     )
     raw: list[StructuralAnchor] = []
     for match in regex.finditer(text):
-        if match.start() < toc_end:
+        # The match can start on the last newline of the contents page.
+        # Both the cover cutoff and quote mask refer to the marker itself.
+        marker_start = match.start()
+        while marker_start < match.end() and text[marker_start] in " \t\r\n":
+            marker_start += 1
+        if marker_start < toc_end:
             continue
         # A keyword match must not turn a dotted number into its integer prefix.
         if _partial_decimal_number(text, match):
@@ -1191,12 +1211,6 @@ def scan_anchors_with_ambiguity(
                 )
             )
             continue
-        # The match can begin on leading whitespace/newlines; quote state
-        # belongs to the marker's first real character (a mask that resets
-        # at a blank line has already released it there).
-        marker_start = match.start()
-        while marker_start < match.end() and text[marker_start] in " \t\r\n":
-            marker_start += 1
         if effective_quote[marker_start]:
             spans.append(
                 AmbiguitySpan(
@@ -1438,7 +1452,10 @@ def scan_anchors_with_ambiguity(
     raw = _fire(
         fires, "exclude_closing_tail", raw, _exclude_closing_tail(text, raw, country, spans)
     )
-    raw = _fire(fires, "drop_toc_duplicates", raw, _drop_toc_duplicates(raw, rank_map, spans))
+    config = load_config(country) if country else None
+    raw = _fire(
+        fires, "drop_toc_duplicates", raw, _drop_toc_duplicates(raw, rank_map, spans, config=config)
+    )
     raw = _fire(
         fires,
         "drop_lone_compilation_container",
@@ -1520,11 +1537,11 @@ def scan_anchors_with_ambiguity(
     # they found nothing. Counted by `emitted_by` because
     # `_declare_numbering_gaps` also calls `_declare_out_of_order`.
     mark = len(spans)
-    _declare_numbering_gaps(assigned, spans, basic_kind)
+    _declare_numbering_gaps(assigned, spans, basic_kind, config=config)
     for name in ("declare_numbering_gaps", "declare_out_of_order"):
         fires[name] = sum(1 for sp in spans[mark:] if sp.emitted_by == name)
     mark = len(spans)
-    _declare_toc_without_body(text, assigned, spans, basic_kind)
+    _declare_toc_without_body(text, assigned, spans, basic_kind, config=config)
     fires["declare_toc_without_body"] = len(spans) - mark
     mark = len(spans)
     _declare_untwinned_tail(text, assigned, spans, basic_kind, country)
@@ -3530,7 +3547,10 @@ def _drop_orphan_children(
 
 
 def _provisional_parents(
-    anchors: list[StructuralAnchor], rank_map: dict[str, float] | None = None
+    anchors: list[StructuralAnchor],
+    rank_map: dict[str, float] | None = None,
+    *,
+    config: JurisdictionConfig | None = None,
 ) -> list[tuple[tuple[str, str] | None, ...]]:
     """Ancestor (kind, num) chain per anchor."""
     chains: list[tuple[tuple[str, str] | None, ...]] = []
@@ -3540,7 +3560,7 @@ def _provisional_parents(
         while stack and stack[-1][0] >= rank:
             stack.pop()
         chains.append(tuple(item for _, item in stack))
-        stack.append((rank, (a.kind, _normalise_number(a.number))))
+        stack.append((rank, (a.kind, _normalise_number(a.number, config=config))))
     return chains
 
 
@@ -3675,6 +3695,8 @@ def _drop_toc_duplicates(
     anchors: list[StructuralAnchor],
     rank_map: dict[str, float] | None = None,
     spans: list[AmbiguitySpan] | None = None,
+    *,
+    config: JurisdictionConfig | None = None,
 ) -> list[StructuralAnchor]:
     """Drop anchors sharing (ancestor chain, kind, number), keeping the one the sibling
     sequence places there and the later occurrence otherwise.
@@ -3685,10 +3707,10 @@ def _drop_toc_duplicates(
     """
     if not anchors:
         return anchors
-    chains = _provisional_parents(anchors, rank_map)
+    chains = _provisional_parents(anchors, rank_map, config=config)
     groups: dict[tuple[tuple[tuple[str, str] | None, ...], str, str], list[int]] = {}
     for idx, a in enumerate(anchors):
-        key = (chains[idx], a.kind, _normalise_number(a.number))
+        key = (chains[idx], a.kind, _normalise_number(a.number, config=config))
         groups.setdefault(key, []).append(idx)
     siblings: dict[tuple[tuple[tuple[str, str] | None, ...], str], list[int]] = {}
     for idx, a in enumerate(anchors):

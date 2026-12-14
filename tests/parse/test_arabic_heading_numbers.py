@@ -6,7 +6,7 @@ from lxml import etree
 
 from codify.arabic_ordinals import feminine_ordinals
 from codify.jurisdictions import load_config
-from codify.pipeline.enrich.anchors import cached_regex, scan_anchors
+from codify.pipeline.enrich.anchors import cached_regex, scan_anchors, scan_anchors_with_ambiguity
 from codify.pipeline.enrich.bluebell import ordinal_eid_words, parse_to_akn
 from codify.pipeline.enrich.scaffold import (
     BodyBlock,
@@ -107,6 +107,32 @@ def test_wrapped_number_stays_on_one_scaffold_line() -> None:
 def test_unsupported_hundreds_do_not_fall_back_to_a_teen_or_its_units() -> None:
     text = "المادة الثالثة عشرة بعد الثلاثمائة:\nيدون القرار."
     assert not scan_anchors(text, cached_regex("sa", "act"), country="sa", doctype="act")
+
+
+def test_number_words_in_prose_after_complete_tens_and_hundreds() -> None:
+    text = "المادة العشرون\nعشرة أيام هي مدة الاعتراض.\nالمادة المائتان\nعشرة أيام للتنفيذ."
+    anchors = scan_anchors(text, cached_regex("sa", "act"), country="sa", doctype="act")
+    assert [a.akn_eid for a in anchors] == ["art_20", "art_200"]
+
+
+def test_digit_contents_and_word_body_share_an_address() -> None:
+    text = "المادة 242\nالمادة الثانية والأربعين بعد المائتين:\nيصدر القرار."
+    [article] = scan_anchors(text, cached_regex("sa", "act"), country="sa", doctype="act")
+    assert article.akn_eid == "art_242"
+    assert article.number == "الثانية والأربعين بعد المائتين"
+
+
+def test_cover_and_body_agree_on_missing_ordinal() -> None:
+    cover = "الفهرس\n" + "".join(f"المادة {n}\n" for n in range(201, 206))
+    body = "".join(
+        f"المادة {word} بعد المائتين:\nينشر القرار.\n"
+        for word in ("الأولى", "الثالثة", "الرابعة", "الخامسة")
+    )
+    scan = scan_anchors_with_ambiguity(
+        cover + body, cached_regex("sa", "act"), country="sa", doctype="act", toc_end=len(cover)
+    )
+    assert [s.detail["absent"] for s in scan.ambiguity if s.kind == "toc_without_body"] == [[202]]
+    assert [s.detail["missing"] for s in scan.ambiguity if s.kind == "numbering_gap"] == [[202]]
 
 
 def test_reindex_uses_the_same_profile_as_the_parser() -> None:
