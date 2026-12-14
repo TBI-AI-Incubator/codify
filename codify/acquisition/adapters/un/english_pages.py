@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
+from difflib import SequenceMatcher
 from typing import Literal
 
 Label = Literal["en", "other", "mixed", "unknown", "filler"]
@@ -454,16 +455,20 @@ def _duplicate_copy(
     if len(a) != len(b) or _gap(a, b) < 4 or not any(labels[i] == "other" for i in range(lo, hi)):
         return False
     for pa, pb in zip(a, b):
-        wa = _WORD.findall(texts[pa].lower())
-        wb = _WORD.findall(texts[pb].lower())
-        if not wa or not wb:
+        ta = _HEADING_TOKEN.findall(texts[pa].lower())
+        tb = _HEADING_TOKEN.findall(texts[pb].lower())
+        if not ta or not tb:
             return False
-        if wa[:12] != wb[:12]:
-            sa_h, sb_h = set(wa[:12]), set(wb[:12])
-            if len(sa_h & sb_h) / len(sa_h | sb_h) < _DUPLICATE_OVERLAP:
-                return False
-        sa, sb = set(wa), set(wb)
-        if len(sa & sb) / len(sa | sb) < _DUPLICATE_OVERLAP:
+        if (
+            ta[:12] != tb[:12]
+            and SequenceMatcher(None, ta[:12], tb[:12]).ratio() < _DUPLICATE_OVERLAP
+        ):
+            return False
+        if [t for t in ta if t.isdigit() and len(t) >= 2] != [
+            t for t in tb if t.isdigit() and len(t) >= 2
+        ]:
+            return False
+        if SequenceMatcher(None, ta, tb).ratio() < _DUPLICATE_OVERLAP:
             return False
     return True
 
@@ -472,6 +477,8 @@ def _deduplicate(
     candidates: list[list[int]], texts: Sequence[str], labels: Sequence[Label]
 ) -> list[list[int]]:
     """Drop later identical copies of an earlier English block bound into the same file."""
+    if len(candidates) > 12:
+        return candidates
     unique: list[list[int]] = []
     for c in candidates:
         if not any(_duplicate_copy(prev, c, texts, labels) for prev in unique):
@@ -516,13 +523,14 @@ def _choose(
     if later and _opens_annex(texts, labels, later[0][0]) and later[0] not in near:
         near.append(later[0])
     # A later block past a bilingual testimonium or signatory list belongs to a following
-    # instrument (e.g. a Protocol of Signature or Optional Protocol) unless it names `title`.
+    # instrument (e.g. a Protocol of Signature or Optional Protocol) when it names one.
     near = [
         c
         for c in near
         if not (
             c[0] > pick[-1]
             and not _named([c], texts, title)
+            and bool(_INSTRUMENT.search(texts[c[0]][:200]))
             and any(
                 _signature_list(texts[i]) or _bilingual_closing(texts[i])
                 for i in range(pick[-1] + 1, c[0])

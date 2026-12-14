@@ -1262,6 +1262,36 @@ def test_repetitive_foreign_prose_between_english_runs_is_not_bridged() -> None:
         english_pages([_FR, _EN, _EN, foreign, _EN, _EN, _FR])
 
 
+def test_blocks_differing_only_by_a_number_are_not_deduplicated() -> None:
+    first = [f"AMENDMENT TO THE HARBOUR PROTOCOL {_EN} within 30 days.", _EN]
+    second = [f"AMENDMENT TO THE HARBOUR PROTOCOL {_EN} within 90 days.", _EN]
+    with pytest.raises(AmbiguousEnglishBlocks):
+        english_pages(
+            [*first, *[_FR] * 8, *second, *[_FR] * 8],
+            title="Amendment to the Harbour Protocol",
+        )
+
+
+def test_plain_annex_past_bilingual_signatories_still_raises() -> None:
+    sigs = (
+        "FOR FRANCE: POUR LA FRANCE: FOR NORWAY: POUR LA NORVEGE: "
+        "FOR BELGIUM: POUR LA BELGIQUE: Sous réserve de ratification"
+    )
+    pages = [
+        _FR,
+        f"CONVENTION ON HARBOUR LANTERNS {_EN}",
+        _EN,
+        _EN,
+        *[_FR] * 10,
+        sigs,
+        f"ANNEX I TECHNICAL STANDARDS {_EN}",
+        _EN,
+        *[_FR] * 10,
+    ]
+    with pytest.raises(AmbiguousEnglishBlocks):
+        english_pages(pages, title="Convention on Harbour Lanterns")
+
+
 @pytest.mark.asyncio
 async def test_discover_yields_nothing_for_another_class() -> None:
     assert [r async for r in _acquirer().discover(DiscoveryQuery(doctype="resolution"))] == []
