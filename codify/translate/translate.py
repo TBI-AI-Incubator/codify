@@ -46,6 +46,7 @@ from codify.translate.translate_bodies import (
     translate_bodies,
 )
 from codify.translate.write import (
+    _length_implausible,
     apply_translation_to_akn,
     conclusions_p_slots,
     preamble_p_slots,
@@ -365,12 +366,6 @@ _SLOT_MARK = re.compile(
 )
 # Batched so one truncated response cannot strand a long contents list.
 _SLOT_BATCH = 40
-# A translation is the same order of magnitude as its source; far outside the band
-# is appended commentary or a fragment, both safer retried. The floor makes the
-# ratio meaningful: seven Arabic characters become forty English, so short lines are exempt.
-_SLOT_LEN_MAX_RATIO = 4.0
-_SLOT_LEN_MIN_RATIO = 0.25
-_SLOT_LEN_FLOOR = 80
 
 
 def _slot_prompt(batch: list[tuple[int, str]], *, location: str, target_language: str) -> str:
@@ -408,19 +403,6 @@ def _parse_slots(raw: str) -> tuple[dict[int, str], int]:
             continue
         out[key] = text
     return out, repeated
-
-
-def _length_implausible(source: str, target: str) -> bool:
-    """True when a translated slot's length is too far from its source's to be
-    a translation of it. Short slots are exempt via the floor, where ratios are
-    meaningless."""
-    src_len, tgt_len = len(source.strip()), len(target.strip())
-    if max(src_len, tgt_len) <= _SLOT_LEN_FLOOR:
-        return False
-    if not src_len:
-        return False
-    ratio = tgt_len / src_len
-    return ratio > _SLOT_LEN_MAX_RATIO or ratio < _SLOT_LEN_MIN_RATIO
 
 
 async def _translate_flat_lines(

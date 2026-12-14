@@ -144,6 +144,8 @@ async def test_missing_or_changed_amount_does_not_shift_a_neighbouring_cell() ->
         ("≤ 5", "≥ 5"),
         ("5–8", "5 8"),
         ("3 − 2", "3 2"),
+        ("09:15", "09 15"),
+        ("2 : 1", "2 1"),
     ],
 )
 async def test_preserve_fractions_signs_and_ranges(amount: str, altered: str) -> None:
@@ -179,3 +181,11 @@ async def test_sanitise_prose_on_both_sides_of_a_literal_tag_but_keep_attributes
     out, flags = await _translate(source, pairs)
     assert not flags
     assert f"fee 14.50%{tag} only" in out
+
+
+@pytest.mark.asyncio
+async def test_truncated_fragment_keeps_whole_paragraph() -> None:
+    source = _SOURCE.replace("وفق", "يدفع المستأجر أجرة المرسى عن كل شهر من أشهر السنة " * 3)
+    out, flags = await _translate(source, _GOOD)
+    assert out == source
+    assert flags[0]["code"] == "translate_table_cell_fallback"

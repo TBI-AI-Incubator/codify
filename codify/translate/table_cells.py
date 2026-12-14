@@ -18,7 +18,7 @@ from codify.akn.vocabulary import BORROWED_ANCESTORS, local_name
 from codify.core.llm import LLMClient, is_connection_class_error
 from codify.translate.audit import _has_alien_letters, alien_patterns_for
 from codify.translate.translate_bodies import _UNTRANSLATED_MARKER
-from codify.translate.write import _sanitise_target_text
+from codify.translate.write import _length_implausible, _sanitise_target_text
 
 _NS = f"{{{AKN_NS}}}"
 _EXCLUDED = BORROWED_ANCESTORS | {"authorialNote", "table"}
@@ -26,14 +26,15 @@ _SYSTEM = (
     "Translate legislative table cells. Each group contains the text fragments of one "
     "paragraph in reading order, including the labels of links. Return one translation "
     "per key, keeping each fragment in its original place. Copy numbers, signs, "
-    "percentages and literal tags exactly. Return plain text without commentary."
+    "percentages, times, ratios and literal tags exactly. Return plain text "
+    "without commentary."
 )
 # Keep literal tags out of the script check. Inequalities such as "< 5" are prose.
 _TAG = re.compile(r"""</?[a-zA-Z!?](?:"[^"]*"|'[^']*'|[^"'<>])*>""")
 # Compare each fragment separately so even moving an amount into a link fails.
 _PROTECTED = regex.compile(
     _TAG.pattern
-    + r"|(?:[+−-]\s*)?[.,٫]?\d+(?:[.,/٬٫’'\u00a0\u202f]\d+)*"
+    + r"|(?:[+−-]\s*)?[.,٫]?\d+(?:(?:[.,/٬٫’'\u00a0\u202f]|\s*[:：]\s*)\d+)*"
     + r"|[\p{N}\p{Sm}\p{Sc}\p{Pd}%٪‰‱]"
 )
 _INVALID_XML = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
@@ -96,6 +97,7 @@ def _replacement(slot: _Slot, text: str, alien: list[re.Pattern[str]]) -> str | 
     prose = "".join(parts[::2])
     if (
         not any(c.isalpha() for c in prose)
+        or _length_implausible(_TAG.sub("", source), prose)
         or _INVALID_XML.search(target)
         or _UNTRANSLATED_MARKER in target
         or _has_alien_letters(prose, alien)
