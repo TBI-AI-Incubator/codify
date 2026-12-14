@@ -58,8 +58,8 @@ _FIELDS = {
 
 
 _MAX_REDIRECTS = 5
-# Latin scripts only: other scripts come out garbled, which the classifier reads as foreign.
-_SCAN_LANGUAGES = ("eng", "fra", "spa")
+# No Russian or Arabic: their models read dot-leader tables as their own script.
+_SCAN_LANGUAGES = ("eng", "fra", "spa", "chi_sim")
 _SCAN_DPI = 150
 _SCAN_TIMEOUT = 120
 

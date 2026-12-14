@@ -944,11 +944,13 @@ def test_cut_english_raises_the_cut_error_when_tesseract_fails(
     assert isinstance(raised.value.__cause__, subprocess.TimeoutExpired)
 
 
-@pytest.mark.parametrize(("listed", "found"), [("eng fra spa", True), ("eng fra", False)])
+@pytest.mark.parametrize(
+    ("listed", "found"), [("eng fra spa chi_sim", True), ("eng fra spa", False)]
+)
 def test_tesseract_missing_a_language_counts_as_absent(
     monkeypatch: pytest.MonkeyPatch, listed: str, found: bool
 ) -> None:
-    out = f'List of available languages in "/x" (3):\n{listed.replace(" ", chr(10))}\n'
+    out = f'List of available languages in "/x":\n{listed.replace(" ", chr(10))}\n'
     monkeypatch.setattr(treaties.shutil, "which", lambda _: "/x/tesseract")
     monkeypatch.setattr(
         treaties.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0, out, "")
@@ -956,7 +958,7 @@ def test_tesseract_missing_a_language_counts_as_absent(
     assert (treaties._tesseract() == "/x/tesseract") is found
 
 
-@pytest.mark.skipif(treaties._tesseract() is None, reason="needs Tesseract with eng, fra, spa")
+@pytest.mark.skipif(treaties._tesseract() is None, reason="needs Tesseract and its languages")
 def test_read_scans_reads_an_image_page() -> None:
     from PIL import Image, ImageDraw, ImageFont
 
