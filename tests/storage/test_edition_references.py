@@ -40,7 +40,7 @@ async def _edition(
     # The correction changes the expression URI but keeps the legal date.
     doc = Document(
         frbr_work_uri=work,
-        frbr_expression_uri=f"{work}/{language}@{stamp}",
+        frbr_expression_uri=f"{work}/{language}" + (f"@{stamp}" if stamp else ""),
         language=language,
         expression_date=date(2020, 1, 1),
         body=[
@@ -211,3 +211,33 @@ async def test_named_fragment_uses_the_enclosing_row_of_that_edition(session: As
     assert current.target_provision_id == child.id
     assert missing.target_provision_id is missing.target_law_id is None
     assert stats.resolved_enclosing == 2
+
+
+async def test_undated_expression_is_a_pin_even_in_a_later_self_link(session: AsyncSession) -> None:
+    work = f"/akn/xa/act/2020/{uuid4().hex}"
+    root = (await _edition(session, work, ""))["art_1"]
+    child = (await _edition(session, work, "2023-01-01", parent=root.version_id))["art_1"]
+    historic = _link(session, child, f"{work}/eng#art_1")
+    missing = _link(session, child, f"{work}/eng#art_2")
+    await resolve_references_for_version(session, child.version_id)
+    assert historic.target_provision_id == root.id
+    assert missing.target_provision_id is missing.target_law_id is None
+
+
+async def test_publisher_link_follows_the_citing_wording_date(session: AsyncSession) -> None:
+    from codify.storage.official_sources import upsert_official_ids, write_official_anchors
+
+    work = f"/akn/xa/act/2020/{uuid4().hex}"
+    target = (await _edition(session, work))["art_1"]
+    revised = (await _edition(session, work, "2022-01-01", parent=target.version_id))["art_2"]
+    key = str(uuid4().int)[:12]
+    await upsert_official_ids(session, "riigi-teataja", [(key, work, "redaction")])
+    await write_official_anchors(session, target.version_id, {"art_1": "para1"})
+    await write_official_anchors(session, revised.version_id, {"art_2": "para1"})
+    source_work = f"/akn/xa/act/2020/{uuid4().hex}"
+    source = (await _edition(session, source_work))["art_1"]
+    child = (await _edition(session, source_work, "2023-01-01", parent=source.version_id))["art_1"]
+    for citing, expected in ((source, target), (child, revised)):
+        link = _link(session, citing, f"https://www.riigiteataja.ee/akt/{key}#para1")
+        await resolve_references_for_version(session, citing.version_id)
+        assert link.target_provision_id == expected.id

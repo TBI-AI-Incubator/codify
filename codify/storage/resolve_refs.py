@@ -21,7 +21,7 @@ from sqlalchemy import text as text_clause
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col
 
-from codify.frbr import UNKNOWN_YEAR, expression_uri_version, parse_source_ref
+from codify.frbr import UNKNOWN_YEAR, parse_source_ref, wording_date
 from codify.jurisdictions import try_load_config
 from codify.pipeline.formats.eu_directive import on_the_cpu_pool
 from codify.provenance import ParsedUrl, parse_official_url
@@ -337,12 +337,19 @@ _ARABIC_DIGITS = "٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹"
 _DIGIT_FOLD = {ord(c): str(i % 10) for i, c in enumerate(_ARABIC_DIGITS)}
 
 
+@dataclass(frozen=True)
+class _LawTarget:
+    law_id: uuid.UUID
+    version_id: uuid.UUID
+    expression_of: str | None = None
+
+
 @dataclass
 class _LawCache:
-    """Per-run memo: work URI → (law_id, latest version_id) or None."""
+    """One run resolves targets in the citing corpus."""
 
     corpus_id: uuid.UUID = DEFAULT_CORPUS_ID
-    by_uri: dict[str, tuple[uuid.UUID, uuid.UUID] | None] = field(default_factory=dict)
+    by_uri: dict[str, _LawTarget | None] = field(default_factory=dict)
     by_number: dict[str, list[tuple[uuid.UUID, uuid.UUID]]] = field(default_factory=dict)
     # law_id -> title, for the check that the citing text names the instrument.
     titles: dict[uuid.UUID, tuple[str | None, str | None]] = field(default_factory=dict)
@@ -548,39 +555,36 @@ async def _law_by_number(
     return hits
 
 
-async def _law_latest_version(
-    session: AsyncSession, cache: _LawCache, work_uri: str
-) -> tuple[uuid.UUID, uuid.UUID] | None:
-    if work_uri in cache.by_uri:
-        return cache.by_uri[work_uri]
-    # An expression names one stored version. Never relax a missing pin to a
-    # work, even when its year and number match another expression.
-    if expression_uri_version(work_uri):
-        pinned = (
-            await session.execute(
-                select(Version.law_id, Version.id).where(
-                    Version.corpus_id == cache.corpus_id, Version.expression_uri == work_uri
-                )
-            )
-        ).one_or_none()
-        cache.by_uri[work_uri] = (pinned[0], pinned[1]) if pinned else None
-        return cache.by_uri[work_uri]
-
+async def _law_target(session: AsyncSession, cache: _LawCache, uri: str) -> _LawTarget | None:
+    if uri in cache.by_uri:
+        return cache.by_uri[uri]
     current = text_clause(current_version_sql("laws.id", allow_future=True))
     row = (
         await session.execute(
             select(Law.id, Version.id)
             .join(Version, Version.law_id == Law.id)
             .where(Law.corpus_id == cache.corpus_id)
-            .where(Law.frbr_work_uri == work_uri)
+            .where(Law.frbr_work_uri == uri)
             .where(Version.id == current)
         )
     ).one_or_none()
     if row is None:
+        # An expression can be undated. Match its stored URI before relaxing
+        # the work's date slot, and remember the pin for self-links as well.
+        pinned = (
+            await session.execute(
+                select(Version.law_id, Version.id, Law.frbr_work_uri)
+                .join(Law, Law.id == Version.law_id)
+                .where(Version.corpus_id == cache.corpus_id, Version.expression_uri == uri)
+            )
+        ).one_or_none()
+        if pinned is not None:
+            cache.by_uri[uri] = _LawTarget(*pinned)
+            return cache.by_uri[uri]
         # Date-slot tolerance (some sources cite a full date where the work is
         # homed under a year):
         # match year-form and dated-form alike, unique law only.
-        m = _DATE_SLOT.match(work_uri)
+        m = _DATE_SLOT.match(uri)
         if m:
             base, year, number = m.groups()
             laws = (
@@ -596,10 +600,10 @@ async def _law_latest_version(
                 )
             ).all()
             if len({r[2] for r in laws}) == 1:
-                cache.by_uri[work_uri] = (laws[0][0], laws[0][1])
-                return cache.by_uri[work_uri]
-    cache.by_uri[work_uri] = (row[0], row[1]) if row else None
-    return cache.by_uri[work_uri]
+                cache.by_uri[uri] = _LawTarget(laws[0][0], laws[0][1])
+                return cache.by_uri[uri]
+    cache.by_uri[uri] = _LawTarget(*row) if row else None
+    return cache.by_uri[uri]
 
 
 async def _stamp_unit(
@@ -628,20 +632,20 @@ async def _law_version_in_force(
 ) -> tuple[uuid.UUID, uuid.UUID | None] | None:
     """The held version in force on `on` (the latest not after it). Where every held version
     is later, only the law: a unit of text that did not exist yet is no target."""
-    if on is None:
-        return await _law_latest_version(session, cache, work_uri)
     key = (work_uri, on)
     if key not in cache.in_force:
-        hit = await _law_latest_version(session, cache, work_uri)
+        hit = await _law_target(session, cache, work_uri)
         if hit is None:
             cache.in_force[key] = None
+        elif on is None or hit.expression_of is not None:
+            cache.in_force[key] = (hit.law_id, hit.version_id)
         else:
             # A corrected expression may retain the original legal date. Its
             # wording cannot answer a citation from before that expression.
             selected = await version_id_as_at(
-                session, hit[0], on, corpus_id=cache.corpus_id, strict=True
+                session, hit.law_id, on, corpus_id=cache.corpus_id, strict=True
             )
-            cache.in_force[key] = (hit[0], selected)
+            cache.in_force[key] = (hit.law_id, selected)
     return cache.in_force[key]
 
 
@@ -983,17 +987,26 @@ async def resolve_references_for_version(
     stats = ResolveStats()
     source = (
         await session.execute(
-            select(Version.expression_date, Version.corpus_id, Law.id, Law.frbr_work_uri)
+            select(
+                Version.expression_date,
+                Version.expression_uri,
+                Version.corpus_id,
+                Law.id,
+                Law.frbr_work_uri,
+            )
             .join(Law, Version.law_id == Law.id)
             .where(Version.id == version_id)
         )
     ).one_or_none()
     if source is None:
         return stats
-    citing_date, corpus_id, source_law_id, source_work = source
+    legal_date, expression_uri, corpus_id, source_law_id, source_work = source
+    citing_date = wording_date(expression_uri, legal_date)
     # A qualified self-link belongs to the citing text even when reading a
     # historical edition or a translation. This cache lives for one version.
-    cache = _LawCache(corpus_id=corpus_id, by_uri={source_work: (source_law_id, version_id)})
+    cache = _LawCache(
+        corpus_id=corpus_id, by_uri={source_work: _LawTarget(source_law_id, version_id)}
+    )
     anchors: dict[str, _Anchors | None] = {}
     rows = (
         await session.execute(
@@ -1101,18 +1114,18 @@ async def resolve_references_for_version(
             ref.target_law_id = hits[0][0]
             stats.resolved_by_number += 1
             continue
-        hit = await _law_latest_version(session, cache, work_uri)
+        hit = await _law_target(session, cache, work_uri)
         if hit is None:
             stats.unknown_law += 1
             continue
-        law_id, target_version_id = hit
+        law_id, target_version_id = hit.law_id, hit.version_id
         # A unique year-form alias can also name the citing work.
-        pinned = expression_uri_version(work_uri) is not None
+        pinned = hit.expression_of is not None
         if law_id == source_law_id and not pinned:
             target_version_id = version_id
         # Before the unit branches: a unit of an unconfirmed law is an
         # unconfirmed stamp wearing a narrower target.
-        named_work = work_uri.rsplit("/", 1)[0] if pinned else work_uri
+        named_work = hit.expression_of or work_uri
         if not await _law_is_named(session, cache, ref, law_id, source_text, named_work, stats):
             continue
         if eid:
