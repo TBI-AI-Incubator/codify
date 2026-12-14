@@ -85,36 +85,30 @@ def _walk_sql(
         final_join = "JOIN"
         uri_expr = "NULL"
         section_expr = "NULL"
-    allowed_ctes = ""
     allowed_edge = ""
     if restrict_jurisdictions:
-        allowed_ctes = """
-    allowed_provisions AS (
-        SELECT p.id
-        FROM provisions p
-        JOIN versions v ON v.id = p.version_id
-        JOIN laws l ON l.id = v.law_id
-        JOIN jurisdictions j ON j.id = l.jurisdiction_id
-        WHERE lower(j.code) = ANY(:jurisdictions)
-    ),
-    allowed_sections AS (
-        SELECT s.id
-        FROM sections s
-        JOIN versions v ON v.id = s.version_id
-        JOIN laws l ON l.id = v.law_id
-        JOIN jurisdictions j ON j.id = l.jurisdiction_id
-        WHERE lower(j.code) = ANY(:jurisdictions)
-    ),
-    """
-        # `far` is selected from two fixed column names above, never caller input.
+        # Per-hop PK probes avoid materialising every provision and section in
+        # the tenant's jurisdictions on large corpora. `far` is selected from
+        # two fixed column names above, never caller input.
         allowed_edge = (
-            f"\n          AND (cr.{far} IS NULL OR "  # noqa: S608
-            f"cr.{far} IN (SELECT id FROM allowed_provisions))"
-            "\n          AND (cr.target_section_id IS NULL OR "
-            "cr.target_section_id IN (SELECT id FROM allowed_sections))"
+            f"\n          AND (cr.{far} IS NULL OR EXISTS ("  # noqa: S608
+            "\n              SELECT 1 FROM provisions ap"
+            "\n              JOIN versions av ON av.id = ap.version_id"
+            "\n              JOIN laws al ON al.id = av.law_id"
+            "\n              JOIN jurisdictions aj ON aj.id = al.jurisdiction_id"
+            f"\n              WHERE ap.id = cr.{far} AND lower(aj.code) = ANY(:jurisdictions)"
+            "\n          ))"
+            "\n          AND (cr.target_section_id IS NULL OR EXISTS ("
+            "\n              SELECT 1 FROM sections as_"
+            "\n              JOIN versions av ON av.id = as_.version_id"
+            "\n              JOIN laws al ON al.id = av.law_id"
+            "\n              JOIN jurisdictions aj ON aj.id = al.jurisdiction_id"
+            "\n              WHERE as_.id = cr.target_section_id"
+            "\n                AND lower(aj.code) = ANY(:jurisdictions)"
+            "\n          ))"
         )
     return f"""
-    WITH RECURSIVE {allowed_ctes}walk(edge_id, near_id, far_id, section_id, target_uri, ref_type,
+    WITH RECURSIVE walk(edge_id, near_id, far_id, section_id, target_uri, ref_type,
                         edge_class, depth, visited) AS (
         SELECT cr.id, cr.{near}, cr.{far}, cr.target_section_id, cr.target_uri,
                cr.ref_type, cr.edge_class, 1, ARRAY[CAST(:start AS uuid)]
@@ -371,6 +365,11 @@ async def effects_for_version(session: AsyncSession, version_id: uuid.UUID) -> l
     return [effect for owners in groups.values() for effect in max(owners.values(), key=len)]
 
 
+def _work_uri_like_pattern(work_uri: str) -> str:
+    escaped = work_uri.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"{escaped}/%"
+
+
 async def law_amendment_history(
     session: AsyncSession, law_id: uuid.UUID
 ) -> list[LawAmendmentRecord]:
@@ -379,17 +378,17 @@ async def law_amendment_history(
     then a stable id: AKN records no reliable per-mod date, so this is not a
     chronological timeline.
     """
-    work_prefix = Law.frbr_work_uri.concat("/")
+    work_uri = (
+        await session.execute(select(Law.frbr_work_uri).where(Law.id == law_id))
+    ).scalar_one_or_none()
+    if work_uri is None:
+        return []
     amending = aliased(Law)
     stmt = (
         select(AmendmentEffect, amending.title)
-        .select_from(Law)
-        .join(
-            AmendmentEffect,
-            func.left(AmendmentEffect.target_frbr_uri, func.length(work_prefix)) == work_prefix,
-        )
+        .select_from(AmendmentEffect)
         .outerjoin(amending, amending.frbr_work_uri == AmendmentEffect.authority_uri)
-        .where(Law.id == law_id)
+        .where(AmendmentEffect.target_frbr_uri.like(_work_uri_like_pattern(work_uri), escape="\\"))
         .order_by(AmendmentEffect.authority_uri, AmendmentEffect.id)
     )
     rows = (await session.execute(stmt)).all()
@@ -577,23 +576,27 @@ async def law_inbound_citations(
 async def _amendment_history_for_unit(
     session: AsyncSession, unit: type[Provision] | type[Section], unit_id: uuid.UUID
 ) -> list[AmendmentRecord]:
-    work_prefix = Law.frbr_work_uri.concat("/")
+    target = (
+        await session.execute(
+            select(unit.akn_eid, unit.akn_wid, Law.frbr_work_uri)
+            .select_from(unit)
+            .join(Version, Version.id == unit.version_id)
+            .join(Law, Law.id == Version.law_id)
+            .where(unit.id == unit_id)
+        )
+    ).first()
+    if target is None:
+        return []
+    akn_eid, akn_wid, work_uri = target
     stmt = (
         select(AmendmentEffect)
-        .select_from(unit)
-        .join(Version, Version.id == unit.version_id)
-        .join(Law, Law.id == Version.law_id)
-        .join(
-            AmendmentEffect,
-            and_(
-                func.left(AmendmentEffect.target_frbr_uri, func.length(work_prefix)) == work_prefix,
-                or_(
-                    AmendmentEffect.target_akn_wid == unit.akn_wid,
-                    func.split_part(AmendmentEffect.target_frbr_uri, "#", 2) == unit.akn_eid,
-                ),
+        .where(
+            AmendmentEffect.target_frbr_uri.like(_work_uri_like_pattern(work_uri), escape="\\"),
+            or_(
+                AmendmentEffect.target_akn_wid == akn_wid,
+                func.split_part(AmendmentEffect.target_frbr_uri, "#", 2) == akn_eid,
             ),
         )
-        .where(unit.id == unit_id)
         .order_by(AmendmentEffect.authority_uri, AmendmentEffect.id)
     )
     rows = (await session.execute(stmt)).scalars().all()
