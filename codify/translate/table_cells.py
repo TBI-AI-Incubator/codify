@@ -35,8 +35,8 @@ _TAG = re.compile(r"""</?[a-zA-Z!?](?:"[^"]*"|'[^']*'|[^"'<>])*>""")
 # Parentheses can carry the sign of an accounting amount, even across a link.
 _PROTECTED = regex.compile(
     _TAG.pattern
-    + r"|(?:[+−-]\s*)?[.,٫]?\d+(?:(?:[.,٬٫’'\u00a0\u202f]|\s*[:：/／]\s*)\d+)*"
-    + r"|[\p{N}\p{Sm}\p{Sc}\p{Pd}%٪‰‱()（）]"
+    + r"|(?:[+−-]\s*)?[.,٫．，﹒﹐]?\d+(?:(?:[.,٬٫．，﹒﹐’'\u00a0\u202f]|\s*[:：﹕/／⁄]\s*)\d+)*"
+    + r"|[\p{N}\p{Sm}\p{Sc}\p{Pd}%٪％﹪‰‱()（）﹙﹚]"
 )
 _INVALID_XML = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
 
