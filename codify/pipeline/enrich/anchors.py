@@ -1421,15 +1421,15 @@ def scan_anchors_with_ambiguity(
         fires["scan_attachment_outlines"] = len(outlines)
         raw.extend(outlines)
         raw.sort(key=lambda a: a.char_offset)
+    # A replacement can share a number with the host. Record its position
+    # before tail exclusion or deduplication can remove that evidence.
+    quoted_lines = frozenset(
+        _marker_line_start(text, a.char_offset) for a in raw if a.quoted_amendment
+    )
     # Before TOC dedup: an appended instrument restarts its numbers, and left in,
     # its twins would eject the body's own provisions.
     raw = _fire(
         fires, "exclude_closing_tail", raw, _exclude_closing_tail(text, raw, country, spans)
-    )
-    # A replacement can share a number with the host. Record its position
-    # before deduplication removes the evidence that it was quoted.
-    quoted_lines = frozenset(
-        _marker_line_start(text, a.char_offset) for a in raw if a.quoted_amendment
     )
     raw = _fire(fires, "drop_toc_duplicates", raw, _drop_toc_duplicates(raw, rank_map, spans))
     raw = _fire(
@@ -1496,7 +1496,7 @@ def scan_anchors_with_ambiguity(
         1 for sp in spans if sp.emitted_by == "declare_orphaned_drops"
     )
     mark = len(spans)
-    _declare_act_boundary_suspected(text, raw, spans, country, doctype, quoted_lines)
+    _declare_act_boundary_suspected(text, raw, spans, country, doctype, quoted_lines, toc_end)
     fires["declare_act_boundary_suspected"] = len(spans) - mark
     assigned = _assign_eids(raw, rank_map, spans, _abbrev_map_for(country, doctype))
     # eIds assigned, not collisions raised: this pass runs on every document and
@@ -4426,6 +4426,7 @@ def _declare_act_boundary_suspected(
     country: str,
     doctype: str = "",
     quoted_lines: frozenset[int] = frozenset(),
+    toc_end: int = 0,
 ) -> None:
     """Declare evidence of multiple instruments. Some sources restart at a
     named heading without a closing formula, even if no marker was folded."""
@@ -4440,17 +4441,30 @@ def _declare_act_boundary_suspected(
         # The segmenter scans raw markers, never the anchor pipeline.
         from codify.pipeline.segment import segment
 
-        decision = segment(text, (), config=config, doctype=doctype, quoted_lines=quoted_lines)
+        # Respect the caller's known contents boundary even without dotted
+        # leaders. The segmenter works in body offsets, findings in source offsets.
+        offset = max(0, toc_end)
+        decision = segment(
+            text[offset:],
+            (),
+            config=config,
+            doctype=doctype,
+            quoted_lines=frozenset(max(0, line - offset) for line in quoted_lines),
+        )
         restarts = [part for part in decision.segments if "restart" in part.signals]
         if restarts:
             for part in restarts:
                 spans.append(
                     AmbiguitySpan(
                         kind="act_boundary_suspected",
-                        start=part.start,
-                        end=part.end,
+                        start=offset + part.start,
+                        end=offset + part.end,
                         emitted_by="declare_act_boundary_suspected",
-                        detail={"heading": part.heading, "heading_at": part.start, "restart": True},
+                        detail={
+                            "heading": part.heading,
+                            "heading_at": offset + part.start,
+                            "restart": True,
+                        },
                     )
                 )
             return

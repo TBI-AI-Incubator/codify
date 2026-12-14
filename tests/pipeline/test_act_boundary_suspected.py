@@ -85,6 +85,31 @@ def _suspected(text: str) -> list[AmbiguitySpan]:
     return [s for s in _scan(text).ambiguity if s.kind == "act_boundary_suspected"]
 
 
+def test_known_contents_end_excludes_undotted_listings_and_keeps_absolute_offsets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg = _config(segmentation={"act_heading_patterns": [HEADING], "guard_number_restarts": True})
+    cover = "Index\n" + "".join(f"Section {i}. Duty\n" for i in range(1, 6))
+    first = "\n".join(_act(1, "THE PORT ACT", 5)[:-3]) + "\n"
+    second = "\n".join(_act(2, "THE CHANNEL ACT", 4)[:-3])
+    with isolated_configs(monkeypatch, tmp_path / "jurisdictions", {COUNTRY: cfg}):
+        for body in (first, first + second):
+            scan = scan_anchors_with_ambiguity(
+                cover + body,
+                cached_regex(COUNTRY, DOCTYPE),
+                country=COUNTRY,
+                doctype=DOCTYPE,
+                toc_end=len(cover),
+            )
+            boundaries = [s for s in scan.ambiguity if s.kind == "act_boundary_suspected"]
+            if body == first:
+                assert not boundaries
+            else:
+                [boundary] = boundaries
+                assert boundary.start == boundary.detail["heading_at"] == len(cover + first)
+                assert boundary.end == len(cover + body)
+
+
 def test_restart_guard_without_a_closing_formula(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
