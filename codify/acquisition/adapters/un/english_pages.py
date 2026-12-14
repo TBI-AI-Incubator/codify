@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
+from difflib import SequenceMatcher
 from typing import Literal
 
 Label = Literal["en", "other", "mixed", "unknown", "filler"]
@@ -45,6 +46,7 @@ _CJK_PER_WORD = 2
 _COVER_LETTER = re.compile(r"attention:\s*treaty\s+services", re.I)
 _BOILERPLATE_CHARS = 1500
 _CLOSING = re.compile(r"in witness whereof|in faith whereof|done at|done in|hereby certify", re.I)
+_TESTIMONIUM = re.compile(r"in witness whereof|in faith whereof|hereby certify", re.I)
 _WORD = re.compile(r"[^\W\d_]+", re.UNICODE)
 _LATIN = re.compile(r"[A-Za-zÀ-ɏ]")
 _OTHER_SCRIPT = re.compile(r"[\u0250-\u02af\u0400-\u04ff\u0600-\u06ff]")
@@ -64,24 +66,33 @@ _PLAIN_WORD = re.compile(r"[^\W\d_]+[.,;:]?")
 _PROSE = 0.6
 _REFERENCE = re.compile(r"\W*C\.\s?N\.\s?\d")
 _LANGUAGE_LABEL = re.compile(
-    r"\b(arabic|chinese|french|russian|spanish)\W+authentic\W+text\b|texte\W+authentique", re.I
+    r"\b(arabic|chinese|french|russian|spanish)\W+authentic\W+text\b|texte\W+authentique",
+    re.I,
 )
 _SIGNATORY_EN = re.compile(r"\bFOR\b")
-_SIGNATORY_FR = re.compile(r"\bPO[UR]+\b")
+_SIGNATORY_FR = re.compile(r"\bPO\s*[UR]+\b")
+_SIGNATORY_ES = re.compile(r"\bPOR\b")
+_FRENCH_CLOSING = re.compile(r"en\s+foi\s+de\s+quoi|en\s+roi\s+de\s+quoi|fait\s+[àa]\b", re.I)
+_PROVISION_HEAD = re.compile(r"\b(?:article|section)\s+(?:\d+|[IVXLC]+)\b", re.I)
 _ANNEX = re.compile(r"\W*(annex|appendix|schedule)\b", re.I)
 _MIN_EVIDENCE = 4
 _MIXED_EVIDENCE = 20
 _LEAD = 3
 _OTHER_LEAD = 2
+_FACING_OTHER_RATIO = 15
 _EN_SHARE = 0.05
 _OTHER_PARAGRAPH = 15
+_TABLE_EN_FLOOR = 50
+_MAX_TABLE_GAP = 6
 _SHORT_CHARS = 120
+_NOISE_CHARS = 20
 _BLANK_CHARS = 3
 DOMINANCE = 3
 _TITLE_PAGES = 2
 _MAX_UNCLASSIFIED = 2
 _MIN_FACING_RUNS = 3
 _TITLE_SLACK = 6
+_DUPLICATE_OVERLAP = 0.8
 # Running heads a page may print above the heading: the depositary, the series, a certificate.
 _LETTERHEAD = frozenset(
     "unite natio unies treat serie recue trait certi true copy copie confo".split()
@@ -209,7 +220,7 @@ def _strongly_other(text: str) -> bool:
     if _sheet(text) or _other_script(text) or _LANGUAGE_LABEL.search(text):
         return True
     visible = "".join(_NUMERIC_MARK.sub("", _LEADER.sub("", text)).split())
-    if visible and sum(not c.isalnum() for c in visible) > _NOISE_SYMBOLS * len(visible):
+    if visible and sum(not c.isalnum() for c in visible) >= _NOISE_SYMBOLS * len(visible):
         return True
     words = _WORD.findall(text)
     lower = [w.lower() for w in words]
@@ -241,9 +252,13 @@ def _in_name(words: list[str], k: int) -> bool:
 
 
 def _furniture(text: str) -> bool:
-    """No words to read: blank, page numbers, or a lone document reference."""
-    short = _chars(text) < _SHORT_CHARS
-    return not _FURNITURE_WORD.search(text) or (short and bool(_REFERENCE.match(text)))
+    """No words to read: blank, page numbers, a lone OCR smudge, or a lone document reference."""
+    chars = _chars(text)
+    short = chars < _SHORT_CHARS
+    words = _FURNITURE_WORD.findall(text)
+    if not words or (short and bool(_REFERENCE.match(text))):
+        return True
+    return chars < _NOISE_CHARS and len(words) == 1 and _evidence(text)[:2] == (0, 0)
 
 
 def classify(text: str) -> Label:
@@ -258,13 +273,58 @@ def classify(text: str) -> Label:
     en, other, words = _evidence(text)
     if en + other >= _MIN_EVIDENCE:
         # OCR of another script yields a scatter of short English-looking tokens.
-        if en >= _LEAD * other and en >= _EN_SHARE * words and other < _OTHER_PARAGRAPH:
+        single_loanword = en >= _TABLE_EN_FLOOR and len(set(_stops(text))) <= 1
+        if (
+            en >= _LEAD * other
+            and en >= _EN_SHARE * words
+            and (other < _OTHER_PARAGRAPH or single_loanword)
+        ):
             return "en"
         if other >= _OTHER_LEAD * en:
             return "other"
         if en >= _MIXED_EVIDENCE:
             return "mixed"
     return "unknown" if _chars(text) >= _SHORT_CHARS else "filler"
+
+
+def _table_or_diagram(text: str, label: Label) -> bool:
+    """A numeric table, coordinate schedule or diagram between two English runs: not
+    depositary boilerplate, not a language label, and no genuine foreign running prose."""
+    if label in ("unknown", "filler"):
+        return True
+    if label != "other" or _sheet(text) or _LANGUAGE_LABEL.search(text):
+        return False
+    chars = _chars(text)
+    digits = sum(c.isdigit() for c in text)
+    if not chars or digits < 0.10 * chars:
+        return False
+    stops = _stops(text)
+    if _running(text) and stops:
+        return False
+    letters = [c for c in text if c.isalpha()]
+    latin = sum(1 for c in letters if _LATIN.match(c))
+    if letters and latin < 0.15 * len(letters):
+        return False
+    return len(set(stops)) <= 2
+
+
+def _bridge_tables(texts: Sequence[str], labels: Sequence[Label], runs: list[range]) -> list[range]:
+    """Merge consecutive English runs separated by a short internal table or diagram."""
+    if len(runs) < 2:
+        return runs
+    merged = [runs[0]]
+    for run in runs[1:]:
+        prev = merged[-1]
+        gap = range(prev.stop, run.start)
+        if (
+            1 <= len(gap) <= _MAX_TABLE_GAP
+            and (len(prev) >= 2 and len(run) >= 2 or len(prev) >= 5)
+            and all(_table_or_diagram(texts[i], labels[i]) for i in gap)
+        ):
+            merged[-1] = range(prev.start, run.stop)
+        else:
+            merged.append(run)
+    return merged
 
 
 def _runs(labels: Sequence[Label]) -> list[range]:
@@ -315,8 +375,12 @@ def _facing(texts: Sequence[str], labels: Sequence[Label], runs: list[range]) ->
 
 
 def _shows_english(text: str) -> bool:
-    """English running text or an English closing formula."""
-    return _evidence(text)[0] >= _MIN_EVIDENCE or bool(_CLOSING.search(text))
+    """English running text or an English closing formula; a few stray tokens on a long
+    foreign page do not count."""
+    en, other, _ = _evidence(text)
+    if _CLOSING.search(text):
+        return True
+    return en >= _MIN_EVIDENCE and other < _FACING_OTHER_RATIO * en
 
 
 def _stems(text: str) -> list[str]:
@@ -334,11 +398,15 @@ def _title_match(
     if not words:
         return 0.0, 0.0
     after = next(
-        (i for i in range(first + 1, len(texts)) if _chars(texts[i]) >= _BLANK_CHARS), None
+        (i for i in range(first + 1, len(texts)) if _chars(texts[i]) >= _BLANK_CHARS),
+        None,
     )
     near: set[str] = set()
     head = 0.0
-    for i in [*range(max(0, first - _TITLE_PAGES), first + 1), *([] if after is None else [after])]:
+    for i in [
+        *range(max(0, first - _TITLE_PAGES), first + 1),
+        *([] if after is None else [after]),
+    ]:
         opening = _stems(texts[i])
         lead_in = (
             k
@@ -349,6 +417,21 @@ def _title_match(
         near |= set(opening[: 2 * len(words) + _TITLE_SLACK])
         if not _names_other_instrument(texts[i], lead):
             head = max(head, sum(w in words for w in opening[: len(words)]) / len(words))
+            # A conference banner ("UNITED NATIONS CONFERENCE ON ...") may sit above the title.
+            if opening[:4] and "confe" in opening[:4] and _chars(texts[i]) < _MIN_TEXT_CHARS:
+                inst = next(
+                    (
+                        k
+                        for k, w in enumerate(opening[:_HEADING_WORDS])
+                        if k and lead and w == lead[:_STEM]
+                    ),
+                    None,
+                )
+                if inst:
+                    head = max(
+                        head,
+                        sum(w in words for w in opening[inst : inst + len(words)]) / len(words),
+                    )
     return len(words & near) / len(words), head
 
 
@@ -364,13 +447,56 @@ def _names_other_instrument(text: str, lead: str) -> bool:
     return False
 
 
+def _duplicate_copy(
+    a: list[int], b: list[int], texts: Sequence[str], labels: Sequence[Label]
+) -> bool:
+    """Two same-length English blocks, separated by another language, carrying the same text."""
+    lo, hi = (a[-1] + 1, b[0]) if a[0] < b[0] else (b[-1] + 1, a[0])
+    if len(a) != len(b) or _gap(a, b) < 4 or not any(labels[i] == "other" for i in range(lo, hi)):
+        return False
+    for pa, pb in zip(a, b):
+        ta = _HEADING_TOKEN.findall(texts[pa].lower())
+        tb = _HEADING_TOKEN.findall(texts[pb].lower())
+        if not ta or not tb:
+            return False
+        if (
+            ta[:12] != tb[:12]
+            and SequenceMatcher(None, ta[:12], tb[:12]).ratio() < _DUPLICATE_OVERLAP
+        ):
+            return False
+        if [t for t in ta if t.isdigit() and len(t) >= 2] != [
+            t for t in tb if t.isdigit() and len(t) >= 2
+        ]:
+            return False
+        if SequenceMatcher(None, ta, tb).ratio() < _DUPLICATE_OVERLAP:
+            return False
+    return True
+
+
+def _deduplicate(
+    candidates: list[list[int]], texts: Sequence[str], labels: Sequence[Label]
+) -> list[list[int]]:
+    """Drop later identical copies of an earlier English block bound into the same file."""
+    if len(candidates) > 12:
+        return candidates
+    unique: list[list[int]] = []
+    for c in candidates:
+        if not any(_duplicate_copy(prev, c, texts, labels) for prev in unique):
+            unique.append(c)
+    return unique
+
+
 def _choose(
-    candidates: list[list[int]], texts: Sequence[str], labels: Sequence[Label], title: str
+    candidates: list[list[int]],
+    texts: Sequence[str],
+    labels: Sequence[Label],
+    title: str,
 ) -> list[int]:
     """The candidate the title opens, else one dominant by English pages, else raise.
 
     Raises too when a candidate within a few pages, or an annex next after, may continue it.
     """
+    candidates = _deduplicate(candidates, texts, labels)
     texts_of = [c for c in candidates if sum(_chars(texts[i]) for i in c) >= _MIN_TEXT_CHARS]
     if texts_of and not _named(texts_of, texts, title) and _named(candidates, texts, title):
         # Only a short block carries the title: a brief instrument, or its title page.
@@ -396,6 +522,21 @@ def _choose(
     near = [c for c in candidates if c is not pick and _gap(c, pick) < _MIN_GAP]
     if later and _opens_annex(texts, labels, later[0][0]) and later[0] not in near:
         near.append(later[0])
+    # A later block past a bilingual testimonium or signatory list belongs to a following
+    # instrument (e.g. a Protocol of Signature or Optional Protocol) when it names one.
+    near = [
+        c
+        for c in near
+        if not (
+            c[0] > pick[-1]
+            and not _named([c], texts, title)
+            and bool(_INSTRUMENT.search(texts[c[0]][:200]))
+            and any(
+                _signature_list(texts[i]) or _bilingual_closing(texts[i])
+                for i in range(pick[-1] + 1, c[0])
+            )
+        )
+    ]
     if near:
         spans = [range(min(c[-1], pick[-1]) + 1, max(c[0], pick[0])) for c in near]
         mixed = sorted({i for span in spans for i in span if labels[i] == "mixed"})
@@ -437,7 +578,10 @@ def _named(candidates: list[list[int]], texts: Sequence[str], title: str) -> boo
 
 
 def _pick(
-    candidates: list[list[int]], texts: Sequence[str], labels: Sequence[Label], title: str
+    candidates: list[list[int]],
+    texts: Sequence[str],
+    labels: Sequence[Label],
+    title: str,
 ) -> list[int]:
     if len(candidates) == 1:
         return candidates[0]
@@ -452,7 +596,20 @@ def _pick(
         lone = len(heads) == 1 and all(
             j == best or size[best] >= DOMINANCE * s for j, s in enumerate(size)
         )
-        if lone or heads[0][0] >= _TITLE_HEAD:
+        lead = next(iter(_RAW_WORD.findall(_MARKUP.sub(" ", title).lower())), "")
+        first_text = texts[candidates[best][0]]
+        conference_banner = (
+            _chars(first_text) < _MIN_TEXT_CHARS and "confe" in _stems(first_text)[:4]
+        )
+        clear_sole = (
+            len(heads) == 1
+            and not (dominant and best != main)
+            and scores[best][0] >= 1.0
+            and all(j == best or scores[j][0] <= _TITLE_MATCH - 0.1 for j in range(len(candidates)))
+            and not _contradicts(candidates[best], texts, labels, title)
+            and (conference_banner or not _names_other_instrument(first_text, lead))
+        )
+        if lone or clear_sole or heads[0][0] >= _TITLE_HEAD:
             return candidates[best]
         if named == [main] and dominant:
             return candidates[main]
@@ -465,13 +622,18 @@ def _pick(
 
 
 def _settle_edges(
-    texts: Sequence[str], labels: Sequence[Label], pages: list[int], facing: bool
+    texts: Sequence[str],
+    labels: Sequence[Label],
+    pages: list[int],
+    facing: bool,
+    title: str = "",
 ) -> list[int]:
     """`pages` with a short neighbour that shows English and nothing else taken in, else raise.
 
     A page beside the English text, or in a facing layout the English-side page beyond the
     other language's, is left out only when plainly foreign or without words.
     """
+    title_stems = set(_stems(_MARKUP.sub(" ", title)))
     pages = list(pages)
     for step in (-1, 1):
         foreign = 0
@@ -489,12 +651,18 @@ def _settle_edges(
             blank = 0
             english_side = facing and foreign == 1
             english = _evidence(texts[i])[0] >= _MIN_EVIDENCE or _CLOSING.search(texts[i])
-            # An English closing formula beside another language is the treaty's own end.
+            # An English closing formula beside another language is the treaty's own end,
+            # except a purely bilingual testimonium or signatory list after the text.
             bilingual = bool(english) and not _sheet(texts[i])
-            closing = bool(_CLOSING.search(texts[i])) and not _sheet(texts[i])
-            if (
+            bilingual_cover = step < 0 and _strongly_other(texts[i]) and not _running(texts[i])
+            bilingual_end = step > 0 and (_signature_list(texts[i]) or _bilingual_closing(texts[i]))
+            closing_re = _CLOSING if step > 0 else _TESTIMONIUM
+            closing = (
+                bool(closing_re.search(texts[i])) and not _sheet(texts[i]) and not bilingual_end
+            )
+            if bilingual_end or (
                 _strongly_other(texts[i])
-                and not (english_side and bilingual)
+                and not (english_side and bilingual and not bilingual_cover)
                 and not closing
                 and not (_bilingual_prose(texts[i], labels[i]) and _running(texts[i]))
             ):
@@ -502,7 +670,15 @@ def _settle_edges(
             elif (
                 labels[i] != "en"
                 and _chars(texts[i]) < _SHORT_CHARS
-                and _english_only(texts[i])
+                and (
+                    _english_only(texts[i])
+                    or (
+                        step < 0
+                        and bool(title_stems)
+                        and len(title_stems & set(_stems(texts[i]))) / len(title_stems)
+                        >= _TITLE_MATCH
+                    )
+                )
                 and taken < _TITLE_PAGES
             ):
                 taken += 1
@@ -566,7 +742,10 @@ def _number(heading: str) -> str | None:
 
 def _opens_annex(texts: Sequence[str], labels: Sequence[Label], first: int) -> bool:
     """An annex heading on the block's first page or a short title page just before it."""
-    pages = [first, *(i for i in range(first - 1, max(-1, first - 1 - _TITLE_PAGES), -1))]
+    pages = [
+        first,
+        *(i for i in range(first - 1, max(-1, first - 1 - _TITLE_PAGES), -1)),
+    ]
     for i in pages:
         if i != first and labels[i] != "filler":
             break
@@ -638,7 +817,12 @@ def _closing_stop(texts: Sequence[str], labels: Sequence[Label], stop: int) -> i
     show only English, and through a closing formula; unread text before the next language raises.
     """
     end = stop
-    while end < len(texts) and (labels[end] in ("unknown", "filler") or _english_only(texts[end])):
+    while (
+        end < len(texts)
+        and (labels[end] in ("unknown", "filler") or _english_only(texts[end]))
+        and not _signature_list(texts[end])
+        and not _bilingual_closing(texts[end])
+    ):
         end += 1
     text_pages = [i for i in range(stop, end) if _chars(texts[i]) >= _SHORT_CHARS]
     if len(text_pages) > _MAX_UNCLASSIFIED:
@@ -651,11 +835,28 @@ def _closing_stop(texts: Sequence[str], labels: Sequence[Label], stop: int) -> i
             keep = i + 1
         elif _chars(texts[i]) >= _BLANK_CHARS:
             break
-    foreign = next((i for i in range(stop, end) if _evidence(texts[i])[1]), end)
+    foreign = next(
+        (
+            i
+            for i in range(stop, end)
+            if _evidence(texts[i])[1] or _signature_list(texts[i]) or _bilingual_closing(texts[i])
+        ),
+        end,
+    )
     closings = [i for i in range(stop, foreign) if _CLOSING.search(texts[i])]
     keep = max(keep, closings[-1] + 1) if closings else keep
-    # A page leaning to another language with no English opens the next language's text.
-    opens = foreign if foreign < end and not _evidence(texts[foreign])[0] else end
+    # A page leaning to another language with no English, or a bilingual signatory/closing
+    # page, opens the post-text section.
+    opens = (
+        foreign
+        if foreign < end
+        and (
+            not _evidence(texts[foreign])[0]
+            or _signature_list(texts[foreign])
+            or _bilingual_closing(texts[foreign])
+        )
+        else end
+    )
     unclassified = [i for i in text_pages if keep <= i < opens]
     if unclassified:
         raise UnclassifiedPageAfterEnglish(min(unclassified))
@@ -664,17 +865,34 @@ def _closing_stop(texts: Sequence[str], labels: Sequence[Label], stop: int) -> i
 
 def _signature_list(text: str) -> bool:
     """Signatory headings in two languages, as "FOR FRANCE: POUR LA FRANCE:"."""
-    return len(_SIGNATORY_EN.findall(text)) >= 2 and bool(_SIGNATORY_FR.search(text))
+    fr = len(_SIGNATORY_FR.findall(text))
+    return bool(fr) and (
+        len(_SIGNATORY_EN.findall(text)) >= 2 or (fr >= 2 and len(_SIGNATORY_ES.findall(text)) >= 2)
+    )
+
+
+def _bilingual_closing(text: str) -> bool:
+    """A bilingual testimonium ("EN FOI DE QUOI ... IN FAITH WHEREOF ...") with no articles."""
+    return (
+        bool(_FRENCH_CLOSING.search(text))
+        and bool(_CLOSING.search(text))
+        and not _PROVISION_HEAD.search(text)
+    )
 
 
 def _mixed_beside(texts: Sequence[str], labels: Sequence[Label], pages: list[int]) -> list[int]:
     """Mixed pages next to the English text, past pages without text, and mixed running
-    text (not a certificate or signature list) within a few pages, which may continue it."""
+    text (not a certificate, signature list or bilingual closing) within a few pages, which
+    may continue it."""
     found = {i for i in range(pages[0], pages[-1] + 1) if labels[i] == "mixed"}
     for step, edge in ((-1, pages[0]), (1, pages[-1])):
         i = edge + step
         while 0 <= i < len(labels) and labels[i] in ("mixed", "filler", "unknown"):
-            if labels[i] == "mixed":
+            if (
+                labels[i] == "mixed"
+                and not _signature_list(texts[i])
+                and not (step > 0 and _bilingual_closing(texts[i]))
+            ):
                 found.add(i)
             i += step
     lo, hi = max(0, pages[0] - _MIN_GAP), min(len(labels), pages[-1] + 1 + _MIN_GAP)
@@ -684,6 +902,7 @@ def _mixed_beside(texts: Sequence[str], labels: Sequence[Label], pages: list[int
         if labels[i] == "mixed"
         and not _BOILERPLATE.search(texts[i][:_BOILERPLATE_LEAD])
         and not _signature_list(texts[i])
+        and not _bilingual_closing(texts[i])
     }
     return sorted(found)
 
@@ -694,7 +913,14 @@ def _bilingual_prose(text: str, label: Label) -> bool:
     """
     words = text.split()
     prose = sum(bool(_PLAIN_WORD.fullmatch(w)) for w in words) >= _PROSE * len(words)
-    return label == "unknown" and bool(_stops(text)) and prose
+    stops = _stops(text)
+    en, other, _ = _evidence(text)
+    return (
+        label == "unknown"
+        and bool(stops)
+        and prose
+        and (other >= en or len(stops) >= _STRONG_OTHER)
+    )
 
 
 def _running(text: str) -> bool:
@@ -703,9 +929,15 @@ def _running(text: str) -> bool:
     return 2 * sum(w[:1].islower() for w in words) > len(words)
 
 
-def _foreign_inside(text: str, label: Label) -> bool:
+def _foreign_inside(text: str, label: Label, title_stems: set[str] | None = None) -> bool:
     """A kept page not read as English that shows another language."""
     if label == "filler":
+        if (
+            title_stems
+            and not _strongly_other(text)
+            and len(title_stems & set(_stems(text))) / len(title_stems) >= _TITLE_MATCH
+        ):
+            return False
         return bool(_stops(text)) or _strongly_other(text)
     return _bilingual_prose(text, label)
 
@@ -716,7 +948,7 @@ def english_pages(page_texts: Sequence[str], *, title: str = "") -> list[int]:
     Of several English texts, `title` or a `DOMINANCE`-fold size picks one; else raises.
     """
     labels = [classify(t) for t in page_texts]
-    runs = _runs(labels)
+    runs = _bridge_tables(page_texts, labels, _runs(labels))
     if not runs:
         mixed = [i for i, label in enumerate(labels) if label == "mixed"]
         if mixed:
@@ -741,9 +973,10 @@ def english_pages(page_texts: Sequence[str], *, title: str = "") -> list[int]:
     is_facing = any(pages is part for part in facing)
     if not is_facing:
         pages = list(range(pages[0], _closing_stop(page_texts, labels, pages[-1] + 1)))
-    pages = _settle_edges(page_texts, labels, pages, is_facing)
+    pages = _settle_edges(page_texts, labels, pages, is_facing, title)
+    title_stems = set(_stems(_MARKUP.sub(" ", title)))
     mixed = _mixed_beside(page_texts, labels, pages)
-    mixed += [i for i in pages if _foreign_inside(page_texts[i], labels[i])]
+    mixed += [i for i in pages if _foreign_inside(page_texts[i], labels[i], title_stems)]
     if mixed:
         raise MixedLanguagePages(sorted(set(mixed)))
     english = sum(labels[i] == "en" for i in pages)
