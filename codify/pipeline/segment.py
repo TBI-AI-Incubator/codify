@@ -523,6 +523,48 @@ def _within(offset: int, blocks: Sequence[tuple[int, int]]) -> bool:
     return any(start <= offset < end for start, end in blocks)
 
 
+def _guard_evidence(
+    text: str,
+    headings: list[_Heading],
+    markers: list[_Marker],
+    quoted_lines: frozenset[int],
+    rules: SegmentationConfig,
+    country: str,
+) -> tuple[list[_Heading], list[_Marker]]:
+    """Without page spans, keep a replacement heading from claiming the next act."""
+    offsets = [m.offset for m in markers]
+    retained: list[_Heading] = []
+    for i, heading in enumerate(headings):
+        end = headings[i + 1].start if i + 1 < len(headings) else len(text)
+        first = bisect_right(offsets, heading.start)
+        if first < len(offsets) and offsets[first] < end:
+            if _marker_line_start(text, offsets[first]) in quoted_lines:
+                continue
+        retained.append(heading)
+
+    # An undotted front list has no page evidence. Require an explicit
+    # contents label and only provision lines up to the first act heading.
+    start = 0
+    if retained and rules.contents_keywords:
+        front = text[: retained[0].start]
+        lines = [line.strip() for line in front.splitlines() if line.strip()]
+        labels = {w.strip().casefold() for w in rules.contents_keywords if w.strip()}
+        listed = {_marker_line_start(text, pos) for pos in offsets if pos < len(front)}
+        if (
+            len(lines) > 1
+            and lines[0].rstrip(":.").strip().casefold() in labels
+            and len(listed) == len(lines) - 1
+        ):
+            start = len(front)
+    return retained, [
+        m
+        for m in markers
+        if m.offset >= start
+        and _marker_line_start(text, m.offset) not in quoted_lines
+        and not _leads_to_page(text, m.offset, None, country)
+    ]
+
+
 def segment(
     text: str,
     spans: Sequence[PageSpan],
@@ -548,12 +590,9 @@ def segment(
         # A heading check without pages cannot reconcile a contents entry to
         # a page. Its dotted leader is still enough to withhold it as evidence
         # of the preceding act's numbering. Never invent a page or cut here.
-        markers = [
-            m
-            for m in markers
-            if _marker_line_start(text, m.offset) not in quoted_lines
-            and not _leads_to_page(text, m.offset, None, config.code)
-        ]
+        headings, markers = _guard_evidence(
+            text, headings, markers, quoted_lines, rules, config.code
+        )
     blocks, entries = _contents(text, rules, headings, markers, pages, config.code)
     checks = _Rules(config, blocks)
     # A region kept apart opens on its heading alone: its entry is no act to find.

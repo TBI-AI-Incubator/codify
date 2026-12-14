@@ -128,6 +128,10 @@ def test_restart_guard_without_a_closing_formula(
         listing = "Contents\n" + "".join(f"Section {i}. Duty .... {i}\n" for i in range(1, 5))
         assert not _suspected(listing + second)
         assert _suspected(listing + first + second)
+        plain = "Contents\n" + "".join(f"Section {i}. Duty {i}\n" for i in range(1, 5))
+        assert not _suspected(plain + second)
+        [after_listing] = _suspected(plain + first + second)
+        assert after_listing.start == len(plain + first)
         assert not _suspected(first + "ACT No. 3 OF 2020\nSection 6. Continuation")
         quoted_heading = second.replace("THE CHANNEL ACT", "THE CHANNEL ACT»")
         assert not _suspected(first + "The title reads «\n" + quoted_heading)
@@ -162,6 +166,14 @@ def test_guard_ignores_an_amendment_replacing_the_first_article(
         scan = scan_anchors_with_ambiguity(text, regex, country=code, doctype="code")
         assert scan.fires["mark_embedded_amendment_articles"] == 1
         assert not any(s.kind == "act_boundary_suspected" for s in scan.ambiguity)
+        prefix = host + "We substitute the following article:\n" + replacement
+        appended = "ACT No. 8 OF 2020\nArticle 1\nNext.\nArticle 2\nLast."
+        combined = scan_anchors_with_ambiguity(
+            prefix + appended, regex, country=code, doctype="code"
+        )
+        assert [s.start for s in combined.ambiguity if s.kind == "act_boundary_suspected"] == [
+            len(prefix)
+        ]
         separate = scan_anchors_with_ambiguity(
             host + "End.\n" + replacement, regex, country=code, doctype="code"
         )
