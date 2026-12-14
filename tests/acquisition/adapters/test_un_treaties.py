@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import subprocess
 import sys
 import time
 
@@ -20,6 +21,7 @@ from codify.acquisition.adapters.un import (
     UnTreatyAcquirer,
     UnTreatyMissing,
     english_pages,
+    treaties,
 )
 from codify.acquisition.adapters.un.english_pages import (
     EnglishBlockError,
@@ -867,6 +869,120 @@ def test_cut_english_takes_the_instrument_the_title_names() -> None:
     body, stats = cut_english(pdf, "Protocol on Lantern Oil")
     assert (stats["english_first_page"], stats["english_last_page"]) == (16, 18)
     assert "PROTOCOL ON LANTERN OIL" in (PdfReader(io.BytesIO(body)).pages[0].extract_text() or "")
+
+
+_SCANNED = [_FR, "", "", "", "", "", _ES]
+_SCANNED_READ = {1: _FR, 2: _EN, 3: _EN, 4: _EN, 5: _FR}
+
+
+def _fake_tesseract(
+    monkeypatch: pytest.MonkeyPatch, read: dict[int, str], *, binary: str | None = "tesseract"
+) -> list[list[int]]:
+    asked: list[list[int]] = []
+
+    def scans(found: str, pdf: bytes, pages: list[int]) -> dict[int, str]:
+        asked.append(pages)
+        return {i: read.get(i, "") for i in pages}
+
+    monkeypatch.setattr(treaties, "_tesseract", lambda: binary)
+    monkeypatch.setattr(treaties, "_read_scans", scans)
+    return asked
+
+
+def test_cut_english_reads_the_language_of_pages_without_text(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    asked = _fake_tesseract(monkeypatch, _SCANNED_READ)
+    body, stats = cut_english(make_pdf(_SCANNED))
+    assert asked == [[1, 2, 3, 4, 5]]
+    assert (stats["english_first_page"], stats["english_last_page"]) == (3, 5)
+    assert (stats["english_pages_without_text"], stats["pages_read_by_tesseract"]) == (3, 5)
+    assert all(not (p.extract_text() or "").strip() for p in PdfReader(io.BytesIO(body)).pages)
+
+
+def test_cut_english_without_tesseract_raises_as_before(monkeypatch: pytest.MonkeyPatch) -> None:
+    asked = _fake_tesseract(monkeypatch, _SCANNED_READ, binary=None)
+    with pytest.raises(EnglishBlockNotFound):
+        cut_english(make_pdf(_SCANNED))
+    assert asked == []
+
+
+def test_cut_english_keeps_tesseract_for_copies_the_text_layer_cuts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    asked = _fake_tesseract(monkeypatch, _SCANNED_READ)
+    _, stats = cut_english(_PDF)
+    assert asked == []
+    assert stats["pages_read_by_tesseract"] == 0
+
+
+def test_cut_english_raises_when_the_scans_read_as_no_english(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _fake_tesseract(monkeypatch, {i: _FR for i in range(1, 6)})
+    with pytest.raises(EnglishBlockNotFound):
+        cut_english(make_pdf(_SCANNED))
+
+
+def test_cut_english_raises_when_no_page_lacks_text(monkeypatch: pytest.MonkeyPatch) -> None:
+    asked = _fake_tesseract(monkeypatch, _SCANNED_READ)
+    with pytest.raises(EnglishBlockNotFound):
+        cut_english(make_pdf([_FR, _ES, _FR]))
+    assert asked == []
+
+
+def test_cut_english_raises_the_cut_error_when_tesseract_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail(binary: str, pdf: bytes, pages: list[int]) -> dict[int, str]:
+        raise subprocess.TimeoutExpired(binary, 120)
+
+    monkeypatch.setattr(treaties, "_tesseract", lambda: "tesseract")
+    monkeypatch.setattr(treaties, "_read_scans", fail)
+    with pytest.raises(EnglishBlockNotFound) as raised:
+        cut_english(make_pdf(_SCANNED))
+    assert isinstance(raised.value.__cause__, subprocess.TimeoutExpired)
+
+
+@pytest.mark.parametrize(
+    ("listed", "found"), [("eng fra spa chi_sim", True), ("eng fra spa", False)]
+)
+def test_tesseract_missing_a_language_counts_as_absent(
+    monkeypatch: pytest.MonkeyPatch, listed: str, found: bool
+) -> None:
+    out = f'List of available languages in "/x":\n{listed.replace(" ", chr(10))}\n'
+    monkeypatch.setattr(treaties.shutil, "which", lambda _: "/x/tesseract")
+    monkeypatch.setattr(
+        treaties.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0, out, "")
+    )
+    assert (treaties._tesseract() == "/x/tesseract") is found
+
+
+def test_tesseract_that_will_not_answer_counts_as_absent(monkeypatch: pytest.MonkeyPatch) -> None:
+    def hang(*args: object, **kwargs: object) -> None:
+        raise subprocess.TimeoutExpired("tesseract", 120)
+
+    monkeypatch.setattr(treaties.shutil, "which", lambda _: "/x/tesseract")
+    monkeypatch.setattr(treaties.subprocess, "run", hang)
+    assert treaties._tesseract() is None
+
+
+@pytest.mark.skipif(treaties._tesseract() is None, reason="needs Tesseract and its languages")
+def test_read_scans_reads_an_image_page() -> None:
+    from PIL import Image, ImageDraw, ImageFont
+
+    page = Image.new("L", (1275, 1650), 255)
+    words = _EN.split()
+    lines = [" ".join(words[k : k + 7]) for k in range(0, len(words), 7)]
+    ImageDraw.Draw(page).multiline_text(
+        (100, 150), "\n".join(lines), fill=0, font=ImageFont.load_default(size=40), spacing=20
+    )
+    pdf = io.BytesIO()
+    page.save(pdf, format="PDF", resolution=150)
+    binary = treaties._tesseract()
+    assert binary is not None
+    read = treaties._read_scans(binary, pdf.getvalue(), [0])
+    assert classify(read[0]) == "en"
 
 
 @pytest.mark.asyncio

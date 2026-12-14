@@ -13,6 +13,9 @@ from __future__ import annotations
 import asyncio
 import io
 import re
+import shutil
+import subprocess
+import tempfile
 from collections.abc import AsyncIterator
 from typing import ClassVar
 from urllib.parse import urljoin, urlsplit
@@ -22,7 +25,7 @@ import structlog
 from lxml import etree
 from pypdf import PdfReader, PdfWriter
 
-from codify.acquisition.adapters.un.english_pages import english_pages
+from codify.acquisition.adapters.un.english_pages import EnglishBlockNotFound, english_pages
 from codify.acquisition.base import (
     AcquiredDocument,
     BaseAcquirer,
@@ -55,6 +58,10 @@ _FIELDS = {
 
 
 _MAX_REDIRECTS = 5
+# No Russian or Arabic: their models read dot-leader tables as their own script.
+_SCAN_LANGUAGES = ("eng", "fra", "spa", "chi_sim")
+_SCAN_DPI = 150
+_SCAN_TIMEOUT = 120
 
 
 class UnTreatyMissing(KeyError):
@@ -128,7 +135,20 @@ def cut_english(pdf: bytes, title: str = "") -> tuple[bytes, dict[str, int]]:
     reader = PdfReader(io.BytesIO(pdf))
     pages = reader.pages
     texts = [p.extract_text() or "" for p in pages]
-    kept = english_pages(texts, title=title)
+    scanned: dict[int, str] = {}
+    try:
+        kept = english_pages(texts, title=title)
+    except EnglishBlockNotFound as missing:
+        unread = [i for i, text in enumerate(texts) if not text.strip()]
+        binary = _tesseract() if unread else None
+        if binary is None:
+            raise
+        try:
+            scanned = _read_scans(binary, pdf, unread)
+        except Exception as error:
+            logger.warning("un_treaty_tesseract_failed", error=str(error)[:300])
+            raise missing from error
+        kept = english_pages([scanned.get(i, text) for i, text in enumerate(texts)], title=title)
     writer = PdfWriter()
     blank = 0
     for i in kept:
@@ -142,8 +162,47 @@ def cut_english(pdf: bytes, title: str = "") -> tuple[bytes, dict[str, int]]:
         "english_last_page": kept[-1] + 1,
         "english_pages": len(kept),
         "english_pages_without_text": blank,
+        "pages_read_by_tesseract": len(scanned),
     }
     return buf.getvalue(), stats
+
+
+def _tesseract() -> str | None:
+    """The Tesseract binary, if it has every language in `_SCAN_LANGUAGES`."""
+    binary = shutil.which("tesseract")
+    if binary is None:
+        return None
+    try:
+        listed = subprocess.run(  # noqa: S603, fixed arguments
+            [binary, "--list-langs"], capture_output=True, text=True, timeout=_SCAN_TIMEOUT
+        ).stdout.split()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return binary if set(_SCAN_LANGUAGES) <= set(listed) else None
+
+
+def _read_scans(binary: str, pdf: bytes, pages: list[int]) -> dict[int, str]:
+    """Tesseract's text of each zero-based page, used only to tell the page's language."""
+    from pdf2image import convert_from_path
+
+    read = {}
+    with tempfile.NamedTemporaryFile(suffix=".pdf") as file:
+        file.write(pdf)
+        file.flush()
+        for i in pages:
+            image = convert_from_path(
+                file.name, dpi=_SCAN_DPI, first_page=i + 1, last_page=i + 1, grayscale=True
+            )[0]
+            png = io.BytesIO()
+            image.save(png, format="PNG")
+            read[i] = subprocess.run(  # noqa: S603, fixed arguments
+                [binary, "stdin", "stdout", "-l", "+".join(_SCAN_LANGUAGES)],
+                input=png.getvalue(),
+                capture_output=True,
+                check=True,
+                timeout=_SCAN_TIMEOUT,
+            ).stdout.decode()
+    return read
 
 
 class UnTreatyAcquirer(BaseAcquirer):
