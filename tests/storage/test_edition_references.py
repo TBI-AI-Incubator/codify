@@ -241,3 +241,36 @@ async def test_publisher_link_follows_the_citing_wording_date(session: AsyncSess
         link = _link(session, citing, f"https://www.riigiteataja.ee/akt/{key}#para1")
         await resolve_references_for_version(session, citing.version_id)
         assert link.target_provision_id == expected.id
+
+
+@pytest.mark.parametrize("older", ["2022-01-01", "2023-01-01T09:00:00Z"])
+async def test_work_links_order_corrections_by_wording_even_when_backfilled(
+    session: AsyncSession, older: str
+) -> None:
+    work = f"/akn/xa/act/2020/{uuid4().hex}"
+    root = (await _edition(session, work))["art_1"]
+    latest = await _edition(session, work, "2023-01-01T10:00:00Z", parent=root.version_id)
+    backfill = await _edition(session, work, older, parent=root.version_id)
+    source = (await _edition(session, f"/akn/xa/act/2020/{uuid4().hex}"))["art_1"]
+    direct = _link(session, source, f"{work}#art_1")
+    alias = _link(session, source, work.replace("/2020/", "/2020-01-01/") + "#art_2")
+    pinned = _link(session, source, f"{work}/eng@{older}#art_1")
+    await resolve_references_for_version(session, source.version_id)
+    assert direct.target_provision_id == latest["art_1"].id
+    assert alias.target_provision_id == latest["art_2"].id
+    assert pinned.target_provision_id == backfill["art_1"].id
+
+
+async def test_number_lookup_counts_works_not_corrections(session: AsyncSession) -> None:
+    from codify.storage.resolve_refs import _law_by_number, _LawCache
+
+    number = str(uuid4().int)[:12]
+    work = f"/akn/xa/act/2020/{number}"
+    root = (await _edition(session, work))["art_1"]
+    await _edition(session, work, "2023-01-01", parent=root.version_id)
+    await _edition(session, work, "2022-01-01", parent=root.version_id)
+    await _edition(session, work, corpus=await _create_corpus(session))
+    law_id = await session.scalar(select(Version.law_id).where(Version.id == root.version_id))
+    assert await _law_by_number(session, _LawCache(), "/akn/xa/act", number) == [law_id]
+    await _edition(session, f"/akn/xa/act/2021/{number}")
+    assert len(await _law_by_number(session, _LawCache(), "/akn/xa/act", number)) == 2
