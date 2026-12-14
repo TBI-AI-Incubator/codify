@@ -238,7 +238,7 @@ def _num_pattern_with(
         # of the next sentence ("ten days") could turn article 2 into 12.
         # Keep ordinary inline headings on a single line, longest first.
         inline = alts.replace(r"\s+", r"[^\S\r\n]+")
-        end = r"(?=[^\S\r\n]*(?:مكرر(?:ة)?\b[^\S\r\n]*)?(?:[:.،؛)\]–—-]|\r?\n|\Z))"
+        end = rf"(?={_BIS_SUFFIX}[^\S\r\n]*(?:[:.،؛)\]–—-]|\r?\n|\Z))"
         alts = rf"(?:{alts}){end}|{inline}"
     # Scoped case-sensitivity: the coverage denominator compiles with (?i),
     # and a case-blind ordinal counts the prose the scanner refuses, which

@@ -109,6 +109,13 @@ def test_unsupported_hundreds_do_not_fall_back_to_a_teen_or_its_units() -> None:
     assert not scan_anchors(text, cached_regex("sa", "act"), country="sa", doctype="act")
 
 
+def test_wrapped_heading_preserves_the_inserted_index() -> None:
+    text = "المادة الثانية عشرة\nبعد المائتين مكرر (1):\nينشر القرار."
+    [anchor] = scan_anchors(text, cached_regex("sa", "act"), country="sa", doctype="act")
+    assert anchor.akn_eid == "art_212bis1"
+    assert "بعد المائتين مكرر (1" in anchor.matched_text
+
+
 def test_first_body_word_cannot_extend_a_heading_across_lines() -> None:
     text = "المادة الثانية\nعشرة أيام هي مدة الاعتراض.\nالمادة الثالثة\nوالعشرون يوماً للرد."
     anchors = scan_anchors(text, cached_regex("sa", "act"), country="sa", doctype="act")
