@@ -570,7 +570,7 @@ def _marker_num_pattern(config: JurisdictionConfig | None) -> str:
         # its units (or a compound into its first word on backtracking).
         pattern += (
             r"(?!(?<=[ء-ي])\s+(?:بعد\s+ال[ء-ي]*م(?:ائة|ئة)"
-            r"|وال(?:عشر|ثلاث|أربع|خمس|ست|سبع|ثمان|تسع)(?:ون|ين)\b))"
+            r"|عشرة?\b|وال(?:عشر|ثلاث|أربع|خمس|ست|سبع|ثمان|تسع)(?:ون|ين)\b))"
         )
     return pattern
 
@@ -786,6 +786,9 @@ def _normalise_num(num: str | None) -> str | None:
     homoglyphs to Latin ("РОЗДІЛ І" → num "I") so eIds are ASCII and unique."""
     if num is None:
         return None
+    # A heading can wrap in the source, but each scaffold marker is one line.
+    # The raw match still spans the complete heading for the body slicer.
+    num = " ".join(num.split())
     bis = _split_bis(num)
     if bis is not None:
         base, idx = bis

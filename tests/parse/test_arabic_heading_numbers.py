@@ -8,6 +8,12 @@ from codify.arabic_ordinals import feminine_ordinals
 from codify.jurisdictions import load_config
 from codify.pipeline.enrich.anchors import cached_regex, scan_anchors
 from codify.pipeline.enrich.bluebell import ordinal_eid_words, parse_to_akn
+from codify.pipeline.enrich.scaffold import (
+    BodyBlock,
+    BodyFillResponse,
+    assemble_filled_scaffold,
+    scaffold_from_anchors,
+)
 from codify.pipeline.enrich.structure import normalise_rtl_extract
 
 
@@ -80,3 +86,24 @@ def test_article_numbers_survive_repeated_words_and_insertions() -> None:
     # This series is local to new parses. The existing backfill constructs
     # a database regex from the global list and cannot take this expansion.
     assert "الثانيةوالأربعينبعدالمائتين" not in ordinal_eid_words()
+
+
+def test_wrapped_number_stays_on_one_scaffold_line() -> None:
+    text = "المادة الثانية عشرة\nبعد المائتين:\nيسجل القرار."
+    anchors = scan_anchors(text, cached_regex("sa", "act"), country="sa", doctype="act")
+    [anchor] = anchors
+    assert "عشرة\nبعد" in anchor.matched_text
+    assert anchor.number == "الثانية عشرة بعد المائتين"
+    skeleton, index = scaffold_from_anchors(anchors, country="sa")
+    response = BodyFillResponse(bodies=[BodyBlock(eid="art_212", lines=["يسجل القرار."])])
+    filled = assemble_filled_scaffold(skeleton, index, response)
+    assert filled.count("بعد المائتين") == 1
+    xml = parse_to_akn(filled, "sa", "act", "2025", "9", "ara")
+    [article] = etree.fromstring(xml.encode()).findall(".//{*}article")
+    assert article.get("eId") == "art_212"
+    assert article.findtext("{*}num") == anchor.number
+
+
+def test_unsupported_hundreds_do_not_fall_back_to_a_teen_or_its_units() -> None:
+    text = "المادة الثالثة عشرة بعد الثلاثمائة:\nيدون القرار."
+    assert not scan_anchors(text, cached_regex("sa", "act"), country="sa", doctype="act")
