@@ -1149,6 +1149,14 @@ class SegmentationConfig(BaseModel):
             "Regexes matched at a line start; a `number` group, where present, is the label."
         ),
     )
+    guard_number_restarts: bool = Field(
+        default=False,
+        strict=True,
+        description=(
+            "Flag a declared act heading corroborated by a numbering restart when a source "
+            "is processed as one instrument, even if there is no formal closing phrase."
+        ),
+    )
     issue_heading_patterns: list[str] = Field(
         default_factory=list,
         description="The level above acts: a gazette issue within a bound volume.",

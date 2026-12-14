@@ -85,6 +85,34 @@ def _suspected(text: str) -> list[AmbiguitySpan]:
     return [s for s in _scan(text).ambiguity if s.kind == "act_boundary_suspected"]
 
 
+def test_restart_guard_without_a_closing_formula(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = "\n".join(_act(1, "THE PORT ACT", 5)[:-3]) + "\n"
+    second = "\n".join(_act(2, "THE CHANNEL ACT", 4)[:-3])
+    rules = {"act_heading_patterns": [HEADING], "guard_number_restarts": True}
+    cfg = _config(segmentation=rules)
+    cfg["closing_phrases"] = []
+    with isolated_configs(monkeypatch, tmp_path / "jurisdictions", {COUNTRY: cfg}):
+        [boundary] = _suspected(first + second)
+        assert boundary.detail["restart"]
+        assert (first + second)[boundary.start :].strip() == second.strip()
+        assert not _suspected(first)
+        assert not _suspected(second)
+        assert not _suspected(first + "ACT No. 3 OF 2020\nSection 6. Continuation")
+        quoted_heading = second.replace("THE CHANNEL ACT", "THE CHANNEL ACT»")
+        assert not _suspected(first + "The title reads «\n" + quoted_heading)
+        # A multi-section quotation across blank lines can exceed the quote
+        # mask's boundary. Preserve a review signal rather than folding it.
+        assert _suspected(first + "«\n" + second + "\n»")
+
+
+@pytest.mark.usefixtures("armed")
+def test_restart_guard_requires_opt_in() -> None:
+    first = "\n".join(_act(1, "THE PORT ACT", 5)[:-3]) + "\n"
+    assert not _suspected(first + "\n".join(_act(2, "THE CHANNEL ACT", 4)))
+
+
 @pytest.mark.usefixtures("armed")
 def test_two_acts_numbered_from_one_declare_the_boundary() -> None:
     text = _two_acts()
