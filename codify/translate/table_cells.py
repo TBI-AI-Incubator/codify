@@ -1,0 +1,146 @@
+"""Translate table text that cannot be written as a whole paragraph."""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Iterator
+from dataclasses import dataclass
+from itertools import batched, count
+from typing import cast
+
+import regex
+from lxml import etree
+from pydantic import BaseModel, StrictInt
+
+from codify.akn import AKN_NS
+from codify.akn.vocabulary import BORROWED_ANCESTORS, local_name
+from codify.core.llm import LLMClient, is_connection_class_error
+from codify.translate.audit import _has_alien_letters, alien_patterns_for
+from codify.translate.translate_bodies import _UNTRANSLATED_MARKER
+from codify.translate.write import _sanitise_target_text
+
+_NS = f"{{{AKN_NS}}}"
+_EXCLUDED = BORROWED_ANCESTORS | {"authorialNote", "table"}
+_SYSTEM = (
+    "Translate legislative table cells. Each group contains the text fragments of one "
+    "paragraph in reading order, including the labels of links. Return one translation "
+    "per key, keeping each fragment in its original place. Copy numbers, signs, "
+    "percentages and literal tags exactly. Return plain text without commentary."
+)
+# Compare each fragment separately so even moving an amount into a link fails.
+_PROTECTED = regex.compile(
+    r"<[^>]*>|[<>]|(?:[+−-]\s*)?\d+(?:[.,/٬٫’'\u00a0\u202f]\d+)*|[%٪‰\p{Sc}]"
+)
+_TAG = re.compile(r"<[^>]*>")
+_INVALID_XML = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
+
+
+class _Fragment(BaseModel):
+    key: StrictInt
+    text: str
+
+
+class _Translations(BaseModel):
+    fragments: list[_Fragment]
+
+
+@dataclass(frozen=True)
+class _Slot:
+    key: int
+    node: etree._Element
+    field: str
+    source: str
+
+
+def _paragraphs(root: etree._Element) -> Iterator[etree._Element]:
+    """Ordinary body and annex paragraphs already belong to the per-eId writer."""
+    for table in root.iter(_NS + "table"):
+        parent = table.getparent()
+        if parent is None or any(local_name(a.tag) in _EXCLUDED for a in table.iterancestors()):
+            continue
+        preface = parent.tag == _NS + "preface"
+        if not preface and parent.tag not in {
+            _NS + "intro",
+            _NS + "content",
+            _NS + "wrapUp",
+            _NS + "mainBody",
+        }:
+            continue
+        for row in table.iterchildren(_NS + "tr"):
+            for cell in row.iterchildren(_NS + "th", _NS + "td"):
+                for p in cell.iterchildren(_NS + "p"):
+                    # Only flat references are supported. A nested note or other
+                    # inline structure must never be flattened or partly patched.
+                    if (preface or len(p)) and all(c.tag == _NS + "ref" and len(c) == 0 for c in p):
+                        yield p
+
+
+def _slots(p: etree._Element, keys: Iterator[int]) -> Iterator[_Slot]:
+    for node in (p, *p):
+        for field in ("text",) if node is p else ("text", "tail"):
+            text = getattr(node, field)
+            if text and any(c.isalpha() for c in _TAG.sub("", text)):
+                yield _Slot(next(keys), node, field, text)
+
+
+def _replacement(slot: _Slot, text: str, alien: list[re.Pattern[str]]) -> str | None:
+    source = slot.source
+    target = _sanitise_target_text(text).strip()
+    if (
+        not any(c.isalpha() for c in _TAG.sub("", target))
+        or _INVALID_XML.search(target)
+        or _UNTRANSLATED_MARKER in target
+        or _has_alien_letters(target, alien)
+        or _PROTECTED.findall(target) != _PROTECTED.findall(source)
+    ):
+        return None
+    return source.replace(source.strip(), target, 1)
+
+
+async def translate_table_cells(
+    akn_xml: str, *, target_language: str, notes_block: str, llm: LLMClient
+) -> tuple[str, list[dict[str, str]]]:
+    """Patch skipped cells on the translated clone, atomically per paragraph."""
+    if "table" not in akn_xml:
+        return akn_xml, []
+    root = etree.fromstring(akn_xml.encode())
+    alien = alien_patterns_for(target_language)
+    flags: list[dict[str, str]] = []
+    keys = count()
+    groups = ((p, slots) for p in _paragraphs(root) if (slots := list(_slots(p, keys))))
+    changed = False
+    for batch in batched(groups, 20):
+        payload = [[{"key": s.key, "text": s.source.strip()} for s in slots] for _, slots in batch]
+        prompt = (
+            f"{notes_block}\n\nTarget language: {target_language}\n\n"
+            f"Cells:\n{json.dumps(payload, ensure_ascii=False)}"
+        )
+        try:
+            response = await llm.chat_schema(prompt, _Translations, system=_SYSTEM)
+        except Exception as exc:
+            if is_connection_class_error(exc):
+                raise
+            response = _Translations(fragments=[])
+        replies = {f.key: f.text for f in response.fragments}
+        expected = {s.key for _, slots in batch for s in slots}
+        if len(replies) != len(response.fragments) or not replies.keys() <= expected:
+            replies.clear()
+        for p, slots in batch:
+            replacements = [_replacement(s, replies.get(s.key, ""), alien) for s in slots]
+            if None in replacements:
+                flags.append(
+                    {
+                        "location": p.get("eId")
+                        or next((a.get("eId") for a in p.iterancestors() if a.get("eId")), "table"),
+                        "issue": "Table translation missing or unsafe. Source paragraph retained.",
+                        "code": "translate_table_cell_fallback",
+                    }
+                )
+                continue
+            changed = True
+            for slot, value in zip(slots, replacements, strict=True):
+                setattr(slot.node, slot.field, value)
+    if not changed:
+        return akn_xml, flags
+    return cast(str, etree.tostring(root, encoding="unicode")), flags

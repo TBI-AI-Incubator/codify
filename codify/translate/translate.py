@@ -39,6 +39,7 @@ from codify.translate.notes import (
 )
 from codify.translate.notes_audit import run_checks as run_notes_checks
 from codify.translate.repair import MAX_REPAIR_ITERATIONS, repair_provision
+from codify.translate.table_cells import translate_table_cells
 from codify.translate.translate_bodies import (
     DEFAULT_BATCH_SIZE,
     TranslatedBlock,
@@ -1022,6 +1023,11 @@ async def translate_document(
         conclusions_lines=conclusions_lines,
         expression_date=expression_date,
     )
+
+    akn_xml, table_flags = await translate_table_cells(
+        akn_xml, target_language=target_language, notes_block=notes_block, llm=llm
+    )
+    flags.extend(table_flags)
 
     # Use post-repair counts when the loop ran, otherwise the initial counts.
     if body_outcome.sentinels_missing_by_eid:

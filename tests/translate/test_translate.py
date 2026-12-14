@@ -370,3 +370,34 @@ def test_walk_source_flags_skipped_eidless_elements() -> None:
     assert summary.skipped_without_eid == 1
     assert "hcontainer" in summary.skipped_kinds
     assert len(units) == 1  # only the chapter, not the eidless child
+
+
+@pytest.mark.asyncio
+async def test_linked_cells_and_preface_tables_reach_translation_before_audit() -> None:
+    import json
+
+    class TableLLM(_StubLLM):
+        async def chat_schema(self, prompt: str, schema: Any, **kw: Any) -> Any:
+            if "Cells:\n" not in prompt:
+                return await super().chat_schema(prompt, schema, **kw)
+            groups = json.loads(prompt.split("Cells:\n")[1])
+            translations = {"النوع": "Type", "راجع": "See", "الرسم": "fee"}
+            return schema(
+                fragments=[
+                    {"key": f["key"], "text": translations[f["text"]]} for g in groups for f in g
+                ]
+            )
+
+    source = parse_to_akn(
+        "PREFACE\n  TABLE\n    TR\n      TH\n        النوع\n"
+        "BODY\n  ARTICLE 1\n    Before.\n    TABLE\n      TR\n        TC\n          الرسم\n"
+        "        TC\n          Ordinary cell\n    After.\n",
+        country="xa",
+        number="12",
+    ).replace(">الرسم</p>", '>راجع <ref href="#fee">الرسم</ref></p>')
+    result = await translate_document(source, target_language="English", llm=TableLLM())
+    assert ">Type</p>" in result.akn_xml
+    assert 'See <ref href="#fee">fee</ref>' in result.akn_xml
+    assert all(f">{s}</p>" in result.akn_xml for s in ("Before.", "Ordinary cell", "After."))
+    assert result.audit["front_matter_source_retained"] == 0
+    assert not any(f["code"] == "translate_table_cell_fallback" for f in result.flags)
