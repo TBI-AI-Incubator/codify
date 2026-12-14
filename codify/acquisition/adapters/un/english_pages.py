@@ -72,7 +72,7 @@ _SIGNATORY_EN = re.compile(r"\bFOR\b")
 _SIGNATORY_FR = re.compile(r"\bPO\s*[UR]+\b")
 _SIGNATORY_ES = re.compile(r"\bPOR\b")
 _FRENCH_CLOSING = re.compile(r"en\s+foi\s+de\s+quoi|en\s+roi\s+de\s+quoi|fait\s+[àa]\b", re.I)
-_PROVISION_HEAD = re.compile(r"\b(?:article|section)\s+\d", re.I)
+_PROVISION_HEAD = re.compile(r"\b(?:article|section)\s+(?:\d+|[IVXLC]+)\b", re.I)
 _ANNEX = re.compile(r"\W*(annex|appendix|schedule)\b", re.I)
 _MIN_EVIDENCE = 4
 _MIXED_EVIDENCE = 20
@@ -293,11 +293,18 @@ def _table_or_diagram(text: str, label: Label) -> bool:
         return True
     if label != "other" or _sheet(text) or _LANGUAGE_LABEL.search(text):
         return False
+    chars = _chars(text)
+    digits = sum(c.isdigit() for c in text)
+    if not chars or digits < 0.10 * chars:
+        return False
+    stops = _stops(text)
+    if _running(text) and stops:
+        return False
     letters = [c for c in text if c.isalpha()]
     latin = sum(1 for c in letters if _LATIN.match(c))
     if letters and latin < 0.15 * len(letters):
         return False
-    return len(set(_stops(text))) <= 2
+    return len(set(stops)) <= 2
 
 
 def _bridge_tables(texts: Sequence[str], labels: Sequence[Label], runs: list[range]) -> list[range]:
@@ -581,12 +588,18 @@ def _pick(
         lone = len(heads) == 1 and all(
             j == best or size[best] >= DOMINANCE * s for j, s in enumerate(size)
         )
+        lead = next(iter(_RAW_WORD.findall(_MARKUP.sub(" ", title).lower())), "")
+        first_text = texts[candidates[best][0]]
+        conference_banner = (
+            _chars(first_text) < _MIN_TEXT_CHARS and "confe" in _stems(first_text)[:4]
+        )
         clear_sole = (
             len(heads) == 1
             and not (dominant and best != main)
             and scores[best][0] >= 1.0
             and all(j == best or scores[j][0] <= _TITLE_MATCH - 0.1 for j in range(len(candidates)))
             and not _contradicts(candidates[best], texts, labels, title)
+            and (conference_banner or not _names_other_instrument(first_text, lead))
         )
         if lone or clear_sole or heads[0][0] >= _TITLE_HEAD:
             return candidates[best]

@@ -1232,6 +1232,36 @@ def test_short_title_cover_page_with_ocr_split_is_taken() -> None:
     ]
 
 
+def test_bilingual_page_with_roman_article_is_not_dropped_as_closing() -> None:
+    closing = (
+        f"ARTICLE XII {_EN} {_FR} "
+        "EN FOI DE QUOI les plénipotentiaires ont signé le présent Protocole. "
+        "IN FAITH WHEREOF the plenipotentiaries have signed the present Protocol."
+    )
+    with pytest.raises(EnglishBlockError):
+        english_pages([_FR, _EN, _EN, closing, _FR])
+
+
+def test_mixed_case_final_act_does_not_win_clear_sole_title_match() -> None:
+    final_act = [
+        f"Final Act of the Conference on the International Convention on Harbour Lanterns {_EN}",
+        _EN,
+        _EN,
+    ]
+    other = [_EN, _EN, _EN]
+    with pytest.raises(AmbiguousEnglishBlocks):
+        english_pages(
+            [*final_act, *[_FR] * 12, *other, *[_FR] * 12],
+            title="International Convention on Harbour Lanterns",
+        )
+
+
+def test_repetitive_foreign_prose_between_english_runs_is_not_bridged() -> None:
+    foreign = "Liste de ports et de quais. " * 12
+    with pytest.raises(AmbiguousEnglishBlocks):
+        english_pages([_FR, _EN, _EN, foreign, _EN, _EN, _FR])
+
+
 @pytest.mark.asyncio
 async def test_discover_yields_nothing_for_another_class() -> None:
     assert [r async for r in _acquirer().discover(DiscoveryQuery(doctype="resolution"))] == []
