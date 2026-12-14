@@ -467,6 +467,7 @@ def segment(
     config: JurisdictionConfig,
     furniture: Mapping[int, str] | None = None,
     doctype: str | None = None,
+    quoted_lines: frozenset[int] = frozenset(),
 ) -> Segmentation
 ```
 
