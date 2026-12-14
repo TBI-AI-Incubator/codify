@@ -91,6 +91,7 @@ def test_restart_guard_without_a_closing_formula(
     first = "\n".join(_act(1, "THE PORT ACT", 5)[:-3]) + "\n"
     second = "\n".join(_act(2, "THE CHANNEL ACT", 4)[:-3])
     rules = {"act_heading_patterns": [HEADING], "guard_number_restarts": True}
+    rules["contents_keywords"] = ["Contents"]
     cfg = _config(segmentation=rules)
     cfg["closing_phrases"] = []
     with isolated_configs(monkeypatch, tmp_path / "jurisdictions", {COUNTRY: cfg}):
@@ -99,6 +100,9 @@ def test_restart_guard_without_a_closing_formula(
         assert (first + second)[boundary.start :].strip() == second.strip()
         assert not _suspected(first)
         assert not _suspected(second)
+        listing = "Contents\n" + "".join(f"Section {i}. Duty .... {i}\n" for i in range(1, 5))
+        assert not _suspected(listing + second)
+        assert _suspected(listing + first + second)
         assert not _suspected(first + "ACT No. 3 OF 2020\nSection 6. Continuation")
         quoted_heading = second.replace("THE CHANNEL ACT", "THE CHANNEL ACT»")
         assert not _suspected(first + "The title reads «\n" + quoted_heading)

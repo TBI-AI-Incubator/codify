@@ -349,12 +349,14 @@ def _continues(text: str, heading: _Heading) -> bool:
     return any(_CONTINUES_RE.search(part) for part in (line, before))
 
 
-def _leads_to_page(text: str, at: int, pages: _Pages, country: str) -> bool:
+def _leads_to_page(text: str, at: int, pages: _Pages | None, country: str) -> bool:
     """The line at `at` ends in a live leader and the number of a page of this source."""
     end = text.find("\n", at)
     hits = _LEADER_RE.finditer(text, at, len(text) if end < 0 else end)
     found = next(_live(hits, text, country), None)
-    return found is not None and pages.pdf_page(int(normalise_digits(found.group(1)))) is not None
+    return found is not None and (
+        pages is None or pages.pdf_page(int(normalise_digits(found.group(1)))) is not None
+    )
 
 
 def _reference(
@@ -540,6 +542,11 @@ def segment(
     pages = _Pages(text, spans, furniture or {}, printed)
     headings = _headings(text, _heading_patterns(rules.act_heading_patterns), pages)
     markers = _markers(text, config, doctype or config.default_document_class)
+    if not spans and rules.guard_number_restarts:
+        # A heading check without pages cannot reconcile a contents entry to
+        # a page. Its dotted leader is still enough to withhold it as evidence
+        # of the preceding act's numbering. Never invent a page or cut here.
+        markers = [m for m in markers if not _leads_to_page(text, m.offset, None, config.code)]
     blocks, entries = _contents(text, rules, headings, markers, pages, config.code)
     checks = _Rules(config, blocks)
     # A region kept apart opens on its heading alone: its entry is no act to find.

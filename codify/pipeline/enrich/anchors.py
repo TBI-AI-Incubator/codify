@@ -4421,8 +4421,8 @@ def _declare_act_boundary_suspected(
     country: str,
     doctype: str = "",
 ) -> None:
-    """A fold whose run closes one instrument and opens another: two acts numbered
-    from 1 read as one, and keep-last took the earlier. Declared, never undone."""
+    """Declare evidence of multiple instruments. Some sources restart at a
+    named heading without a closing formula, even if no marker was folded."""
     from codify.pipeline.enrich.closing import _phrase_pattern, closing_phrases_for
 
     config = load_config(country) if country else None
