@@ -2089,6 +2089,12 @@ export interface components {
              */
             contents_keywords?: string[];
             /**
+             * Guard Number Restarts
+             * @description Flag a declared act heading corroborated by a numbering restart when a source is processed as one instrument, even if there is no formal closing phrase.
+             * @default false
+             */
+            guard_number_restarts: boolean;
+            /**
              * Issue Heading Patterns
              * @description The level above acts: a gazette issue within a bound volume.
              */
