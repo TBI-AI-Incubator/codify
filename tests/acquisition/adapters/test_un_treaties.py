@@ -84,12 +84,8 @@ def make_pdf(pages: list[str]) -> bytes:
         )
         safe = text.encode("latin-1", "replace").decode("latin-1")
         safe = safe.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
-        stream = (
-            f"BT /F1 9 Tf 10 700 Td ({safe}) Tj ET".encode("latin-1") if text else b""
-        )
-        objs.append(
-            b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"\nendstream"
-        )
+        stream = f"BT /F1 9 Tf 10 700 Td ({safe}) Tj ET".encode("latin-1") if text else b""
+        objs.append(b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"\nendstream")
     out = io.BytesIO(b"%PDF-1.4\n")
     offsets = []
     for i, body in enumerate(objs, 1):
@@ -125,12 +121,8 @@ def test_english_block_keeps_blank_pages_inside_and_its_english_title_page() -> 
         english_pages([_FR, _FR, "VIENNA CONVENTION", "", _EN, _EN, _FR])
 
 
-def test_an_english_title_page_is_taken_but_not_a_short_page_in_another_script() -> (
-    None
-):
-    assert english_pages(
-        [_FR, "CONVENTION ON THE HARBOUR LANTERNS", "", _EN, _EN, _FR]
-    ) == [
+def test_an_english_title_page_is_taken_but_not_a_short_page_in_another_script() -> None:
+    assert english_pages([_FR, "CONVENTION ON THE HARBOUR LANTERNS", "", _EN, _EN, _FR]) == [
         1,
         2,
         3,
@@ -143,12 +135,8 @@ def test_blank_pages_before_the_text_are_not_claimed() -> None:
     assert english_pages([_FR, "", "", _EN, _EN, "", _ES]) == [3, 4]
 
 
-def test_a_certificate_and_a_distant_stray_page_are_ignored_beside_a_dominant_block() -> (
-    None
-):
-    texts = (
-        [_EN] * 6 + [_FR] * 4 + ["I hereby certify that this is a true copy. " + _EN]
-    )
+def test_a_certificate_and_a_distant_stray_page_are_ignored_beside_a_dominant_block() -> None:
+    texts = [_EN] * 6 + [_FR] * 4 + ["I hereby certify that this is a true copy. " + _EN]
     assert english_pages(texts) == list(range(6))
     assert english_pages([_EN] * 6 + [_FR] * 12 + [_EN]) == list(range(6))
 
@@ -180,21 +168,15 @@ def test_an_unclassifiable_annex_is_kept_only_with_more_english_or_a_closing() -
     annex = " ".join(["Item 14 Lot 9 Block"] * 12)
     # Annex pages inside the English text keep the English page after them.
     assert english_pages([_EN] * 6 + [annex, annex, _EN, _FR]) == list(range(9))
-    assert english_pages([_EN] * 3 + [annex, "IN WITNESS WHEREOF", _FR]) == list(
-        range(5)
-    )
+    assert english_pages([_EN] * 3 + [annex, "IN WITNESS WHEREOF", _FR]) == list(range(5))
     with pytest.raises(UnclassifiedPageAfterEnglish) as err:
         english_pages([_EN] * 3 + [annex, _FR])
     assert err.value.page == 3
 
 
-def test_a_short_closing_page_stays_but_a_heading_in_no_known_language_does_not() -> (
-    None
-):
+def test_a_short_closing_page_stays_but_a_heading_in_no_known_language_does_not() -> None:
     assert english_pages([_EN, _EN, "Done at Geneva", _FR]) == [0, 1, 2]
-    assert english_pages(
-        [_EN, _EN, "", "TITRE DE LA CONVENTION EN FRANCAIS", "", _FR]
-    ) == [0, 1]
+    assert english_pages([_EN, _EN, "", "TITRE DE LA CONVENTION EN FRANCAIS", "", _FR]) == [0, 1]
     assert english_pages([_EN, _EN, "IN WITNESS WHEREOF", _FR]) == [0, 1, 2]
     assert english_pages([_EN, _EN, "C.N.12.1990 (Annex)", _FR]) == [0, 1]
     assert english_pages([_EN, _EN, "PROTOCOLE DE LA", "IN WITNESS WHEREOF", _FR]) == [
@@ -215,14 +197,10 @@ def test_a_signature_page_of_accented_names_after_the_text_is_kept_or_raises() -
         english_pages([_FR, _EN, _EN, packed, _FR])
 
 
-def test_treaty_wording_about_notifications_is_not_taken_for_a_depositary_sheet() -> (
-    None
-):
+def test_treaty_wording_about_notifications_is_not_taken_for_a_depositary_sheet() -> None:
     closing = f"{_EN} The amendment shall be circulated by depositary notification."
     assert english_pages([_EN, _EN, closing, _FR]) == [0, 1, 2]
-    sheet = (
-        "Reference: C.N.12.1990.TREATIES-1 (Depositary Notification) LANTERN CONVENTION"
-    )
+    sheet = "Reference: C.N.12.1990.TREATIES-1 (Depositary Notification) LANTERN CONVENTION"
     assert classify(sheet) == "other"
 
 
@@ -272,12 +250,8 @@ def test_a_page_without_text_between_facing_pages_of_another_language_raises() -
 
 
 def test_pages_after_a_blank_page_past_the_text_are_still_examined() -> None:
-    spanish = (
-        "Las Partes en la presente Convención acuerdan que los faroles se encenderán."
-    )
-    assert english_pages(
-        [*[_EN] * 5, "", "DONE at Lantern Town", spanish, _ES]
-    ) == list(range(7))
+    spanish = "Las Partes en la presente Convención acuerdan que los faroles se encenderán."
+    assert english_pages([*[_EN] * 5, "", "DONE at Lantern Town", spanish, _ES]) == list(range(7))
     table = " ".join(["Item 14 Lot 9 Block"] * 12)
     with pytest.raises(UnclassifiedPageAfterEnglish) as err:
         english_pages([*[_EN] * 5, "", table, _FR, _FR])
@@ -410,9 +384,7 @@ _BLANKS_END_TEXT = 5
 @st.composite
 def _copies(draw: st.DrawFn) -> list[tuple[str, str]]:
     kinds = draw(
-        st.lists(
-            st.sampled_from(["E", "E", "F", "F", "B", "blank"]), min_size=1, max_size=24
-        )
+        st.lists(st.sampled_from(["E", "E", "F", "F", "B", "blank"]), min_size=1, max_size=24)
     )
     return [(k, draw(st.sampled_from(_TRUTH[k]))) for k in kinds]
 
@@ -450,9 +422,7 @@ def test_a_bilingual_page_at_either_end_raises() -> None:
         english_pages([*[_EN] * 4, bilingual, _FR])
     with pytest.raises(MixedLanguagePages):
         english_pages([_FR, bilingual, *[_EN] * 4, _FR])
-    testimonium = (
-        f"IN WITNESS WHEREOF the undersigned have signed this Convention. {_FR} {_FR}"
-    )
+    testimonium = f"IN WITNESS WHEREOF the undersigned have signed this Convention. {_FR} {_FR}"
     with pytest.raises(UnclassifiedPageAfterEnglish):
         english_pages([*[_EN, _FR] * 5, testimonium, _FR])
 
@@ -468,9 +438,7 @@ def test_final_clause_pages_are_not_taken_for_sheets_or_foreign_pages() -> None:
 
 def test_a_heading_naming_another_instrument_does_not_match_the_title() -> None:
     title = "International Convention on Harbour Lanterns"
-    letterhead = (
-        "UNITED NATIONS 1961 Certified true copy XXVII-7 TREATY SERIES 1961 No. 12"
-    )
+    letterhead = "UNITED NATIONS 1961 Certified true copy XXVII-7 TREATY SERIES 1961 No. 12"
     convention = [
         f"{letterhead} INTERNATIONAL CONVENTION ON HARBOUR LANTERNS {_EN}",
         _EN,
@@ -578,9 +546,9 @@ def test_a_facing_cut_extended_to_a_closing_keeps_the_blank_page_it_crosses() ->
 
 def test_treaty_headings_mark_instruments_but_treaty_series_is_letterhead() -> None:
     ep = sys.modules["codify.acquisition.adapters.un.english_pages"]
-    assert ep._heading(
-        f"UNITED NATIONS TREATY SERIES No. 12 TREATY ON LANTERN OIL {_EN}"
-    ) == ("TREATY ON LANTERN OIL")
+    assert ep._heading(f"UNITED NATIONS TREATY SERIES No. 12 TREATY ON LANTERN OIL {_EN}") == (
+        "TREATY ON LANTERN OIL"
+    )
     texts = [
         *_instrument("CONVENTION ON HARBOUR LANTERNS"),
         *_instrument("TREATY ON LANTERN OIL"),
@@ -591,9 +559,7 @@ def test_treaty_headings_mark_instruments_but_treaty_series_is_letterhead() -> N
             english_pages(texts, title=title)
 
 
-def test_a_decimal_schedule_beside_facing_pages_raises_rather_than_being_dropped() -> (
-    None
-):
+def test_a_decimal_schedule_beside_facing_pages_raises_rather_than_being_dropped() -> None:
     with pytest.raises(UnclassifiedPageAfterEnglish):
         english_pages([*[_EN, _FR] * 5, "Schedule 1 " + "0.1 " * 60, _FR])
 
@@ -644,9 +610,7 @@ def test_two_blocks_opening_with_a_prefixed_title_raise(prefix: str) -> None:
 
 
 def test_letterhead_does_not_hide_a_change_of_instrument() -> None:
-    letterhead = (
-        "UNITED NATIONS 1961 Certified true copy XXVII-7 TREATY SERIES 1961 No. 12"
-    )
+    letterhead = "UNITED NATIONS 1961 Certified true copy XXVII-7 TREATY SERIES 1961 No. 12"
     run = [
         *_instrument(f"{letterhead} CONVENTION ON HARBOUR LANTERNS"),
         *_instrument(f"{letterhead} PROTOCOL ON LANTERN OIL"),
@@ -693,9 +657,7 @@ def test_facing_pages_keep_the_english_and_drop_the_other_language() -> None:
     assert english_pages(texts) == [1, 3, 5, 7]
 
 
-def test_facing_pages_keep_an_english_closing_page_after_the_last_english_page() -> (
-    None
-):
+def test_facing_pages_keep_an_english_closing_page_after_the_last_english_page() -> None:
     texts = [_EN, _FR, _EN, _FR, _EN, "IN WITNESS WHEREOF", _FR]
     assert english_pages(texts) == [0, 2, 4, 5]
 
@@ -741,9 +703,7 @@ def test_the_title_picks_one_instrument_from_a_copy_holding_several() -> None:
     ]
     assert english_pages(texts, title="Convention on Harbour Lanterns") == [0, 1, 2]
     assert english_pages(texts, title="Protocol on Lantern Oil") == [15, 16, 17]
-    assert english_pages(
-        texts, title="Protocol on Lantern Oil<superscript>1</superscript>"
-    ) == [
+    assert english_pages(texts, title="Protocol on Lantern Oil<superscript>1</superscript>") == [
         15,
         16,
         17,
@@ -769,9 +729,7 @@ def test_a_brief_instrument_named_by_the_title_is_not_passed_over() -> None:
         )
 
 
-def test_one_page_instruments_each_with_a_translation_are_not_merged_as_facing_pages() -> (
-    None
-):
+def test_one_page_instruments_each_with_a_translation_are_not_merged_as_facing_pages() -> None:
     texts: list[str] = []
     for part in ("OIL", "WICKS", "GLASS"):
         texts += [f"PROTOCOL ON LANTERN {part} {_EN}", _FR]
@@ -836,14 +794,14 @@ def test_classify_reads_other_scripts_and_their_latin_ocr_as_not_english() -> No
     assert classify(_FR) == "other"
     assert classify(_RU) == "other"
     assert classify(f"{_EN} {_RU}") != "en"
-    chinese = "本公约缔约国同意港口的灯笼应予点亮。各缔约国应保存登记册，并向公众开放。灯笼应予维护。"
+    chinese = (
+        "本公约缔约国同意港口的灯笼应予点亮。各缔约国应保存登记册，并向公众开放。灯笼应予维护。"
+    )
     assert classify(f"{_EN} {chinese}") != "en"
     assert classify(" ".join([_EN] * 4 + [_FR])) != "en"
     cyrillic_as_latin = " ".join(["HacToaiunH npOTOKOji CTaTbH KoHBeHuHH"] * 6)
     assert classify(cyrillic_as_latin) == "other"
-    scatter = " ".join(
-        ["~ f t! r~ l c ;:. i e ~ f t t E r ~ l t i j k ~ c a b d g h the"] * 12
-    )
+    scatter = " ".join(["~ f t! r~ l c ;:. i e ~ f t t E r ~ l t i j k ~ c a b d g h the"] * 12)
     assert classify(scatter) != "en"
     assert classify("DOCUMENT INFORMATION FILE NAME : Ch_I_1 VOLUME : VOL-1") == "other"
 
@@ -857,9 +815,7 @@ def test_the_client_takes_the_acquirers_pace_when_the_config_sets_none(
         seen.update(kwargs)
         return httpx.AsyncClient()
 
-    monkeypatch.setattr(
-        "codify.acquisition.adapters.un.treaties.make_polite_client", fake
-    )
+    monkeypatch.setattr("codify.acquisition.adapters.un.treaties.make_polite_client", fake)
     UnTreatyAcquirer(SourceAdapter(kind="un_treaties", name="x", base_url=BASE))
     profile = seen["profile"]
     assert (profile.rate_limit_per_minute, profile.concurrency) == (30, 1)  # type: ignore[attr-defined]
@@ -921,9 +877,9 @@ def test_pdf_link_found_in_details_page() -> None:
         '<a id="x_hypCTC" href="/doc/Treaties/1976/x%2006-17%20AM/Ch_IV_04.pdf" target="_b">T</a>'
     )
     assert pdf_link(html) == "/doc/Treaties/1976/x%2006-17%20AM/Ch_IV_04.pdf"
-    assert pdf_link(
-        '<a id="x_hypCTC" href="/doc/Publication/CTC/charter.pdf">T</a>'
-    ) == ("/doc/Publication/CTC/charter.pdf")
+    assert pdf_link('<a id="x_hypCTC" href="/doc/Publication/CTC/charter.pdf">T</a>') == (
+        "/doc/Publication/CTC/charter.pdf"
+    )
     assert pdf_link("<p>none</p>") is None
 
 
@@ -943,9 +899,7 @@ _STATUS = {
 def _handler(request: httpx.Request) -> httpx.Response:
     url = request.url
     if url.path == "/Pages/Treaties.aspx":
-        return httpx.Response(
-            200, text=_CHAPTER if url.params["id"] == "4" else "<p></p>"
-        )
+        return httpx.Response(200, text=_CHAPTER if url.params["id"] == "4" else "<p></p>")
     if url.path.endswith(".en.xml"):
         mtdsg = url.path.rsplit("/", 1)[-1].removesuffix(".en.xml")
         volume = "Volume I" if "Volume%20I/" in str(url) else "Volume II"
@@ -953,9 +907,7 @@ def _handler(request: httpx.Request) -> httpx.Response:
         if mtdsg in _STATUS and volume == expected:
             return httpx.Response(200, content=_STATUS[mtdsg].encode())
         if volume == "Volume I":
-            return httpx.Response(
-                200, content=b"<Document><Treaty><Header/></Treaty></Document>"
-            )
+            return httpx.Response(200, content=b"<Document><Treaty><Header/></Treaty></Document>")
         return httpx.Response(404)
     if url.path == "/Pages/ViewDetails.aspx":
         assert url.params["mtdsg_no"] in _STATUS
@@ -1006,9 +958,7 @@ async def test_discover_honours_limit_and_year_filter() -> None:
 
 @pytest.mark.asyncio
 async def test_fetch_returns_the_english_pages_only() -> None:
-    ref = DocumentRef(
-        jurisdiction_code="un", doctype="treaty", year=1966, number="iv-4"
-    )
+    ref = DocumentRef(jurisdiction_code="un", doctype="treaty", year=1966, number="iv-4")
     doc = await _acquirer().fetch(ref)
     assert doc.frbr_work_uri == "/akn/un/act/treaty/1966/iv-4"
     assert doc.licence == "un_attribution"
@@ -1043,9 +993,7 @@ def test_cut_english_takes_the_instrument_the_title_names() -> None:
     )
     body, stats = cut_english(pdf, "Protocol on Lantern Oil")
     assert (stats["english_first_page"], stats["english_last_page"]) == (16, 18)
-    assert "PROTOCOL ON LANTERN OIL" in (
-        PdfReader(io.BytesIO(body)).pages[0].extract_text() or ""
-    )
+    assert "PROTOCOL ON LANTERN OIL" in (PdfReader(io.BytesIO(body)).pages[0].extract_text() or "")
 
 
 _SCANNED = [_FR, "", "", "", "", "", _ES]
@@ -1080,9 +1028,7 @@ def test_cut_english_reads_the_language_of_pages_without_text(
         3,
         5,
     )
-    assert all(
-        not (p.extract_text() or "").strip() for p in PdfReader(io.BytesIO(body)).pages
-    )
+    assert all(not (p.extract_text() or "").strip() for p in PdfReader(io.BytesIO(body)).pages)
 
 
 def test_cut_english_without_tesseract_raises_as_before(
@@ -1160,9 +1106,7 @@ def test_tesseract_that_will_not_answer_counts_as_absent(
     assert treaties._tesseract() is None
 
 
-@pytest.mark.skipif(
-    treaties._tesseract() is None, reason="needs Tesseract and its languages"
-)
+@pytest.mark.skipif(treaties._tesseract() is None, reason="needs Tesseract and its languages")
 def test_read_scans_reads_an_image_page() -> None:
     from PIL import Image, ImageDraw, ImageFont
 
@@ -1191,15 +1135,11 @@ async def test_fetch_without_a_certified_text_link_raises() -> None:
             return httpx.Response(200, text="<p>nothing</p>")
         return _handler(request)
 
-    adapter = SourceAdapter(
-        kind="un_treaties", name="x", base_url=BASE, rate_limit_per_minute=30
-    )
+    adapter = SourceAdapter(kind="un_treaties", name="x", base_url=BASE, rate_limit_per_minute=30)
     acquirer = UnTreatyAcquirer(
         adapter, client=httpx.AsyncClient(transport=httpx.MockTransport(handler))
     )
-    ref = DocumentRef(
-        jurisdiction_code="un", doctype="treaty", year=1966, number="iv-4"
-    )
+    ref = DocumentRef(jurisdiction_code="un", doctype="treaty", year=1966, number="iv-4")
     with pytest.raises(UnTreatyMissing):
         await acquirer.fetch(ref)
 
@@ -1294,9 +1234,7 @@ def test_short_title_cover_page_with_ocr_split_is_taken() -> None:
 
 @pytest.mark.asyncio
 async def test_discover_yields_nothing_for_another_class() -> None:
-    assert [
-        r async for r in _acquirer().discover(DiscoveryQuery(doctype="resolution"))
-    ] == []
+    assert [r async for r in _acquirer().discover(DiscoveryQuery(doctype="resolution"))] == []
 
 
 @pytest.mark.parametrize(
@@ -1318,12 +1256,8 @@ async def test_a_certified_text_off_the_https_host_is_refused(location: str) -> 
             return httpx.Response(302, headers={"location": location})
         return _handler(request)
 
-    ref = DocumentRef(
-        jurisdiction_code="un", doctype="treaty", year=1966, number="iv-4"
-    )
-    adapter = SourceAdapter(
-        kind="un_treaties", name="x", base_url=BASE, rate_limit_per_minute=30
-    )
+    ref = DocumentRef(jurisdiction_code="un", doctype="treaty", year=1966, number="iv-4")
+    adapter = SourceAdapter(kind="un_treaties", name="x", base_url=BASE, rate_limit_per_minute=30)
     for h in (handler, redirecting):
         acquirer = UnTreatyAcquirer(
             adapter, client=httpx.AsyncClient(transport=httpx.MockTransport(h))
