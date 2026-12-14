@@ -757,6 +757,11 @@ def test_protocol_title_comes_from_the_subtitle() -> None:
     assert parse_status(xml) == {"title": "Amendment to article 4"}
 
 
+def test_a_footnote_mark_is_dropped_from_the_title() -> None:
+    xml = b"<D><ExternalData><Titlesect>Lantern Agreement, 2010*</Titlesect></ExternalData></D>"
+    assert parse_status(xml) == {"title": "Lantern Agreement, 2010"}
+
+
 def test_pdf_link_found_in_details_page() -> None:
     html = (
         '<a href="/doc/Publication/MTDSG/Volume%20I/Chapter%20IV/IV-4.en.pdf">status</a>'
