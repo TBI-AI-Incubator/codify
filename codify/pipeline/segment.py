@@ -394,7 +394,7 @@ def _markers(text: str, config: JurisdictionConfig, doctype: str) -> list[_Marke
         if _kind_from_match(match) != kind or _cited(text, match, config):
             continue
         num = _repair_damaged_num(match) if "num" in match.groupdict() else None
-        markers.append(_Marker(at, _normalise_number(num)))
+        markers.append(_Marker(at, _normalise_number(num, config=config)))
     return markers
 
 

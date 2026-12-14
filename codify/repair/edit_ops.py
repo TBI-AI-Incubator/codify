@@ -31,6 +31,7 @@ from codify.akn._schema import main_body
 from codify.akn._schema import validate_akn as schema_validate
 from codify.akn.eid import eid_abbrev
 from codify.akn.eids import ensure_unique_eids
+from codify.jurisdictions import try_load_config
 from codify.pipeline.enrich.anchors import _normalise_number
 from codify.pipeline.enrich.bluebell import parse_to_akn
 from codify.pipeline.enrich.conclusions import find_displaced_attestation, lift_attestation
@@ -337,13 +338,13 @@ def _mutate(
     elif isinstance(op, RenumberSequence):
         _renumber_sequence(root, op)
     elif isinstance(op, Move):
-        _move(root, op)
+        _move(root, op, country=country)
     elif isinstance(op, Delete):
         _delete(root, op)
     elif isinstance(op, Merge):
-        _merge(root, op)
+        _merge(root, op, country=country)
     elif isinstance(op, Split):
-        _split(root, op)
+        _split(root, op, country=country)
     elif isinstance(op, Annotate):
         _annotate(root, op)
     elif isinstance(op, RestoreFromSource):
@@ -361,11 +362,19 @@ def _require(root: etree._Element, eid: str) -> etree._Element:
     return el
 
 
-def _own_eid(el: etree._Element) -> str:
+def _own_eid(el: etree._Element, *, country: str) -> str:
     ln = _ln(el)
     abbrev = eid_abbrev(ln)
     num_el = el.find(f"{{{AKN_NS}}}num")
-    num = _normalise_number(num_el.text if num_el is not None else "")
+    num = _normalise_number(
+        num_el.text if num_el is not None else "",
+        config=try_load_config(country) if country else None,
+    )
+    # Bluebell compacts unknown words. Keep the existing local component
+    # when only the parent changed and the label still matches it.
+    existing = str(el.get("eId", "")).split("__")[-1]
+    if existing == f"{abbrev}_{''.join(num.split())}":
+        return existing
     return f"{abbrev}_{num}"
 
 
@@ -375,11 +384,13 @@ def _own_eid(el: etree._Element) -> str:
 _TRANSPARENT: dict[str, str] = {"content": "", "intro": "intro", "wrapUp": "wrapup"}
 
 
-def _reindex(el: etree._Element, parent_eid: str | None, remap: dict[str, str]) -> None:
+def _reindex(
+    el: etree._Element, parent_eid: str | None, remap: dict[str, str], *, country: str = ""
+) -> None:
     """Recompute hierarchical eIds for ``el`` and eId-bearing descendants from
     their new parent, recording old→new so refs can be rewritten."""
     old = el.get("eId")
-    own = _own_eid(el)
+    own = _own_eid(el, country=country)
     new = f"{parent_eid}__{own}" if parent_eid else own
     if old and old != new:
         remap[old] = new
@@ -390,7 +401,7 @@ def _reindex(el: etree._Element, parent_eid: str | None, remap: dict[str, str]) 
         if not isinstance(child.tag, str):
             continue
         if child.get("eId") is not None:
-            _reindex(child, new, remap)
+            _reindex(child, new, remap, country=country)
             continue
         segment = _TRANSPARENT.get(_ln(child))
         if segment is not None:
@@ -517,14 +528,14 @@ def _renumber_sequence(root: etree._Element, op: RenumberSequence) -> None:
         num_el.text = num
 
 
-def _move(root: etree._Element, op: Move) -> None:
+def _move(root: etree._Element, op: Move, *, country: str = "") -> None:
     el = _require(root, op.eid)
     parent = _require(root, op.new_parent_eid)
     if el is parent or parent in el.iter():
         raise _RejectedOp("cannot move an element under itself or a descendant")
     parent.append(el)  # lxml detaches from the old parent
     remap: dict[str, str] = {}
-    _reindex(el, parent.get("eId"), remap)
+    _reindex(el, parent.get("eId"), remap, country=country)
     _rewrite_refs(root, remap)
 
 
@@ -536,7 +547,7 @@ def _delete(root: etree._Element, op: Delete) -> None:
     parent.remove(el)
 
 
-def _merge(root: etree._Element, op: Merge) -> None:
+def _merge(root: etree._Element, op: Merge, *, country: str = "") -> None:
     """Fold eid_b's body into eid_a, then remove eid_b (an over-split unit)."""
     a = _require(root, op.eid_a)
     b = _require(root, op.eid_b)
@@ -558,12 +569,12 @@ def _merge(root: etree._Element, op: Merge) -> None:
                 clone = copy.deepcopy(para)
                 a_content.append(clone)
                 if clone.get("eId") is not None:
-                    _reindex(clone, a_content.get("eId"), remap)
+                    _reindex(clone, a_content.get("eId"), remap, country=country)
         else:
             clone = copy.deepcopy(child)
             a.append(clone)
             if clone.get("eId") is not None:
-                _reindex(clone, a.get("eId"), remap)
+                _reindex(clone, a.get("eId"), remap, country=country)
     parent = b.getparent()
     if parent is None:
         raise _RejectedOp("cannot remove the document root")
@@ -593,7 +604,7 @@ def _token_class(surface: str) -> str:
     return ""
 
 
-def _split(root: etree._Element, op: Split) -> None:
+def _split(root: etree._Element, op: Split, *, country: str = "") -> None:
     """Cut a swallowed enumerator out of ``eid``'s body into a new sibling. The body holds a
     run that begins another unit (``…first (2) second…``); split its <p> at ``marker``,
     keep the head, and make the tail a new sibling of the same kind numbered from the
@@ -638,7 +649,7 @@ def _split(root: etree._Element, op: Split) -> None:
         raise _RejectedOp("cannot split the document root")
     parent.insert(list(parent).index(el) + 1, new_el)
     remap: dict[str, str] = {}
-    _reindex(new_el, parent.get("eId"), remap)
+    _reindex(new_el, parent.get("eId"), remap, country=country)
     _rewrite_refs(root, remap)
 
 
@@ -676,7 +687,7 @@ def _splice_body(
         clone = copy.deepcopy(child)
         target.append(clone)
         if clone.get("eId") is not None:
-            _reindex(clone, target.get("eId"), remap)
+            _reindex(clone, target.get("eId"), remap, country=country)
     _rewrite_refs(root, remap)
     if all(_ln(c) in _META for c in target):
         raise _RejectedOp("re-parse yielded no body content")

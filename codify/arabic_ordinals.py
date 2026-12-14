@@ -22,8 +22,10 @@ def feminine_ordinals() -> dict[str, int]:
                 words[f"{unit} و{form}"] = 10 * multiple + i
     for word, value in list(words.items()):
         words[f"{word} بعد المائة"] = 100 + value
+        words[f"{word} بعد المئة"] = 100 + value
         words[f"{word} بعد المائتين"] = 200 + value
-    words.update({"المائة": 100, "المئتان": 200, "المائتان": 200})
+        words[f"{word} بعد المئتين"] = 200 + value
+    words.update({"المائة": 100, "المئة": 100, "المئتان": 200, "المائتان": 200})
     return words
 
 

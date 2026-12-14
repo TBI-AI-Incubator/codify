@@ -107,3 +107,31 @@ def test_wrapped_number_stays_on_one_scaffold_line() -> None:
 def test_unsupported_hundreds_do_not_fall_back_to_a_teen_or_its_units() -> None:
     text = "المادة الثالثة عشرة بعد الثلاثمائة:\nيدون القرار."
     assert not scan_anchors(text, cached_regex("sa", "act"), country="sa", doctype="act")
+
+
+def test_reindex_uses_the_same_profile_as_the_parser() -> None:
+    from codify.repair.edit_ops import _reindex
+
+    for country in ("eg", "sa"):
+        xml = parse_to_akn(
+            "BODY\n  ARTICLE الثانية عشرة بعد المئتين\n    يسجل القرار.\n",
+            country,
+            "act",
+            "2025",
+            "9",
+            "ara",
+        )
+        [article] = etree.fromstring(xml.encode()).findall(".//{*}article")
+        original = article.get("eId")
+        assert (original == "art_212") == (country == "sa")
+        _reindex(article, "chp_2", {}, country=country)
+        assert article.get("eId") == f"chp_2__{original}"
+
+
+def test_alternate_hundred_spellings_are_complete() -> None:
+    text = (
+        "المادة الثانية عشرة بعد المئتين:\nيسجل القرار.\n"
+        "المادة الثالثة عشرة بعد المئة:\nينشر القرار."
+    )
+    anchors = scan_anchors(text, cached_regex("sa", "act"), country="sa", doctype="act")
+    assert [a.akn_eid for a in anchors] == ["art_212", "art_113"]

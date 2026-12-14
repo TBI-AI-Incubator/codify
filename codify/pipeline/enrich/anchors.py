@@ -1505,7 +1505,13 @@ def scan_anchors_with_ambiguity(
     mark = len(spans)
     _declare_act_boundary_suspected(text, raw, spans, country)
     fires["declare_act_boundary_suspected"] = len(spans) - mark
-    assigned = _assign_eids(raw, rank_map, spans, _abbrev_map_for(country, doctype))
+    assigned = _assign_eids(
+        raw,
+        rank_map,
+        spans,
+        _abbrev_map_for(country, doctype),
+        config=load_config(country) if country else None,
+    )
     # eIds assigned, not collisions raised: this pass runs on every document and
     # a zero here would read as dead code in a table read for deletions.
     fires["assign_eids"] = sum(1 for a in assigned if a.akn_eid)
@@ -4505,7 +4511,7 @@ def _bis_idx_ascii(idx: str) -> str:
     return latin
 
 
-def _normalise_number(num: str | None) -> str:
+def _normalise_number(num: str | None, *, config: JurisdictionConfig | None = None) -> str:
     """Canonicalise a number for eid derivation and TOC-vs-body dedup.
 
     Arabic-Indic digits fold to ASCII, and Arabic ordinal words to their integer via
@@ -4518,7 +4524,7 @@ def _normalise_number(num: str | None) -> str:
     bis = _split_bis(num)
     if bis is not None:
         base, idx = bis
-        return f"{_normalise_number(base)}bis{_bis_idx_ascii(idx)}"
+        return f"{_normalise_number(base, config=config)}bis{_bis_idx_ascii(idx)}"
     stripped = normalise_digits(num).strip()
     if not stripped:
         return "0"
@@ -4526,7 +4532,12 @@ def _normalise_number(num: str | None) -> str:
         return inserted
     if (folded := ordinal_word_folds().get(re.sub(r"\s+", " ", stripped))) is not None:
         return folded
-    if (ordinal := feminine_number(stripped)) is not None:
+    if (
+        config
+        and config.structuring
+        and config.structuring.arabic_feminine_ordinals
+        and (ordinal := feminine_number(stripped)) is not None
+    ):
         return ordinal
     if len(stripped) == 1 and "ء" <= stripped <= "ي":
         rank = _ABJAD_RANK.get(stripped.translate(_ABJAD_FOLD))
@@ -4671,6 +4682,8 @@ def _assign_eids(
     rank_map: dict[str, float] | None = None,
     spans: list[AmbiguitySpan] | None = None,
     abbrevs: dict[str, str] | None = None,
+    *,
+    config: JurisdictionConfig | None = None,
 ) -> list[StructuralAnchor]:
     """Walk anchors in document order; derive depth, parent_eid and akn_eid.
 
@@ -4705,7 +4718,7 @@ def _assign_eids(
         num = (
             _prefixed_dotted_eid_token(anchor.number or "")
             if anchor.source_pass == _PREFIXED_DOTTED_PASS
-            else _normalise_number(anchor.number)
+            else _normalise_number(anchor.number, config=config)
         )
         own = f"{abbrev}_{num}"
         # The suffix makes the eId unique but hides why: a genuine repeat, a
@@ -4877,7 +4890,7 @@ def _marker_numbers(
         candidates.append(first_alias)
     floor = _closing_floor(text, config.code, min(candidates)) if candidates else None
     from_declared = {
-        _normalise_number(a.number)
+        _normalise_number(a.number, config=config)
         for a in declared_found
         if a.kind == kind
         and a.number
@@ -4917,7 +4930,7 @@ def _marker_numbers(
             continue
         if _wrapped_sentence(text, m, kind, aliases):
             continue
-        number = _normalise_number(_repair_damaged_num(m))
+        number = _normalise_number(_repair_damaged_num(m), config=config)
         if _captioned_replacement(text, m.start(_group_name(kind)), number, config.code, triggers):
             continue
         distinct.add(number)
@@ -5071,7 +5084,7 @@ def anchor_coverage(
     # `anchor_summary`: they borrow another act's structure and `_assign_eids`
     # never emits them, so counting them credits coverage never assembled.
     captured = {
-        _normalise_number(a.number) if a.number else f"anon_{i}"
+        _normalise_number(a.number, config=config) if a.number else f"anon_{i}"
         for i, a in enumerate(anchors)
         if a.kind == kind and not a.quoted_amendment
     }
