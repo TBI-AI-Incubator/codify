@@ -110,6 +110,9 @@ def parse_status(xml: bytes) -> dict[str, str]:
                 continue
             body = next((c for c in el if _local(c.tag) in ("labeltext", "text")), el)
             text = " ".join("".join(body.itertext()).split())
+            if field == "title":
+                # The status page marks some titles with a footnote asterisk.
+                text = text.rstrip("* ")
             if text:
                 out[field] = text
     return out
