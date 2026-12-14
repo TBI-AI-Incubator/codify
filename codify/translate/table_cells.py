@@ -26,16 +26,17 @@ _SYSTEM = (
     "Translate legislative table cells. Each group contains the text fragments of one "
     "paragraph in reading order, including the labels of links. Return one translation "
     "per key, keeping each fragment in its original place. Copy numbers, signs, "
-    "percentages, times, ratios and literal tags exactly. Return plain text "
+    "parentheses, percentages, times, ratios and literal tags exactly. Return plain text "
     "without commentary."
 )
 # Keep literal tags out of the script check. Inequalities such as "< 5" are prose.
 _TAG = re.compile(r"""</?[a-zA-Z!?](?:"[^"]*"|'[^']*'|[^"'<>])*>""")
 # Compare each fragment separately so even moving an amount into a link fails.
+# Parentheses can carry the sign of an accounting amount, even across a link.
 _PROTECTED = regex.compile(
     _TAG.pattern
     + r"|(?:[+−-]\s*)?[.,٫]?\d+(?:(?:[.,٬٫’'\u00a0\u202f]|\s*[:：/／]\s*)\d+)*"
-    + r"|[\p{N}\p{Sm}\p{Sc}\p{Pd}%٪‰‱]"
+    + r"|[\p{N}\p{Sm}\p{Sc}\p{Pd}%٪‰‱()（）]"
 )
 _INVALID_XML = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
 
