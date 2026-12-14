@@ -8,6 +8,14 @@ from codify.arabic_ordinals import feminine_ordinals
 from codify.jurisdictions import load_config
 from codify.pipeline.enrich.anchors import cached_regex, scan_anchors
 from codify.pipeline.enrich.bluebell import ordinal_eid_words, parse_to_akn
+from codify.pipeline.enrich.structure import normalise_rtl_extract
+
+
+def test_reversed_fasl_preserves_the_label_and_ignores_prose() -> None:
+    text = ")٤( فصل\n( ۵ ) الفصل\nيراجع (٦) الفصل التالي.\n(٧) فصل جديد"
+    expected = "فصل (٤)\nالفصل (۵)\nيراجع (٦) الفصل التالي.\n(٧) فصل جديد"
+    assert normalise_rtl_extract(text) == expected
+    assert normalise_rtl_extract(expected) == expected
 
 
 def test_feminine_ordinal_series_is_opt_in() -> None:
