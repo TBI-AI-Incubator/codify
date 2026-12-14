@@ -169,3 +169,13 @@ async def test_preserved_literal_tag_attributes_are_not_prose() -> None:
     out, flags = await _translate(source, [*_GOOD[:2], (2, 'fee 14.50%<br title="fee">')])
     assert out == source
     assert flags[0]["code"] == "translate_table_cell_fallback"
+
+
+@pytest.mark.asyncio
+async def test_sanitise_prose_on_both_sides_of_a_literal_tag_but_keep_attributes() -> None:
+    tag = '&lt;br title="**heading**"&gt;'
+    source = _SOURCE.replace("&lt;br&gt;", tag + " فقط")
+    pairs = [*_GOOD[:2], (2, '**fee** 14.50%<br title="**heading**"> __only__')]
+    out, flags = await _translate(source, pairs)
+    assert not flags
+    assert f"fee 14.50%{tag} only" in out

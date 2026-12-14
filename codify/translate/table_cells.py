@@ -89,8 +89,11 @@ def _slots(p: etree._Element, keys: Iterator[int]) -> Iterator[_Slot]:
 
 def _replacement(slot: _Slot, text: str, alien: list[re.Pattern[str]]) -> str | None:
     source = slot.source
-    target = _sanitise_target_text(text).strip()
-    prose = _TAG.sub("", target)
+    # Captured tags occupy the odd positions. Their attributes are literal data.
+    parts = re.split(f"({_TAG.pattern})", text)
+    parts[::2] = [_sanitise_target_text(part) for part in parts[::2]]
+    target = "".join(parts).strip()
+    prose = "".join(parts[::2])
     if (
         not any(c.isalpha() for c in prose)
         or _INVALID_XML.search(target)
