@@ -150,3 +150,42 @@ def test_percent_sign_next_to_a_number_does_not_attach_to_a_distant_cell() -> No
         _article("1", "القيم 20 5 و15% 12."),
     )
     assert report.losses == [Loss("1", "art_1", "percentage", "5", 1, 0)]
+
+
+def test_duplicate_markers_after_the_signature_cannot_mask_a_body_loss() -> None:
+    report = _audit(
+        "مادة (1)\nلا يجوز الطلب.\nصدر بمدينة النور.\nملحق (1)\n"
+        "مادة (1)\nالجدول الأول.\nمادة (1)\nالجدول الثاني.",
+        _article("1", "يجوز الطلب."),
+    )
+    assert report.ambiguous == []
+    assert report.losses == [Loss("1", "art_1", "negation", "لا", 1, 0)]
+
+
+def test_dropped_duplicate_still_bounds_the_previous_article() -> None:
+    report = _audit(
+        "مادة (1)\nنص.\nمادة (2)\nلا يقبل الطلب بعد ٧ أيام.\nمادة (2)\nنص إضافي.\nمادة (3)\nنص.",
+        _article("1", "نص.") + _article("2", "نص إضافي.") + _article("3", "نص."),
+    )
+    assert report.ambiguous == ["2"]
+    assert report.compared == 2
+    assert not report.losses
+
+
+def test_fallback_heading_excludes_the_label_but_keeps_the_first_body_word() -> None:
+    report = _audit(
+        "الرسوم\n١ - لا تسدد الرسوم.\nالنشر\n٢ - ينشر القرار.\nالنفاذ\n٣ - يعمل به.",
+        _article("1", "تسدد الرسوم.") + _article("2", "ينشر القرار.") + _article("3", "يعمل به."),
+    )
+    assert report.compared == 3
+    assert report.losses == [Loss("1", "art_1", "negation", "لا", 1, 0)]
+
+
+def test_subdivision_labels_alone_do_not_satisfy_body_presence() -> None:
+    report = _audit(
+        "مادة (1)\n(1) نطاق التطبيق\nتسري القواعد على الجميع.",
+        "<article><num>1</num><paragraph><num>(1)</num><heading>نطاق التطبيق</heading>"
+        "<content><p/></content></paragraph></article>",
+    )
+    assert report.empty_articles == ["1"]
+    assert report.compared == 0

@@ -11,6 +11,7 @@ import json
 import re
 import sys
 import unicodedata
+from bisect import bisect_right
 from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -86,12 +87,13 @@ def _tokens(text: str) -> Counter[tuple[str, str]]:
     return tokens
 
 
-def _article_text(el: etree._Element) -> str:
+def _article_text(el: etree._Element, *, prose_only: bool = False) -> str:
     """Join inline text, keeping neighbouring paragraphs and table cells apart."""
     parts = [el.text or ""]
     for child in el:
-        if isinstance(child.tag, str) and not is_lifted_note(child):
-            text = _article_text(child)
+        label = local_name(child.tag) in {"num", "heading", "subheading"}
+        if isinstance(child.tag, str) and not is_lifted_note(child) and not (prose_only and label):
+            text = _article_text(child, prose_only=prose_only)
             parts.append(f" {text} " if local_name(child.tag) in _BLOCKS else text)
         parts.append(child.tail or "")
     return "".join(parts)
@@ -134,41 +136,53 @@ def _source_articles(
     bound = bound_body_at_closing(
         text, scan.anchors, closing_phrases_for(jurisdiction), country=jurisdiction
     )
-    end = len(bound.text)
-    boundaries = []
-    for anchor in bound.anchors:
-        if anchor.quoted_amendment:
-            continue
-        if anchor.kind == "schedule":
+    # Ambiguity offsets index the original scan, before the closing span was cut.
+    end = bound.cut_at if bound.cut_at is not None else len(text)
+    anchors = []
+    for anchor in bound.source_anchors:
+        if anchor.char_offset >= end:
+            break
+        if anchor.kind == "schedule" and not anchor.quoted_amendment:
             end = anchor.char_offset
             break
-        if KIND_RANK.get(anchor.kind, 99) <= KIND_RANK["article"]:
-            boundaries.append(anchor)
-    coverage = anchor_coverage(
-        bound.text[:end],
-        [a for a in bound.anchors if a.char_offset < end],
-        config,
-        doctype,
-        "article",
-    )
+        anchors.append(anchor)
+    coverage = anchor_coverage(text[:end], anchors, config, doctype, "article")
     report = Report(unanchored=sorted(coverage.missing))
-    repeated = {
-        number_run(normalise_digits(str(span.detail["number"])))
+    duplicates = [
+        span
         for span in scan.ambiguity
-        if span.kind == "duplicate_number" and span.detail.get("kind") == "article"
-    }
+        if span.start < end
+        and span.kind == "duplicate_number"
+        and span.detail.get("kind") == "article"
+    ]
+    repeated = {number_run(normalise_digits(str(span.detail["number"]))) for span in duplicates}
+    # Even a discarded marker closes the preceding article's text.
+    stops = sorted(
+        [
+            a.char_offset
+            for a in anchors
+            if not a.quoted_amendment and KIND_RANK.get(a.kind, 99) <= KIND_RANK["article"]
+        ]
+        + [span.start for span in duplicates]
+        + [end]
+    )
     bodies: dict[str, list[str]] = defaultdict(list)
-    for i, anchor in enumerate(boundaries):
-        if anchor.kind != "article":
+    for anchor in anchors:
+        if anchor.kind != "article" or anchor.quoted_amendment:
             continue
         report.source_articles += 1
         number = normalise_digits(anchor.number or "")
         if not number.isdecimal():
             report.unsupported_numbers += 1
             continue
-        stop = boundaries[i + 1].char_offset if i + 1 < len(boundaries) else end
-        section = bound.text[anchor.char_offset : stop].lstrip()
-        bodies[number_run(number)].append(section.removeprefix(anchor.matched_text))
+        stop = stops[bisect_right(stops, anchor.char_offset)]
+        section = text[anchor.char_offset : stop].lstrip()
+        if anchor.source_pass == "numbered_heading_fallback":  # noqa: S105
+            # Its offset starts at the number, its match one line earlier.
+            section = re.sub(r"^\d+\s*[-–—]", "", section, count=1)
+        else:
+            section = section.removeprefix(anchor.matched_text)
+        bodies[number_run(number)].append(section)
 
     return report, bodies, repeated
 
@@ -191,20 +205,17 @@ def audit_arabic_retention(
             report.empty_source.append(number)
             continue
         article = matches[0]
-        # An article's own label must never satisfy a number lost from its body.
-        content = []
-        has_body = False
-        for child in article:
-            name = local_name(child.tag)
-            if not isinstance(child.tag, str) or name == "num" or is_lifted_note(child):
-                continue
-            part = _article_text(child)
-            content.append(part)
-            if name not in {"heading", "subheading"} and any(c.isalnum() for c in part):
-                has_body = True
-        if not has_body:
+        if not any(c.isalnum() for c in _article_text(article, prose_only=True)):
             report.empty_articles.append(number)
             continue
+        # Child labels count towards token retention, but cannot establish prose.
+        content = [
+            _article_text(child)
+            for child in article
+            if isinstance(child.tag, str)
+            and local_name(child.tag) != "num"
+            and not is_lifted_note(child)
+        ]
         report.compared += 1
         before, after = _tokens(spans[0]), _tokens(" ".join(content))
         for key in before - after:
