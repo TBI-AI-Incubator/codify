@@ -122,6 +122,15 @@ def test_digit_contents_and_word_body_share_an_address() -> None:
     assert article.number == "الثانية والأربعين بعد المائتين"
 
 
+def test_late_numeric_restatement_does_not_replace_the_ordinal_in_sequence() -> None:
+    words = ("الحادية", "الثانية", "الثالثة", "الرابعة")
+    body = "".join(f"المادة {w} والأربعين بعد المائتين:\nيطبق الحكم.\n" for w in words)
+    text = body + "المادة 242:\nإعادة النص."
+    anchors = scan_anchors(text, cached_regex("sa", "act"), country="sa", doctype="act")
+    assert [a.akn_eid for a in anchors] == ["art_241", "art_242", "art_243", "art_244"]
+    assert anchors[1].number == "الثانية والأربعين بعد المائتين"
+
+
 def test_cover_and_body_agree_on_missing_ordinal() -> None:
     cover = "الفهرس\n" + "".join(f"المادة {n}\n" for n in range(201, 206))
     body = "".join(

@@ -3626,6 +3626,8 @@ def _sequence_survivor(
     siblings: list[int],
     positions: list[int],
     in_schedule: bool = False,
+    *,
+    config: JurisdictionConfig | None = None,
 ) -> int | None:
     """The candidate whose siblings read as `n-1` and `n+1`, or None for keep-last."""
     kind = anchors[positions[0]].kind
@@ -3649,7 +3651,7 @@ def _sequence_survivor(
     if any(b - a == 1 for a, b in zip(sorted(places), sorted(places)[1:])):
         return None
     # A run that doubles back anywhere near a candidate says nothing about any of them.
-    scored = [_sequence_score(anchors, siblings, p) for p in positions]
+    scored = [_sequence_score(anchors, siblings, p, config=config) for p in positions]
     fits = [score for score in scored if score is not None]
     if len(fits) != len(scored):
         return None
@@ -3677,15 +3679,28 @@ def _subtrees_read_cleanly(anchors: list[StructuralAnchor], positions: list[int]
 
 
 def _sequence_score(
-    anchors: list[StructuralAnchor], siblings: list[int], position: int
+    anchors: list[StructuralAnchor],
+    siblings: list[int],
+    position: int,
+    *,
+    config: JurisdictionConfig | None = None,
 ) -> int | None:
     """How well a candidate's siblings read as `n-1` and `n+1`; None if nothing can be read."""
-    number = _roman_or_digit(anchors[position].number)
+
+    def value(index: int) -> int | None:
+        raw = anchors[index].number
+        if raw and config and config.structuring and config.structuring.arabic_feminine_ordinals:
+            folded = _normalise_number(raw, config=config)
+            if folded.isdecimal():
+                return int(folded)
+        return _roman_or_digit(raw)
+
+    number = value(position)
     if number is None:
         return None
     at = siblings.index(position)
-    before = _roman_or_digit(anchors[siblings[at - 1]].number) if at > 0 else None
-    after = _roman_or_digit(anchors[siblings[at + 1]].number) if at + 1 < len(siblings) else None
+    before = value(siblings[at - 1]) if at > 0 else None
+    after = value(siblings[at + 1]) if at + 1 < len(siblings) else None
     if before is not None and after is not None and before >= after:
         return None
     return (1 if before == number - 1 else 0) + (1 if after == number + 1 else 0)
@@ -3719,7 +3734,9 @@ def _drop_toc_duplicates(
     for key, positions in groups.items():
         if len(positions) > 1:
             in_schedule = any(c and c[0] == "schedule" for c in chains[positions[0]])
-            chosen = _sequence_survivor(anchors, siblings[(key[0], key[1])], positions, in_schedule)
+            chosen = _sequence_survivor(
+                anchors, siblings[(key[0], key[1])], positions, in_schedule, config=config
+            )
             # A sequence-selected drop is a restatement, not a contents twin, which is
             # the reading this pass otherwise asserts. `corpus_scan` aggregates the
             # reason, so sharing one would count these as evidence for the premise
