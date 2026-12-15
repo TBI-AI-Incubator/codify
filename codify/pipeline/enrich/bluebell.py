@@ -10,7 +10,7 @@ from cobalt.uri import FrbrUri
 from lxml import etree
 
 from codify.frbr import UNKNOWN_YEAR
-from codify.jurisdictions import open_structure_root
+from codify.jurisdictions import open_structure_root, resolve_frbr_country
 from codify.lang import normalise_digits
 from codify.pipeline.enrich.arabic_normalise import (
     ARABIC_JOINERS,
@@ -59,8 +59,10 @@ def parse_to_akn(
     # An empty date mints `/akn/{country}/act//{number}`, which Cobalt then
     # refuses to parse, so every later pass that touches the FRBR URI dies on a
     # document we structured perfectly well.
+    # The address country is the config's, not the bare code: `ecowas` publishes under
+    # `aa-ecowas`, which is the only form Cobalt parses. A code with no config keeps itself.
     frbr_uri = FrbrUri(
-        country=country,
+        country=resolve_frbr_country(country).segment,
         locality=None,
         doctype=canonical,
         subtype=subtype,
