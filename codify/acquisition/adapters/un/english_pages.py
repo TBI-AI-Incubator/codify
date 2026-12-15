@@ -559,6 +559,18 @@ def _choose(
     near = [c for c in candidates if c is not pick and _gap(c, pick) < _MIN_GAP]
     if later and _opens_annex(texts, labels, later[0][0]) and later[0] not in near:
         near.append(later[0])
+    # An earlier Final Act block immediately preceding the named treaty is a separate
+    # conference instrument, not a continuation of the treaty.
+    near = [
+        c
+        for c in near
+        if not (
+            c[-1] < pick[0]
+            and _named([pick], texts, title)
+            and not re.search(r"\bfinal\s+act\b", title, re.I)
+            and bool(re.search(r"\bfinal\s+act\b", texts[c[0]][:200], re.I))
+        )
+    ]
     # A later block past a bilingual testimonium or signatory list belongs to a following
     # instrument (e.g. a Protocol of Signature or Optional Protocol) when it names one,
     # or is a continuation of the treaty's own signatory list.
@@ -568,15 +580,27 @@ def _choose(
         if not (
             c[0] > pick[-1]
             and not _named([c], texts, title)
-            and any(
-                _signature_list(texts[i]) or _bilingual_closing(texts[i])
-                for i in range(pick[-1] + 1, c[0])
+            and (
+                any(
+                    _signature_list(texts[i]) or _bilingual_closing(texts[i])
+                    for i in range(pick[-1] + 1, c[0])
+                )
+                or bool(_CLOSING.search(texts[pick[-1]]))
             )
             and (
                 bool(_INSTRUMENT.search(texts[c[0]][:200]))
                 or all(
-                    len(_SIGNATORY_EN.findall(texts[i])) >= 3
-                    and not _PROVISION_HEAD.search(texts[i])
+                    (
+                        len(_SIGNATORY_EN.findall(texts[i])) >= 3
+                        and not _PROVISION_HEAD.search(texts[i])
+                    )
+                    or bool(
+                        re.search(
+                            r"\b(?:in\s+signing|on\s+signing|upon\s+signing)\b",
+                            texts[i],
+                            re.I,
+                        )
+                    )
                     for i in c
                     if labels[i] == "en"
                 )
