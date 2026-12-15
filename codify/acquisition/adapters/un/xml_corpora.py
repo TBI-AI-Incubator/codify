@@ -307,6 +307,7 @@ class UnXmlCorpusAcquirer(BaseAcquirer):
         client: httpx.AsyncClient | None = None,
     ) -> None:
         super().__init__(adapter, client=client)
+        self._source_adapter = adapter
         self._spec = UN_XML_CORPORA[corpus]
         self._client = client or make_polite_client(adapter)
 
@@ -497,4 +498,4 @@ class UnXmlCorpusAcquirer(BaseAcquirer):
     async def fetch(self, ref: DocumentRef) -> AcquiredDocument:
         """Delegate to `UnGaResolutionsAcquirer.fetch`, which honours `ref.extra['repo']`
         and `ref.doctype`."""
-        return await UnGaResolutionsAcquirer(self._adapter, client=self._client).fetch(ref)
+        return await UnGaResolutionsAcquirer(self._source_adapter, client=self._client).fetch(ref)
