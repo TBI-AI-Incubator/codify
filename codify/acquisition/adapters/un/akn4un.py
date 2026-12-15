@@ -134,10 +134,18 @@ def file_index(paths: list[str]) -> dict[Key, dict[str, str]]:
         m = _FILE.fullmatch(segments[-1]) or _BARE_FILE.fullmatch(segments[-1])
         letter = m.groupdict().get("letter") if m else None
         # A file filed under one language but lettered for another is left out.
-        if language is None or m is None or (letter and _LETTERS.get(letter.upper()) != language):
+        if (
+            language is None
+            or m is None
+            or (letter and _LETTERS.get(letter.upper()) != language)
+        ):
             continue
         parts = m.groupdict().get("parts") or ""
-        key = (m["session"], m["num"], f"{parts[0]}-{parts[1]}" if len(parts) == 2 else parts)
+        key = (
+            m["session"],
+            m["num"],
+            f"{parts[0]}-{parts[1]}" if len(parts) == 2 else parts,
+        )
         held = out.setdefault(key, {})
         # A loose file wins over an archived copy of the same edition.
         if ".zip/" not in path or language not in held:
@@ -164,16 +172,22 @@ def archive_members(archive: bytes) -> list[str]:
     """The XML files a zip archive holds that `archive_member` will read."""
     with zipfile.ZipFile(io.BytesIO(archive)) as zf:
         infos = zf.infolist()
-    skipped = [i.filename for i in infos if i.filename.endswith(".xml") and not _readable(i)]
+    skipped = [
+        i.filename for i in infos if i.filename.endswith(".xml") and not _readable(i)
+    ]
     if skipped:
-        logger.warning("un_ga_archive_members_skipped", count=len(skipped), members=skipped[:20])
+        logger.warning(
+            "un_ga_archive_members_skipped", count=len(skipped), members=skipped[:20]
+        )
     return [info.filename for info in infos if _readable(info)]
 
 
 def archive_member(archive: bytes, name: str) -> bytes:
     """One file `archive_members` lists."""
     with zipfile.ZipFile(io.BytesIO(archive)) as zf:
-        info = next((i for i in zf.infolist() if i.filename == name and _readable(i)), None)
+        info = next(
+            (i for i in zf.infolist() if i.filename == name and _readable(i)), None
+        )
         if info is None:
             raise UnResolutionMissing(f"the archive holds no readable {name}")
         # Small reads inflate no further than the declared size; a longer stream fails its CRC.
@@ -236,7 +250,9 @@ def _record_extra(record: dict[str, Any]) -> dict[str, str]:
     return {k: str(v).strip() for k, v in fields.items() if v not in (None, "")}
 
 
-def reshape(content: bytes, part: str = "", works: Mapping[str, str] | None = None) -> bytes:
+def reshape(
+    content: bytes, part: str = "", works: Mapping[str, str] | None = None
+) -> bytes:
     """One resolution as Codify reads it: the named part of a multi-part publication,
     the preambular paragraphs as recitals, and links to the resolutions `works` names
     pointing at their Codify works."""
@@ -274,7 +290,11 @@ def _component_parts(root: etree._Element) -> dict[etree._Element, str]:
     collection = document_element(root)
     labels = {
         ref.get("href", "").lstrip("#"): label
-        for ref in (collection.iter(f"{{{AKN_NS}}}documentRef") if collection is not None else ())
+        for ref in (
+            collection.iter(f"{{{AKN_NS}}}documentRef")
+            if collection is not None
+            else ()
+        )
         if re.fullmatch("[A-Z]", label := (ref.get("showAs", "").split() or [""])[-1])
     }
     return {
@@ -308,7 +328,9 @@ def _with_shared_references(
         return doc
     own = meta.find(f"{{{AKN_NS}}}references")
     if own is None:
-        own = etree.SubElement(meta, f"{{{AKN_NS}}}references", source=shared.get("source", ""))
+        own = etree.SubElement(
+            meta, f"{{{AKN_NS}}}references", source=shared.get("source", "")
+        )
     held = {e.get("eId") for e in own}
     for tlc in shared:
         if isinstance(tlc.tag, str) and tlc.get("eId") not in held:
@@ -319,7 +341,9 @@ def _with_shared_references(
 def _component(root: etree._Element, part: str) -> etree._Element:
     found = next((d for d, p in _component_parts(root).items() if p == part), None)
     if found is None:
-        raise UnResolutionMissing(f"the publication holds no part {part or '(none named)'}")
+        raise UnResolutionMissing(
+            f"the publication holds no part {part or '(none named)'}"
+        )
     return _with_shared_references(copy.deepcopy(found), document_element(root))
 
 
@@ -339,14 +363,18 @@ def _citations(doc: etree._Element, works: Mapping[str, str]) -> None:
 def _recitals(preamble: etree._Element) -> None:
     """AKN4UN gives each preambular paragraph a `<container>`; Codify cites `<recital>`s."""
     containers = [
-        c for c in preamble if isinstance(c.tag, str) and c.tag == f"{{{AKN_NS}}}container"
+        c
+        for c in preamble
+        if isinstance(c.tag, str) and c.tag == f"{{{AKN_NS}}}container"
     ]
     if not containers:
         return
     recitals = etree.Element(f"{{{AKN_NS}}}recitals", eId="recitals")
     containers[0].addprevious(recitals)
     for n, container in enumerate(containers, start=1):
-        recital = etree.SubElement(recitals, f"{{{AKN_NS}}}recital", eId=f"recitals__rec_{n}")
+        recital = etree.SubElement(
+            recitals, f"{{{AKN_NS}}}recital", eId=f"recitals__rec_{n}"
+        )
         recital.extend(list(container))
         preamble.remove(container)
 
@@ -354,11 +382,14 @@ def _recitals(preamble: etree._Element) -> None:
 def identified(content: bytes, work: str, language: str) -> bytes:
     """The document's own work and expression URIs rewritten to Codify's."""
     root = parse_xml(content, huge_tree=True)
-    dated = root.find(f"./*/{{{AKN_NS}}}meta//{{{AKN_NS}}}FRBRExpression/{{{AKN_NS}}}FRBRdate")
-    expression = build_frbr_expression_uri(
-        work, language, dated.get("date") if dated is not None else None
+    dated = root.find(
+        f"./*/{{{AKN_NS}}}meta//{{{AKN_NS}}}FRBRExpression/{{{AKN_NS}}}FRBRdate"
     )
-    return canonicalise_identification(content.decode("utf-8"), work, expression).encode("utf-8")
+    expression_date = (dated.get("date") or "").strip() if dated is not None else ""
+    expression = build_frbr_expression_uri(work, language, expression_date or None)
+    return canonicalise_identification(
+        content.decode("utf-8"), work, expression
+    ).encode("utf-8")
 
 
 class UnGaResolutionsAcquirer(BaseAcquirer):
@@ -367,7 +398,9 @@ class UnGaResolutionsAcquirer(BaseAcquirer):
     _CONCURRENCY: ClassVar[int] = 2
     _client: httpx.AsyncClient
 
-    def __init__(self, adapter: SourceAdapter, *, client: httpx.AsyncClient | None = None) -> None:
+    def __init__(
+        self, adapter: SourceAdapter, *, client: httpx.AsyncClient | None = None
+    ) -> None:
         super().__init__(adapter, client=client)
         self._client = client or make_polite_client(adapter)
 
@@ -377,8 +410,12 @@ class UnGaResolutionsAcquirer(BaseAcquirer):
         return resp
 
     async def _tree(self) -> tuple[str, list[str]]:
-        commit = (await self._get(f"{API}/repos/{REPOSITORY}/commits/HEAD")).json()["sha"]
-        tree = (await self._get(f"{API}/repos/{REPOSITORY}/git/trees/{commit}?recursive=1")).json()
+        commit = (await self._get(f"{API}/repos/{REPOSITORY}/commits/HEAD")).json()[
+            "sha"
+        ]
+        tree = (
+            await self._get(f"{API}/repos/{REPOSITORY}/git/trees/{commit}?recursive=1")
+        ).json()
         if tree.get("truncated"):
             raise ValueError("the repository listing came back truncated")
         return commit, [e["path"] for e in tree["tree"] if e.get("type") == "blob"]
@@ -407,7 +444,10 @@ class UnGaResolutionsAcquirer(BaseAcquirer):
             if not any(k.startswith(f"{commit}/") for k in _ARCHIVES):
                 _ARCHIVES.clear()
             data = await self._bounded(self._raw(commit, path), _ARCHIVE_MAX)
-            while _ARCHIVES and sum(map(len, _ARCHIVES.values())) + len(data) > _ARCHIVE_CACHE_MAX:
+            while (
+                _ARCHIVES
+                and sum(map(len, _ARCHIVES.values())) + len(data) > _ARCHIVE_CACHE_MAX
+            ):
                 del _ARCHIVES[next(iter(_ARCHIVES))]
             _ARCHIVES[key] = data
         return _ARCHIVES[key]
@@ -415,7 +455,9 @@ class UnGaResolutionsAcquirer(BaseAcquirer):
     async def _bounded(self, url: str, limit: int) -> bytes:
         chunks: list[bytes] = []
         size = 0
-        async with self._client.stream("GET", url, extensions={UNBUFFERED: True}) as resp:
+        async with self._client.stream(
+            "GET", url, extensions={UNBUFFERED: True}
+        ) as resp:
             resp.raise_for_status()
             async for chunk in resp.aiter_bytes():
                 size += len(chunk)
@@ -424,26 +466,34 @@ class UnGaResolutionsAcquirer(BaseAcquirer):
                 chunks.append(chunk)
         return b"".join(chunks)
 
-    async def _archived_parts(self, commit: str, paths: list[str]) -> tuple[str, set[str]]:
+    async def _archived_parts(
+        self, commit: str, paths: list[str]
+    ) -> tuple[str, set[str]]:
         """The parts the first readable file names, and the files that would not read."""
         unreadable: set[str] = set()
         for path in paths:
             try:
                 return collection_parts(await self._file(commit, path)), unreadable
             except (*_UNREADABLE, UnResolutionMissing) as exc:
-                logger.warning("un_ga_archived_file_unreadable", path=path, error=str(exc))
+                logger.warning(
+                    "un_ga_archived_file_unreadable", path=path, error=str(exc)
+                )
                 unreadable.add(path)
         return "", unreadable
 
-    async def _file(self, commit: str, path: str) -> bytes:
+    async def _file(
+        self, commit: str, path: str, *, repository: str = REPOSITORY
+    ) -> bytes:
         """A file's bytes; `<archive>.zip/<member>` names a file inside a zip archive."""
         archive, zipped, member = path.partition(".zip/")
         if not zipped:
-            return (await self._get(self._raw(commit, path))).content
+            return (
+                await self._get(self._raw(commit, path, repository=repository))
+            ).content
         return archive_member(await self._archive(commit, f"{archive}.zip"), member)
 
-    def _raw(self, commit: str, path: str) -> str:
-        return f"{RAW}/{REPOSITORY}/{commit}/{quote(path)}"
+    def _raw(self, commit: str, path: str, *, repository: str = REPOSITORY) -> str:
+        return f"{RAW}/{repository}/{commit}/{quote(path)}"
 
     async def discover(self, query: DiscoveryQuery) -> AsyncIterator[DocumentRef]:
         """Every resolution the repository holds a file for, one ref per part, pinned to
@@ -467,7 +517,9 @@ class UnGaResolutionsAcquirer(BaseAcquirer):
         records = await self._records(commit, record_paths)
         emitted = unmatched = 0
         seen: set[str] = set()
-        held: list[tuple[dict[str, Any], re.Match[str], str, dict[str, str] | None, str]] = []
+        held: list[
+            tuple[dict[str, Any], re.Match[str], str, dict[str, str] | None, str]
+        ] = []
         parted: list[str] = []
         unheld: list[str] = []
         for record in records:
@@ -493,13 +545,17 @@ class UnGaResolutionsAcquirer(BaseAcquirer):
             if found and not parts and archived:
                 # Or the parts an archived file, already in hand, holds.
                 parts, unreadable = await self._archived_parts(commit, archived)
-                found = {lang: p for lang, p in found.items() if p not in unreadable} or None
+                found = {
+                    lang: p for lang, p in found.items() if p not in unreadable
+                } or None
             if parts and not m["parts"]:
                 parted.append(f"A/RES/{session}/{num} {parts}")
             if not found:
                 unheld.append(str(record["symbol"]).strip())
             held.append((record, m, adopted, found, parts))
-        _remember_works(commit, resolution_works(records, _parted(",".join(parted)), unheld))
+        _remember_works(
+            commit, resolution_works(records, _parted(",".join(parted)), unheld)
+        )
         for record, m, adopted, found, parts in held:
             session, num = m["session"], m["num"]
             year = int(adopted[:4])
@@ -517,7 +573,9 @@ class UnGaResolutionsAcquirer(BaseAcquirer):
                     doctype="resolution",
                     year=year,
                     number=resolution_number(session, num, part),
-                    languages=[lang for lang in LANGUAGE_DIRS.values() if lang in found],
+                    languages=[
+                        lang for lang in LANGUAGE_DIRS.values() if lang in found
+                    ],
                     extra={
                         **_record_extra(record),
                         "symbol": symbol,
@@ -539,20 +597,30 @@ class UnGaResolutionsAcquirer(BaseAcquirer):
         """The languages the ref asks for that the repository holds, the first primary and
         the rest translations, each naming the Codify work in its own identification. Asked
         for none, English, or where there is no English the first language held."""
-        held = [lang for lang in LANGUAGE_DIRS.values() if ref.extra.get(f"path_{lang}")]
+        held = [
+            lang for lang in LANGUAGE_DIRS.values() if ref.extra.get(f"path_{lang}")
+        ]
         asked = ref.languages or (["eng"] if "eng" in held else held[:1])
         wanted = [lang for lang in asked if lang in held]
         commit = ref.extra.get("commit")
         symbol = ref.extra.get("symbol", ref.number)
+        repository = ref.extra.get("repo") or REPOSITORY
+        doctype = ref.doctype or "resolution"
         if not commit or not wanted:
-            raise UnResolutionMissing(f"{symbol} in {', '.join(asked) or 'any language'}")
-        work = build_frbr_work_uri(self.JURISDICTION, "resolution", ref.year, ref.number)
+            raise UnResolutionMissing(
+                f"{symbol} in {', '.join(asked) or 'any language'}"
+            )
+        work = build_frbr_work_uri(self.JURISDICTION, doctype, ref.year, ref.number)
         works = await self._works(commit, ref.extra)
         bodies: list[Body] = []
         editions: list[OfficialRef] = []
         for language in wanted:
-            source = await self._file(commit, ref.extra[f"path_{language}"])
-            content = identified(reshape(source, ref.extra.get("part", ""), works), work, language)
+            source = await self._file(
+                commit, ref.extra[f"path_{language}"], repository=repository
+            )
+            content = identified(
+                reshape(source, ref.extra.get("part", ""), works), work, language
+            )
             bodies.append(
                 Body(
                     media_type="application/xml",
@@ -570,17 +638,20 @@ class UnGaResolutionsAcquirer(BaseAcquirer):
                 )
             )
         # An archive member's source is its archive.
-        primary_path = "".join(ref.extra[f"path_{wanted[0]}"].partition(".zip/")[:2]).rstrip("/")
+        primary_path = "".join(
+            ref.extra[f"path_{wanted[0]}"].partition(".zip/")[:2]
+        ).rstrip("/")
         meta = {
             k: v
             for k, v in ref.extra.items()
-            if k not in ("commit", "records", "parted", "unheld") and not k.startswith("path_")
+            if k not in ("commit", "records", "parted", "unheld", "repo")
+            and not k.startswith("path_")
         }
         return AcquiredDocument(
             ref=ref,
             frbr_work_uri=work,
             bodies=bodies,
-            source_url=f"https://github.com/{REPOSITORY}/blob/{commit}/{quote(primary_path)}",
+            source_url=f"https://github.com/{repository}/blob/{commit}/{quote(primary_path)}",
             licence="un_attribution",
             upstream_metadata=meta,
             official=editions[0],
