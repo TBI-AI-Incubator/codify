@@ -261,6 +261,11 @@ def _xml_title(elem: etree._Element) -> str:
     return _clean_text("".join(node.itertext()))
 
 
+def _xml_language(root: etree._Element) -> str:
+    node = root.find(f".//{{{AKN_NS}}}FRBRExpression/{{{AKN_NS}}}FRBRlanguage")
+    return (node.get("language") or "").strip().lower() if node is not None else ""
+
+
 def _sc_records_from_tar(tf: tarfile.TarFile) -> dict[str, dict[str, Any]]:
     """Index `data_extract/*.json` Security Council records by resolution number."""
     out: dict[str, dict[str, Any]] = {}
@@ -368,10 +373,27 @@ class UnXmlCorpusAcquirer(BaseAcquirer):
                         error=str(exc),
                     )
                     continue
-                if document_element(root) is None:
+                doc = document_element(root)
+                if doc is None:
                     skipped_xml += 1
                     continue
-                group_key = (parsed.key, parsed.parts)
+                declared_lang = _xml_language(root)
+                if declared_lang and declared_lang != parsed.language:
+                    skipped_xml += 1
+                    logger.warning(
+                        "un_xml_corpus_language_mismatch",
+                        corpus=spec.corpus,
+                        path=rel,
+                        folder_language=parsed.language,
+                        xml_language=declared_lang,
+                    )
+                    continue
+                effective_parts = (
+                    collection_parts(raw)
+                    if etree.QName(doc).localname == "documentCollection"
+                    else parsed.parts
+                )
+                group_key = (parsed.key, effective_parts)
                 bucket = indexed.setdefault(group_key, {})
                 bucket.setdefault(parsed.language, (rel, raw))
                 if parsed.fallback_year is not None:

@@ -169,6 +169,9 @@ async def test_sc_resolutions_discover_and_fetch_joins_records_and_skips_bad_xml
         "2025/French/S_RES-2779-2507317F.xml": _statement_xml(
             "/akn/un/statement/deliberation/unsc/2025-05-08/2779-2025/", lang="fra"
         ),
+        "2025/Spanish/S_RES-2779-2507317E.xml": _statement_xml(
+            "/akn/un/statement/deliberation/unsc/2025-05-08/2779-2025/", lang="eng"
+        ),
         "2025/Arabic/S_RES-2779-2507317A.xml": b"<akomaNtoso><broken>",
     }
     async with _mock_client("UNxml/SCresolutions", files) as client:
@@ -199,11 +202,15 @@ async def test_sc_resolutions_discover_and_fetch_joins_records_and_skips_bad_xml
 async def test_ga_decisions_splits_multipart_collection() -> None:
     files = {
         "76 session/English/GA decision_76_416_E.xml": _collection_xml("Appointment of members"),
+        "76 session/French/GA decision 76_416 A and B_F.xml": _collection_xml(
+            "Nomination de membres"
+        ).replace(b'language="eng"', b'language="fra"'),
     }
     async with _mock_client("UNxml/GAdecisions", files) as client:
         acq = UnXmlCorpusAcquirer(_adapter(), corpus="ga_decisions", client=client)
         refs = [r async for r in acq.discover(DiscoveryQuery())]
         assert [r.number for r in refs] == ["76-416a", "76-416b"]
+        assert [r.languages for r in refs] == [["eng", "fra"], ["eng", "fra"]]
         assert [r.extra["symbol"] for r in refs] == ["A/DEC/76/416 A", "A/DEC/76/416 B"]
         assert [r.extra["adopted"] for r in refs] == ["2022-03-15", "2022-03-18"]
         assert all(r.extra["title"] == "Appointment of members" for r in refs)
