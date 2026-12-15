@@ -206,11 +206,29 @@ def _other_script(text: str) -> bool:
 
 
 def _sheet(text: str) -> bool:
-    """A depositary's file note, certificate, notification or cover letter."""
+    """A depositary's file note, certificate, notification, emblem cover or cover letter."""
     lead = _BOILERPLATE.search(text[:_BOILERPLATE_LEAD]) or (
         _CERTIFIED.match(text) and not _titled(text)
     )
-    return bool(_COVER_LETTER.search(text) or (lead and _chars(text) < _BOILERPLATE_CHARS))
+    if _COVER_LETTER.search(text) or (lead and _chars(text) < _BOILERPLATE_CHARS):
+        return True
+    # Depositary rectification / correction / entry-into-force procés-verbal.
+    if re.search(
+        r"proc[èe]s-verbal\s+(?:of|de)\s+(?:rectification|correction|entry\s+into\s+force)"
+        r"|no\s+objection\s+to\s+the\s+proposed\s+corrections",
+        text,
+        re.I,
+    ):
+        return True
+    # Emblem-only UN depositary cover ("UNITED NATIONS NATIONS UNIES" + globe OCR noise).
+    head = text[:160].lower()
+    if "united nations" in head and "nations unies" in head:
+        visible = "".join(text.split())
+        if (
+            visible and sum(not c.isalnum() for c in visible) >= _NOISE_SYMBOLS * len(visible)
+        ) or _REFERENCE.search(text):
+            return True
+    return False
 
 
 def _strongly_other(text: str) -> bool:
@@ -504,18 +522,37 @@ def _choose(
     pick = _pick(texts_of or candidates, texts, labels, title)
     if _contradicts(pick, texts, labels, title):
         raise AmbiguousEnglishBlocks(candidates)
+    is_later_annex = {
+        id(c)
+        for c in candidates
+        if title
+        and c[0] > pick[-1]
+        and (_opens_annex(texts, labels, c[0]) or bool(_ANNEX.search(texts[c[0]][:120])))
+        and not re.search(
+            r"\b(?:optional\s+protocol|protocol\s+of\s+signature|final\s+act)\b",
+            texts[c[0]][:200],
+            re.I,
+        )
+    }
     scores = _title_scores(candidates, texts, title)
-    # Another block of any size opening with the title leaves the choice open.
+    # Another block of any size opening with the title leaves the choice open,
+    # unless it is a later annex/appendix whose heading names the parent treaty.
     rivals = [
         c
         for c, (near, head) in zip(candidates, scores)
-        if c is not pick and near >= _TITLE_MATCH and head >= _TITLE_HEAD
+        if c is not pick
+        and id(c) not in is_later_annex
+        and near >= _TITLE_MATCH
+        and head >= _TITLE_HEAD
     ]
     if rivals:
         raise AmbiguousEnglishBlocks(sorted([pick, *rivals]))
     size = sum(labels[i] == "en" for i in pick)
     if not _named([pick], texts, title) and any(
-        c is not pick and DOMINANCE * sum(labels[i] == "en" for i in c) > size for c in candidates
+        c is not pick
+        and id(c) not in is_later_annex
+        and DOMINANCE * sum(labels[i] == "en" for i in c) > size
+        for c in candidates
     ):
         raise AmbiguousEnglishBlocks(candidates)
     later = [c for c in candidates if c[0] > pick[-1]]
@@ -523,26 +560,63 @@ def _choose(
     if later and _opens_annex(texts, labels, later[0][0]) and later[0] not in near:
         near.append(later[0])
     # A later block past a bilingual testimonium or signatory list belongs to a following
-    # instrument (e.g. a Protocol of Signature or Optional Protocol) when it names one.
+    # instrument (e.g. a Protocol of Signature or Optional Protocol) when it names one,
+    # or is a continuation of the treaty's own signatory list.
     near = [
         c
         for c in near
         if not (
             c[0] > pick[-1]
             and not _named([c], texts, title)
-            and bool(_INSTRUMENT.search(texts[c[0]][:200]))
             and any(
                 _signature_list(texts[i]) or _bilingual_closing(texts[i])
                 for i in range(pick[-1] + 1, c[0])
             )
+            and (
+                bool(_INSTRUMENT.search(texts[c[0]][:200]))
+                or all(
+                    len(_SIGNATORY_EN.findall(texts[i])) >= 3
+                    and not _PROVISION_HEAD.search(texts[i])
+                    for i in c
+                    if labels[i] == "en"
+                )
+            )
         )
     ]
+    # Join trailing English annex/appendix blocks separated from `pick` by other languages
+    # when `title` identifies the instrument, `pick` is the sole main English block, and
+    # every remaining near/later annex block opens an annex/appendix (not separated by a
+    # bilingual signatory list).
+    later_annexes: list[list[int]] = []
+    if (
+        title
+        and near
+        and all(id(c) in is_later_annex for c in near)
+        and all(
+            any(labels[i] == "other" for i in range(prev[-1] + 1, nxt[0]))
+            and not any(_signature_list(texts[i]) for i in range(prev[-1] + 1, nxt[0]))
+            for prev, nxt in zip([pick, *near[:-1]], near)
+        )
+    ):
+        later_annexes = list(near)
+        near = []
     if near:
         spans = [range(min(c[-1], pick[-1]) + 1, max(c[0], pick[0])) for c in near]
-        mixed = sorted({i for span in spans for i in span if labels[i] == "mixed"})
+        mixed = sorted(
+            {
+                i
+                for span in spans
+                for i in span
+                if labels[i] == "mixed"
+                and not _signature_list(texts[i])
+                and not _bilingual_closing(texts[i])
+            }
+        )
         if mixed:
             raise MixedLanguagePages(mixed)
         raise AmbiguousEnglishBlocks(sorted([pick, *near]))
+    if later_annexes:
+        return [i for block in (pick, *later_annexes) for i in block]
     return pick
 
 
@@ -666,6 +740,16 @@ def _settle_edges(
                 and not closing
                 and not (_bilingual_prose(texts[i], labels[i]) and _running(texts[i]))
             ):
+                foreign += 1
+            elif (
+                step < 0
+                and labels[i] == "unknown"
+                and _strongly_other(texts[i])
+                and not _PROVISION_HEAD.search(texts[i])
+                and bool(title_stems)
+                and len(title_stems & set(_stems(texts[i]))) / len(title_stems) >= _TITLE_MATCH
+            ):
+                # Bilingual or multi-language title cover page before the English text.
                 foreign += 1
             elif (
                 labels[i] != "en"
@@ -864,10 +948,17 @@ def _closing_stop(texts: Sequence[str], labels: Sequence[Label], stop: int) -> i
 
 
 def _signature_list(text: str) -> bool:
-    """Signatory headings in two languages, as "FOR FRANCE: POUR LA FRANCE:"."""
+    """Signatory headings in two languages ("FOR FRANCE: POUR LA FRANCE:") or an
+    English signatory list with a foreign footnote/note and no articles."""
     fr = len(_SIGNATORY_FR.findall(text))
-    return bool(fr) and (
-        len(_SIGNATORY_EN.findall(text)) >= 2 or (fr >= 2 and len(_SIGNATORY_ES.findall(text)) >= 2)
+    en = len(_SIGNATORY_EN.findall(text))
+    if fr and (en >= 2 or (fr >= 2 and len(_SIGNATORY_ES.findall(text)) >= 2)):
+        return True
+    return (
+        en >= 3
+        and _chars(text) >= _SHORT_CHARS
+        and _strongly_other(text)
+        and not _PROVISION_HEAD.search(text)
     )
 
 
@@ -880,11 +971,24 @@ def _bilingual_closing(text: str) -> bool:
     )
 
 
-def _mixed_beside(texts: Sequence[str], labels: Sequence[Label], pages: list[int]) -> list[int]:
+def _mixed_beside(
+    texts: Sequence[str], labels: Sequence[Label], pages: list[int], *, joined: bool = False
+) -> list[int]:
     """Mixed pages next to the English text, past pages without text, and mixed running
     text (not a certificate, signature list or bilingual closing) within a few pages, which
     may continue it."""
-    found = {i for i in range(pages[0], pages[-1] + 1) if labels[i] == "mixed"}
+    page_set = set(pages)
+    if joined:
+        found = {i for i in pages if labels[i] == "mixed"}
+    else:
+        found = {
+            i
+            for i in range(pages[0], pages[-1] + 1)
+            if labels[i] == "mixed"
+            and not (
+                i not in page_set and (_signature_list(texts[i]) or _bilingual_closing(texts[i]))
+            )
+        }
     for step, edge in ((-1, pages[0]), (1, pages[-1])):
         i = edge + step
         while 0 <= i < len(labels) and labels[i] in ("mixed", "filler", "unknown"):
@@ -971,11 +1075,16 @@ def english_pages(page_texts: Sequence[str], *, title: str = "") -> list[int]:
             ]
     pages = _choose(candidates, page_texts, labels, title)
     is_facing = any(pages is part for part in facing)
+    is_joined = not is_facing and pages != list(range(pages[0], pages[-1] + 1))
     if not is_facing:
-        pages = list(range(pages[0], _closing_stop(page_texts, labels, pages[-1] + 1)))
+        stop = _closing_stop(page_texts, labels, pages[-1] + 1)
+        if is_joined:
+            pages = sorted({*pages, *range(pages[-1] + 1, stop)})
+        else:
+            pages = list(range(pages[0], stop))
     pages = _settle_edges(page_texts, labels, pages, is_facing, title)
     title_stems = set(_stems(_MARKUP.sub(" ", title)))
-    mixed = _mixed_beside(page_texts, labels, pages)
+    mixed = _mixed_beside(page_texts, labels, pages, joined=is_joined)
     mixed += [i for i in pages if _foreign_inside(page_texts[i], labels[i], title_stems)]
     if mixed:
         raise MixedLanguagePages(sorted(set(mixed)))

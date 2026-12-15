@@ -1954,6 +1954,17 @@ class TestMarkerBoundaryPolicy:
         assert not self._scan(flat, "xl")
         assert markers_outside_boundary(flat, load_config("xl"), "act", "article") > 0
 
+    def test_intact_multiline_amendment_with_prose_citation_is_not_lost_layout(self) -> None:
+        # A short amending instrument with intact paragraph breaks and no article
+        # headings of its own mentions "Article 20" in prose; that is a citation,
+        # not a collapsed line layout.
+        amendment = (
+            "AMENDMENT TO ARTICLE 20 OF THE CONVENTION\n\n"
+            "The text of Article 20, paragraph 1, is replaced by the following:\n\n"
+            '"The Committee shall meet annually in order to consider reports."\n'
+        )
+        assert markers_outside_boundary(amendment, load_config("un"), "treaty", "article") == 0
+
     def test_wrapped_citation_tail_is_not_a_heading(self) -> None:
         """A citation list wrapping onto its own line starts that line, so
         the boundary policy admits it. The previous line's last word is the only

@@ -1292,6 +1292,66 @@ def test_plain_annex_past_bilingual_signatories_still_raises() -> None:
         english_pages(pages, title="Convention on Harbour Lanterns")
 
 
+def test_bilingual_title_cover_before_english_is_skipped() -> None:
+    cover = (
+        "Convention on Harbour Lanterns Adopted by the General Assembly\n"
+        "Convention sur les lanternes du port Approuvée par l'Assemblée générale des Nations Unies"
+    )
+    pages = [cover, f"CONVENTION ON HARBOUR LANTERNS {_EN}", _EN, _FR]
+    assert english_pages(pages, title="Convention on Harbour Lanterns") == [1, 2]
+
+
+def test_english_annex_separated_by_other_languages_is_joined() -> None:
+    pages = [
+        _FR,
+        f"PROTOCOL AMENDING THE HARBOUR LANTERNS CONVENTION {_EN}",
+        _EN,
+        *[_FR] * 12,
+        f"ANNEX TO THE PROTOCOL AMENDING THE HARBOUR LANTERNS CONVENTION {_EN}",
+        _EN,
+        *[_FR] * 4,
+    ]
+    assert english_pages(pages, title="Protocol amending the Harbour Lanterns Convention") == [
+        1,
+        2,
+        15,
+        16,
+    ]
+
+
+def test_english_signatory_pages_with_foreign_note_do_not_block_cut() -> None:
+    sig_with_note = (
+        "FOR AFGHANISTAN: A. HAIDER\nFOR AUSTRALIA: P. HASLUCK\nFOR BELGIUM: J. GRAEFFE\n"
+        "Note du Secrétariat des Nations Unies: les signatures ont été apposées le 4 décembre "
+        "avec les représentants des Gouvernements et des plénipotentiaires."
+    )
+    sig_cont = "FOR BURMA: U. NU\nFOR CANADA: J. NICHOLSON\nFOR CEYLON: W. TENNEKOON\n" + _EN[:0]
+    pages = [
+        _FR,
+        f"AGREEMENT ESTABLISHING THE HARBOUR BANK {_EN}",
+        _EN,
+        _EN,
+        sig_with_note,
+        f"{sig_cont}FOR DENMARK: H. HANSEN\nThe Parties signed this register in the harbour.",
+        _FR,
+    ]
+    assert english_pages(pages, title="Agreement establishing the Harbour Bank") == [1, 2, 3]
+
+
+def test_depositary_emblem_cover_and_proces_verbal_are_ignored() -> None:
+    emblem = (
+        "UNITED NATIONS NATIONS UNIES\n"
+        "~ ou ~ ~ A g\" .. .. U - . 'usu ~ .,U ~ ~ l ,,,.,,, . . ..... Reference: C.N.150.2004"
+    )
+    pv = (
+        "CONVENTION ON HARBOUR LANTERNS\n"
+        "Procès-verbal of rectification of the authentic English text\n"
+        f"{_EN}"
+    )
+    pages = [emblem, f"CONVENTION ON HARBOUR LANTERNS {_EN}", _EN, _FR, pv]
+    assert english_pages(pages, title="Convention on Harbour Lanterns") == [1, 2]
+
+
 @pytest.mark.asyncio
 async def test_discover_yields_nothing_for_another_class() -> None:
     assert [r async for r in _acquirer().discover(DiscoveryQuery(doctype="resolution"))] == []
