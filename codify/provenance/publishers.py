@@ -568,6 +568,7 @@ ADAPTER_PUBLISHERS: dict[str, str | None] = {
     "OcsAcquirer": "ocs",
     "OecdCompendiumAcquirer": "oecd-compendium",
     "UnGaResolutionsAcquirer": "un-documents",
+    "UnXmlCorpusAcquirer": "un-documents",
     "ParagrafAcquirer": None,
     "QbzAcquirer": "qbz",
     "UnTreatyAcquirer": "un-treaty-collection",

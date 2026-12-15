@@ -137,7 +137,11 @@ def file_index(paths: list[str]) -> dict[Key, dict[str, str]]:
         if language is None or m is None or (letter and _LETTERS.get(letter.upper()) != language):
             continue
         parts = m.groupdict().get("parts") or ""
-        key = (m["session"], m["num"], f"{parts[0]}-{parts[1]}" if len(parts) == 2 else parts)
+        key = (
+            m["session"],
+            m["num"],
+            f"{parts[0]}-{parts[1]}" if len(parts) == 2 else parts,
+        )
         held = out.setdefault(key, {})
         # A loose file wins over an archived copy of the same edition.
         if ".zip/" not in path or language not in held:
@@ -355,9 +359,8 @@ def identified(content: bytes, work: str, language: str) -> bytes:
     """The document's own work and expression URIs rewritten to Codify's."""
     root = parse_xml(content, huge_tree=True)
     dated = root.find(f"./*/{{{AKN_NS}}}meta//{{{AKN_NS}}}FRBRExpression/{{{AKN_NS}}}FRBRdate")
-    expression = build_frbr_expression_uri(
-        work, language, dated.get("date") if dated is not None else None
-    )
+    expression_date = (dated.get("date") or "").strip() if dated is not None else ""
+    expression = build_frbr_expression_uri(work, language, expression_date or None)
     return canonicalise_identification(content.decode("utf-8"), work, expression).encode("utf-8")
 
 
@@ -435,15 +438,15 @@ class UnGaResolutionsAcquirer(BaseAcquirer):
                 unreadable.add(path)
         return "", unreadable
 
-    async def _file(self, commit: str, path: str) -> bytes:
+    async def _file(self, commit: str, path: str, *, repository: str = REPOSITORY) -> bytes:
         """A file's bytes; `<archive>.zip/<member>` names a file inside a zip archive."""
         archive, zipped, member = path.partition(".zip/")
         if not zipped:
-            return (await self._get(self._raw(commit, path))).content
+            return (await self._get(self._raw(commit, path, repository=repository))).content
         return archive_member(await self._archive(commit, f"{archive}.zip"), member)
 
-    def _raw(self, commit: str, path: str) -> str:
-        return f"{RAW}/{REPOSITORY}/{commit}/{quote(path)}"
+    def _raw(self, commit: str, path: str, *, repository: str = REPOSITORY) -> str:
+        return f"{RAW}/{repository}/{commit}/{quote(path)}"
 
     async def discover(self, query: DiscoveryQuery) -> AsyncIterator[DocumentRef]:
         """Every resolution the repository holds a file for, one ref per part, pinned to
@@ -544,14 +547,16 @@ class UnGaResolutionsAcquirer(BaseAcquirer):
         wanted = [lang for lang in asked if lang in held]
         commit = ref.extra.get("commit")
         symbol = ref.extra.get("symbol", ref.number)
+        repository = ref.extra.get("repo") or REPOSITORY
+        doctype = ref.doctype or "resolution"
         if not commit or not wanted:
             raise UnResolutionMissing(f"{symbol} in {', '.join(asked) or 'any language'}")
-        work = build_frbr_work_uri(self.JURISDICTION, "resolution", ref.year, ref.number)
+        work = build_frbr_work_uri(self.JURISDICTION, doctype, ref.year, ref.number)
         works = await self._works(commit, ref.extra)
         bodies: list[Body] = []
         editions: list[OfficialRef] = []
         for language in wanted:
-            source = await self._file(commit, ref.extra[f"path_{language}"])
+            source = await self._file(commit, ref.extra[f"path_{language}"], repository=repository)
             content = identified(reshape(source, ref.extra.get("part", ""), works), work, language)
             bodies.append(
                 Body(
@@ -574,13 +579,14 @@ class UnGaResolutionsAcquirer(BaseAcquirer):
         meta = {
             k: v
             for k, v in ref.extra.items()
-            if k not in ("commit", "records", "parted", "unheld") and not k.startswith("path_")
+            if k not in ("commit", "records", "parted", "unheld", "repo")
+            and not k.startswith("path_")
         }
         return AcquiredDocument(
             ref=ref,
             frbr_work_uri=work,
             bodies=bodies,
-            source_url=f"https://github.com/{REPOSITORY}/blob/{commit}/{quote(primary_path)}",
+            source_url=f"https://github.com/{repository}/blob/{commit}/{quote(primary_path)}",
             licence="un_attribution",
             upstream_metadata=meta,
             official=editions[0],
