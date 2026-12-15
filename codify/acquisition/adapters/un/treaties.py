@@ -23,9 +23,17 @@ from urllib.parse import urljoin, urlsplit
 import httpx
 import structlog
 from lxml import etree
-from pypdf import PdfReader, PdfWriter
+from pypdf import PageObject, PdfReader, PdfWriter
+from pypdf.generic import RectangleObject
 
-from codify.acquisition.adapters.un.english_pages import EnglishBlockNotFound, english_pages
+from codify.acquisition.adapters.un.english_pages import (
+    AmbiguousEnglishBlocks,
+    EnglishBlockError,
+    EnglishBlockNotFound,
+    MixedLanguagePages,
+    classify,
+    english_pages,
+)
 from codify.acquisition.base import (
     AcquiredDocument,
     BaseAcquirer,
@@ -130,6 +138,9 @@ def pdf_link(html: str) -> str | None:
     return match.group(1) if match else None
 
 
+_TWO_COL_SPLITS = (0.48, 0.50, 0.46, 0.52)
+
+
 def cut_english(pdf: bytes, title: str = "") -> tuple[bytes, dict[str, int]]:
     """The English pages of a multi-language certified copy as a new PDF, with page counts.
 
@@ -139,6 +150,7 @@ def cut_english(pdf: bytes, title: str = "") -> tuple[bytes, dict[str, int]]:
     pages = reader.pages
     texts = [p.extract_text() or "" for p in pages]
     scanned: dict[int, str] = {}
+    crop: tuple[str, float] | None = None
     try:
         kept = english_pages(texts, title=title)
     except EnglishBlockNotFound as missing:
@@ -152,10 +164,20 @@ def cut_english(pdf: bytes, title: str = "") -> tuple[bytes, dict[str, int]]:
             logger.warning("un_treaty_tesseract_failed", error=str(error)[:300])
             raise missing from error
         kept = english_pages([scanned.get(i, text) for i, text in enumerate(texts)], title=title)
+    except (MixedLanguagePages, AmbiguousEnglishBlocks):
+        if not any(classify(t) == "mixed" for t in texts):
+            raise
+        two_col = _cut_two_column(list(pages), title=title)
+        if two_col is None:
+            raise
+        kept, side, frac = two_col
+        crop = (side, frac)
     writer = PdfWriter()
     blank = 0
     for i in kept:
-        writer.add_page(pages[i])
+        page = writer.add_page(pages[i])
+        if crop is not None:
+            _crop_half(page, side=crop[0], frac=crop[1])
         blank += not texts[i].strip()
     buf = io.BytesIO()
     writer.write(buf)
@@ -166,8 +188,72 @@ def cut_english(pdf: bytes, title: str = "") -> tuple[bytes, dict[str, int]]:
         "english_pages": len(kept),
         "english_pages_without_text": blank,
         "pages_read_by_tesseract": len(scanned),
+        "two_column_cropped": 1 if crop is not None else 0,
     }
     return buf.getvalue(), stats
+
+
+def _cut_two_column(pages: list[PageObject], *, title: str) -> tuple[list[int], str, float] | None:
+    """Split side-by-side bilingual pages at the centre gutter when one half is English
+    and the opposite half is another language across the kept pages."""
+    page_tokens: list[list[tuple[float, str]]] = []
+    for page in pages:
+        box = page.mediabox
+        x0, width = float(box.left), float(box.width)
+        if width <= 0:
+            page_tokens.append([])
+            continue
+        tokens: list[tuple[float, str]] = []
+
+        def _visit(
+            text: str,
+            _cm: list[float],
+            tm: list[float],
+            _font_dict: object,
+            _font_size: float,
+            _tokens: list[tuple[float, str]] = tokens,
+            _x0: float = x0,
+            _width: float = width,
+        ) -> None:
+            if text.strip():
+                _tokens.append(((float(tm[4]) - _x0) / _width, text))
+
+        page.extract_text(visitor_text=_visit)
+        page_tokens.append(tokens)
+
+    for frac in _TWO_COL_SPLITS:
+        left = [" ".join(t for x, t in toks if x < frac) for toks in page_tokens]
+        right = [" ".join(t for x, t in toks if x >= frac) for toks in page_tokens]
+        for side, col, opposite in (("L", left, right), ("R", right, left)):
+            try:
+                kept = english_pages(col, title=title)
+            except EnglishBlockError:
+                continue
+            if len(kept) < 2:
+                continue
+            other_non_en = sum(classify(opposite[i]) == "other" for i in kept)
+            if other_non_en >= max(1, len(kept) // 3):
+                crop_frac = frac
+                if side == "R":
+                    starts = [
+                        min(x for x, _ in page_tokens[i] if x >= frac)
+                        for i in kept
+                        if any(x >= frac for x, _ in page_tokens[i])
+                    ]
+                    if starts:
+                        crop_frac = max(0.43, min(frac, min(starts) - 0.03))
+                return kept, side, crop_frac
+    return None
+
+
+def _crop_half(page: PageObject, *, side: str, frac: float) -> None:
+    """Restrict a page's visible boxes to its left or right column."""
+    box = page.mediabox
+    x0, y0, x1, y1 = float(box.left), float(box.bottom), float(box.right), float(box.top)
+    split_x = x0 + (x1 - x0) * frac
+    rect = RectangleObject((x0, y0, split_x, y1) if side == "L" else (split_x, y0, x1, y1))
+    page.mediabox = rect
+    page.cropbox = rect
 
 
 def _tesseract() -> str | None:

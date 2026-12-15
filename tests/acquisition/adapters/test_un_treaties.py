@@ -1352,6 +1352,59 @@ def test_depositary_emblem_cover_and_proces_verbal_are_ignored() -> None:
     assert english_pages(pages, title="Convention on Harbour Lanterns") == [1, 2]
 
 
+def test_earlier_final_act_and_post_closing_signatory_reservations_are_skipped() -> None:
+    final_act = [
+        f"FINAL ACT OF THE CONFERENCE ON HARBOUR LANTERNS {_EN}",
+        _EN,
+    ]
+    treaty = [
+        f"CONVENTION ON HARBOUR LANTERNS {_EN}",
+        _EN,
+        f"{_EN} IN FAITH WHEREOF the undersigned have signed this Convention.",
+    ]
+    sig_res = (
+        "DENMARK DANEMARK In signing this Convention, the Government of Denmark declares "
+        "with respect to article 1 that the obligation shall apply from the first day of May."
+    )
+    pages = [_FR, *final_act, _FR, *treaty, _FR, _FR, sig_res, _FR]
+    assert english_pages(pages, title="Convention on Harbour Lanterns") == [4, 5, 6]
+
+
+def test_cut_english_crops_two_column_bilingual_pages_to_the_english_half() -> None:
+    from pypdf import PdfWriter
+    from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+
+    writer = PdfWriter()
+    for _ in range(3):
+        page = writer.add_blank_page(width=600, height=800)
+        font = DictionaryObject(
+            {
+                NameObject("/Type"): NameObject("/Font"),
+                NameObject("/Subtype"): NameObject("/Type1"),
+                NameObject("/BaseFont"): NameObject("/Helvetica"),
+            }
+        )
+        page[NameObject("/Resources")] = DictionaryObject(
+            {NameObject("/Font"): DictionaryObject({NameObject("/F1"): writer._add_object(font)})}
+        )
+        stream = DecodedStreamObject()
+        en_safe = _EN.replace("(", "").replace(")", "")
+        fr_safe = _FR.replace("(", "").replace(")", "")
+        stream.set_data(
+            f"BT /F1 8 Tf 1 0 0 1 20 700 Tm ({en_safe}) Tj ET "
+            f"BT /F1 8 Tf 1 0 0 1 320 700 Tm ({fr_safe}) Tj ET".encode("latin-1")
+        )
+        page[NameObject("/Contents")] = writer._add_object(stream)
+    buf = io.BytesIO()
+    writer.write(buf)
+    body, stats = cut_english(buf.getvalue())
+    assert stats["english_pages"] == 3
+    assert stats["two_column_cropped"] == 1
+    cropped = PdfReader(io.BytesIO(body)).pages[0]
+    assert float(cropped.cropbox.left) == 0.0
+    assert float(cropped.cropbox.right) < 310.0
+
+
 @pytest.mark.asyncio
 async def test_discover_yields_nothing_for_another_class() -> None:
     assert [r async for r in _acquirer().discover(DiscoveryQuery(doctype="resolution"))] == []
