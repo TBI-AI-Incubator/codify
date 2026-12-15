@@ -491,13 +491,15 @@ def markers_outside_boundary(
     """
     if _policy(config) == "relaxed":
         return 0
-    non_empty = [line for line in text.splitlines() if line.strip()]
-    if (
-        len(non_empty) > 1
-        and len(text) / len(non_empty) < 500
-        and max(len(line) for line in non_empty) < 1000
-    ):
-        return 0
+    if doctype == "treaty":
+        non_empty = [line for line in text.splitlines() if line.strip()]
+        if (
+            "\n\n" in text
+            and len(non_empty) >= 3
+            and len(text) / len(non_empty) < 500
+            and max(len(line) for line in non_empty) < 1000
+        ):
+            return 0
     group = _group_name(kind)
 
     def seen(rx: re.Pattern[str]) -> int:
