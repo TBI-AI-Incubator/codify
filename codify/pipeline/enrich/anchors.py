@@ -483,8 +483,20 @@ def markers_outside_boundary(
 ) -> int:
     """Markers of ``kind`` the relaxed boundary sees and the declared one does
     not. Non-zero against an empty coverage denominator means the source lost
-    the line layout `line_anchored` assumes, so the policy cannot be trusted."""
+    the line layout `line_anchored` assumes, so the policy cannot be trusted.
+
+    An intact multi-line document whose lines are normal paragraph lengths has
+    not lost its line layout; mid-line markers there are inline citations (e.g.
+    an amendment referring to "Article 20" in prose).
+    """
     if _policy(config) == "relaxed":
+        return 0
+    non_empty = [line for line in text.splitlines() if line.strip()]
+    if (
+        len(non_empty) > 1
+        and len(text) / len(non_empty) < 500
+        and max(len(line) for line in non_empty) < 1000
+    ):
         return 0
     group = _group_name(kind)
 
