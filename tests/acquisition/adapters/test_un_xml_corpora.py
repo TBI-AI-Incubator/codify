@@ -141,9 +141,7 @@ def test_parse_path_handles_all_six_corpora_and_skips_excluded() -> None:
 
     dec = UN_XML_CORPORA["ga_decisions"].parse_path
     d = dec("76 session/English/GA decision 76_416 A and B_E.xml")
-    assert (
-        d is not None and d.key == "76-416" and d.parts == "A-B" and d.language == "eng"
-    )
+    assert d is not None and d.key == "76-416" and d.parts == "A-B" and d.language == "eng"
 
     unea = UN_XML_CORPORA["unea_resolutions"].parse_path
     u = unea("UNEA resolutions/French/UNEP_EA.5_Res.10_F.xml")
@@ -151,9 +149,7 @@ def test_parse_path_handles_all_six_corpora_and_skips_excluded() -> None:
 
 
 @pytest.mark.asyncio
-async def test_sc_resolutions_discover_and_fetch_joins_records_and_skips_bad_xml() -> (
-    None
-):
+async def test_sc_resolutions_discover_and_fetch_joins_records_and_skips_bad_xml() -> None:
     files = {
         "data_extract/2025.json": (
             json.dumps(
@@ -202,9 +198,7 @@ async def test_sc_resolutions_discover_and_fetch_joins_records_and_skips_bad_xml
 @pytest.mark.asyncio
 async def test_ga_decisions_splits_multipart_collection() -> None:
     files = {
-        "76 session/English/GA decision_76_416_E.xml": _collection_xml(
-            "Appointment of members"
-        ),
+        "76 session/English/GA decision_76_416_E.xml": _collection_xml("Appointment of members"),
     }
     async with _mock_client("UNxml/GAdecisions", files) as client:
         acq = UnXmlCorpusAcquirer(_adapter(), corpus="ga_decisions", client=client)
@@ -217,9 +211,7 @@ async def test_ga_decisions_splits_multipart_collection() -> None:
 
         doc_b = await acq.fetch(refs[1].model_copy(update={"languages": ["eng"]}))
         assert "/decision/2022/76-416b" in doc_b.frbr_work_uri
-        assert doc_b.source_url.startswith(
-            f"https://github.com/UNxml/GAdecisions/blob/{COMMIT}/"
-        )
+        assert doc_b.source_url.startswith(f"https://github.com/UNxml/GAdecisions/blob/{COMMIT}/")
 
 
 def test_registered_un_akn4un_acquirer_still_loads() -> None:

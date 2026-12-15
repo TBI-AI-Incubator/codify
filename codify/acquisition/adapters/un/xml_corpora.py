@@ -58,24 +58,18 @@ _ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 # Per-corpus filename patterns.
 _SC_RES_FILE = re.compile(r"(?:S_RES[_ -]|SC_)(?P<num>\d+)(?=\D|$)", re.IGNORECASE)
-_SC_PRST_FILE = re.compile(
-    r"S_PRST_(?P<year>\d{4})_(?P<num>\d+)(?=\D|$)", re.IGNORECASE
-)
+_SC_PRST_FILE = re.compile(r"S_PRST_(?P<year>\d{4})_(?P<num>\d+)(?=\D|$)", re.IGNORECASE)
 _ECOSOC_FILE = re.compile(
     r"E_RES_(?P<session>\d{4})_(?P<num>\d+)(?:[ _-]*(?P<part>[A-Z])(?=[ _.-]|$))?",
     re.IGNORECASE,
 )
-_HRC_FILE = re.compile(
-    r"A_HRC_RES_(?P<session>\d+)_(?P<num>\d+)(?=\D|$)", re.IGNORECASE
-)
+_HRC_FILE = re.compile(r"A_HRC_RES_(?P<session>\d+)_(?P<num>\d+)(?=\D|$)", re.IGNORECASE)
 _GA_DEC_FILE = re.compile(
     r"GA decision[_ ](?P<session>\d+)[_ ](?P<num>\d+)"
     r"(?:\s+(?P<p1>[A-Z])(?:\s+and\s+(?P<p2>[A-Z])|-(?P<p3>[A-Z]))?)?",
     re.IGNORECASE,
 )
-_UNEA_FILE = re.compile(
-    r"UNEP_EA\.(?P<session>\d+)_Res\.(?P<num>\d+)(?=\D|$)", re.IGNORECASE
-)
+_UNEA_FILE = re.compile(r"UNEP_EA\.(?P<session>\d+)_Res\.(?P<num>\d+)(?=\D|$)", re.IGNORECASE)
 _SC_RECORD_SYMBOL = re.compile(r"S/RES/(?P<num>\d+)\s*\((?P<year>\d{4})\)")
 
 
@@ -118,9 +112,7 @@ def _parse_sc_resolution(path: str) -> ParsedPath | None:
         return None
     if segments[0] == "Pre-2020":
         language: str | None = "eng"
-        year = (
-            int(segments[1]) if len(segments) >= 2 and segments[1].isdigit() else None
-        )
+        year = int(segments[1]) if len(segments) >= 2 and segments[1].isdigit() else None
     else:
         language = _dir_language(segments)
         year = int(segments[0]) if segments[0].isdigit() else None
@@ -243,9 +235,7 @@ UN_XML_CORPORA: dict[UnXmlCorpus, CorpusSpec] = {
         repository="UNxml/UNEAresolutions",
         doctype="resolution",
         parse_path=_parse_unea,
-        symbol_for=lambda key, year, part: (
-            f"UNEP/EA.{key.split('-')[0]}/Res.{key.split('-')[1]}"
-        ),
+        symbol_for=lambda key, year, part: f"UNEP/EA.{key.split('-')[0]}/Res.{key.split('-')[1]}",
         number_for=lambda key, part: f"unea-{key}",
     ),
 }
@@ -328,9 +318,7 @@ class UnXmlCorpusAcquirer(BaseAcquirer):
     async def _bounded(self, url: str, limit: int) -> bytes:
         chunks: list[bytes] = []
         size = 0
-        async with self._client.stream(
-            "GET", url, extensions={UNBUFFERED: True}
-        ) as resp:
+        async with self._client.stream("GET", url, extensions={UNBUFFERED: True}) as resp:
             resp.raise_for_status()
             async for chunk in resp.aiter_bytes():
                 size += len(chunk)
@@ -344,9 +332,7 @@ class UnXmlCorpusAcquirer(BaseAcquirer):
         spec = self._spec
         if query.doctype not in (None, spec.doctype):
             return
-        commit = (
-            await self._get(f"{API}/repos/{spec.repository}/commits/HEAD")
-        ).json()["sha"]
+        commit = (await self._get(f"{API}/repos/{spec.repository}/commits/HEAD")).json()["sha"]
         tarball = await self._bounded(
             f"{API}/repos/{spec.repository}/tarball/{commit}", _TARBALL_MAX
         )
@@ -362,9 +348,7 @@ class UnXmlCorpusAcquirer(BaseAcquirer):
                     continue
                 if member.size <= 0 or member.size > _XML_MAX:
                     continue
-                rel = (
-                    member.name.split("/", 1)[1] if "/" in member.name else member.name
-                )
+                rel = member.name.split("/", 1)[1] if "/" in member.name else member.name
                 parsed = spec.parse_path(rel)
                 if parsed is None:
                     continue
@@ -406,9 +390,7 @@ class UnXmlCorpusAcquirer(BaseAcquirer):
                 continue
 
             is_collection = etree.QName(lead_doc).localname == "documentCollection"
-            parts_str = (
-                collection_parts(lead_bytes) if is_collection else filename_parts
-            )
+            parts_str = collection_parts(lead_bytes) if is_collection else filename_parts
             component_by_part = (
                 {p: elem for elem, p in _component_parts(lead_root).items() if p}
                 if is_collection
@@ -426,11 +408,7 @@ class UnXmlCorpusAcquirer(BaseAcquirer):
                     or record_date
                     or outer_date
                 )
-                year = (
-                    int(adopted[:4])
-                    if adopted
-                    else fallback_years.get((key, filename_parts), 0)
-                )
+                year = int(adopted[:4]) if adopted else fallback_years.get((key, filename_parts), 0)
                 if not year:
                     logger.warning(
                         "un_xml_corpus_missing_year",
@@ -510,21 +488,13 @@ class UnXmlCorpusAcquirer(BaseAcquirer):
     ) -> str:
         if spec.corpus == "sc_resolutions":
             subject = _clean_text(str(record.get("agenda_item_name") or "")).rstrip(".")
-            return (
-                f"Security Council resolution {key} ({year}): {subject}"
-                if subject
-                else symbol
-            )
+            return f"Security Council resolution {key} ({year}): {subject}" if subject else symbol
         if spec.corpus == "sc_prst":
             return f"Statement by the President of the Security Council ({symbol})"
-        xml_title = (
-            _xml_title(part_elem) if part_elem is not None else ""
-        ) or outer_title
+        xml_title = (_xml_title(part_elem) if part_elem is not None else "") or outer_title
         return xml_title or symbol
 
     async def fetch(self, ref: DocumentRef) -> AcquiredDocument:
         """Delegate to `UnGaResolutionsAcquirer.fetch`, which honours `ref.extra['repo']`
         and `ref.doctype`."""
-        return await UnGaResolutionsAcquirer(self._adapter, client=self._client).fetch(
-            ref
-        )
+        return await UnGaResolutionsAcquirer(self._adapter, client=self._client).fetch(ref)
