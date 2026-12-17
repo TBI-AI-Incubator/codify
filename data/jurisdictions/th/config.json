@@ -1,0 +1,720 @@
+{
+  "code": "th",
+  "name": "Thailand",
+  "type": "national",
+  "tradition": [
+    "civil_law"
+  ],
+  "calendar": "buddhist_era",
+  "languages": [
+    "tha"
+  ],
+  "authoritative_language": "tha",
+  "document_classes": {
+    "act": {
+      "label": "Act (พระราชบัญญัติ)",
+      "akn_element": "act",
+      "bluebell_compatible": true,
+      "basic_unit": "section",
+      "hierarchy": [
+        {
+          "local_term": "หมวด",
+          "akn_element": "chapter",
+          "level": "higher",
+          "bluebell_keyword": "CHAPTER",
+          "numbering": "arabic_continuous",
+          "local_terms": {
+            "alt1": "Chapter"
+          }
+        },
+        {
+          "local_term": "ส่วนที่",
+          "akn_element": "division",
+          "level": "grouping",
+          "bluebell_keyword": "DIVISION",
+          "numbering": "arabic_continuous",
+          "local_terms": {
+            "alt1": "ส่วน",
+            "alt2": "Division"
+          }
+        },
+        {
+          "local_term": "มาตรา",
+          "akn_element": "section",
+          "level": "basic",
+          "bluebell_keyword": "SECTION",
+          "numbering": "arabic_continuous",
+          "local_terms": {
+            "alt1": "Section"
+          }
+        },
+        {
+          "local_term": "อนุมาตรา",
+          "akn_element": "subsection",
+          "level": "subdivision",
+          "bluebell_keyword": "SUBSECTION",
+          "numbering": "arabic_parenthesized",
+          "local_terms": {
+            "alt1": "วรรค",
+            "alt2": "Subsection"
+          }
+        }
+      ]
+    },
+    "organic_act": {
+      "label": "Organic Act (พระราชบัญญัติประกอบรัฐธรรมนูญ)",
+      "akn_element": "act",
+      "bluebell_compatible": true,
+      "basic_unit": "section",
+      "hierarchy": [
+        {
+          "local_term": "หมวด",
+          "akn_element": "chapter",
+          "level": "higher",
+          "bluebell_keyword": "CHAPTER",
+          "numbering": "arabic_continuous",
+          "local_terms": {
+            "alt1": "Chapter"
+          }
+        },
+        {
+          "local_term": "ส่วนที่",
+          "akn_element": "division",
+          "level": "grouping",
+          "bluebell_keyword": "DIVISION",
+          "numbering": "arabic_continuous",
+          "local_terms": {
+            "alt1": "ส่วน",
+            "alt2": "Division"
+          }
+        },
+        {
+          "local_term": "มาตรา",
+          "akn_element": "section",
+          "level": "basic",
+          "bluebell_keyword": "SECTION",
+          "numbering": "arabic_continuous",
+          "local_terms": {
+            "alt1": "Section"
+          }
+        },
+        {
+          "local_term": "อนุมาตรา",
+          "akn_element": "subsection",
+          "level": "subdivision",
+          "bluebell_keyword": "SUBSECTION",
+          "numbering": "arabic_parenthesized",
+          "local_terms": {
+            "alt1": "วรรค",
+            "alt2": "Subsection"
+          }
+        }
+      ]
+    },
+    "emergency_decree": {
+      "label": "Emergency Decree (พระราชกำหนด)",
+      "akn_element": "act",
+      "bluebell_compatible": true,
+      "basic_unit": "section",
+      "hierarchy": [
+        {
+          "local_term": "หมวด",
+          "akn_element": "chapter",
+          "level": "higher",
+          "bluebell_keyword": "CHAPTER",
+          "numbering": "arabic_continuous",
+          "local_terms": {
+            "alt1": "Chapter"
+          }
+        },
+        {
+          "local_term": "ส่วนที่",
+          "akn_element": "division",
+          "level": "grouping",
+          "bluebell_keyword": "DIVISION",
+          "numbering": "arabic_continuous",
+          "local_terms": {
+            "alt1": "ส่วน",
+            "alt2": "Division"
+          }
+        },
+        {
+          "local_term": "มาตรา",
+          "akn_element": "section",
+          "level": "basic",
+          "bluebell_keyword": "SECTION",
+          "numbering": "arabic_continuous",
+          "local_terms": {
+            "alt1": "Section"
+          }
+        },
+        {
+          "local_term": "อนุมาตรา",
+          "akn_element": "subsection",
+          "level": "subdivision",
+          "bluebell_keyword": "SUBSECTION",
+          "numbering": "arabic_parenthesized",
+          "local_terms": {
+            "alt1": "วรรค",
+            "alt2": "Subsection"
+          }
+        }
+      ]
+    },
+    "code": {
+      "label": "Code (ประมวลกฎหมาย)",
+      "akn_element": "act",
+      "bluebell_compatible": true,
+      "basic_unit": "section",
+      "hierarchy": [
+        {
+          "local_term": "ภาค",
+          "akn_element": "part",
+          "level": "higher",
+          "bluebell_keyword": "PART",
+          "numbering": "arabic_continuous",
+          "local_terms": {
+            "alt1": "บรรพ",
+            "alt2": "Part"
+          }
+        },
+        {
+          "local_term": "ลักษณะ",
+          "akn_element": "title",
+          "level": "higher",
+          "bluebell_keyword": "TITLE",
+          "numbering": "arabic_continuous",
+          "local_terms": {
+            "alt1": "Title"
+          }
+        },
+        {
+          "local_term": "หมวด",
+          "akn_element": "chapter",
+          "level": "higher",
+          "bluebell_keyword": "CHAPTER",
+          "numbering": "arabic_continuous",
+          "local_terms": {
+            "alt1": "Chapter"
+          }
+        },
+        {
+          "local_term": "ส่วนที่",
+          "akn_element": "division",
+          "level": "grouping",
+          "bluebell_keyword": "DIVISION",
+          "numbering": "arabic_continuous",
+          "local_terms": {
+            "alt1": "ส่วน",
+            "alt2": "Division"
+          }
+        },
+        {
+          "local_term": "มาตรา",
+          "akn_element": "section",
+          "level": "basic",
+          "bluebell_keyword": "SECTION",
+          "numbering": "arabic_continuous",
+          "local_terms": {
+            "alt1": "Section"
+          }
+        },
+        {
+          "local_term": "อนุมาตรา",
+          "akn_element": "subsection",
+          "level": "subdivision",
+          "bluebell_keyword": "SUBSECTION",
+          "numbering": "arabic_parenthesized",
+          "local_terms": {
+            "alt1": "วรรค",
+            "alt2": "Subsection"
+          }
+        }
+      ]
+    },
+    "constitution": {
+      "label": "Constitution (รัฐธรรมนูญ)",
+      "akn_element": "act",
+      "bluebell_compatible": true,
+      "basic_unit": "section",
+      "hierarchy": [
+        {
+          "local_term": "หมวด",
+          "akn_element": "chapter",
+          "level": "higher",
+          "bluebell_keyword": "CHAPTER",
+          "numbering": "arabic_continuous",
+          "local_terms": {
+            "alt1": "Chapter"
+          }
+        },
+        {
+          "local_term": "ส่วนที่",
+          "akn_element": "division",
+          "level": "grouping",
+          "bluebell_keyword": "DIVISION",
+          "numbering": "arabic_continuous",
+          "local_terms": {
+            "alt1": "ส่วน",
+            "alt2": "Division"
+          }
+        },
+        {
+          "local_term": "มาตรา",
+          "akn_element": "section",
+          "level": "basic",
+          "bluebell_keyword": "SECTION",
+          "numbering": "arabic_continuous",
+          "local_terms": {
+            "alt1": "Section"
+          }
+        },
+        {
+          "local_term": "อนุมาตรา",
+          "akn_element": "subsection",
+          "level": "subdivision",
+          "bluebell_keyword": "SUBSECTION",
+          "numbering": "arabic_parenthesized",
+          "local_terms": {
+            "alt1": "วรรค",
+            "alt2": "Subsection"
+          }
+        }
+      ]
+    },
+    "royal_decree": {
+      "extends": "act",
+      "label": "Royal Decree (พระราชกฤษฎีกา)",
+      "number_source": "title_identity"
+    },
+    "ministerial_regulation": {
+      "label": "Ministerial Regulation (กฎกระทรวง)",
+      "akn_element": "act",
+      "bluebell_compatible": true,
+      "basic_unit": "section",
+      "hierarchy": [
+        {
+          "local_term": "หมวด",
+          "akn_element": "chapter",
+          "level": "higher",
+          "bluebell_keyword": "CHAPTER",
+          "numbering": "arabic_continuous",
+          "local_terms": {
+            "alt1": "Chapter"
+          }
+        },
+        {
+          "local_term": "ส่วนที่",
+          "akn_element": "division",
+          "level": "grouping",
+          "bluebell_keyword": "DIVISION",
+          "numbering": "arabic_continuous",
+          "local_terms": {
+            "alt1": "ส่วน",
+            "alt2": "Division"
+          }
+        },
+        {
+          "local_term": "ข้อ",
+          "akn_element": "section",
+          "level": "basic",
+          "bluebell_keyword": "SECTION",
+          "numbering": "arabic_continuous",
+          "local_terms": {
+            "alt1": "Clause"
+          }
+        },
+        {
+          "local_term": "อนุข้อ",
+          "akn_element": "subsection",
+          "level": "subdivision",
+          "bluebell_keyword": "SUBSECTION",
+          "numbering": "arabic_parenthesized",
+          "local_terms": {
+            "alt1": "Sub-clause"
+          }
+        }
+      ],
+      "number_source": "title_identity"
+    },
+    "commission_rule": {
+      "extends": "ministerial_regulation",
+      "label": "Commission Rule (กฎ ก.พ., กฎ ก.ตร. and similar)",
+      "number_source": "title_identity"
+    },
+    "notification": {
+      "extends": "ministerial_regulation",
+      "label": "Notification (ประกาศ)",
+      "number_source": "title_identity"
+    },
+    "regulation": {
+      "extends": "ministerial_regulation",
+      "label": "Regulation (ระเบียบ)",
+      "number_source": "title_identity"
+    },
+    "rule": {
+      "extends": "ministerial_regulation",
+      "label": "Rules (ข้อบังคับ)",
+      "number_source": "title_identity"
+    },
+    "requirement": {
+      "extends": "ministerial_regulation",
+      "label": "Requirement (ข้อกำหนด)",
+      "number_source": "title_identity"
+    },
+    "order": {
+      "extends": "ministerial_regulation",
+      "label": "Order (คำสั่ง)",
+      "number_source": "title_identity"
+    },
+    "council_announcement": {
+      "extends": "ministerial_regulation",
+      "label": "Council Announcement (ประกาศคณะ...)",
+      "number_source": "title_identity"
+    },
+    "council_order": {
+      "extends": "ministerial_regulation",
+      "label": "Council Order (คำสั่งคณะ... / คำสั่งหัวหน้าคณะ...)",
+      "number_source": "title_identity"
+    }
+  },
+  "default_document_class": "act",
+  "frbr": {
+    "country_code": "th",
+    "title_identity": {
+      "strip_prefixes": [
+        "พระราชบัญญัติประกอบรัฐธรรมนูญ",
+        "พระราชบัญญัติ"
+      ],
+      "year_particles": [
+        "พระพุทธศักราช",
+        "พุทธศักราช",
+        "พุทธสักราช",
+        "พ.ศ.",
+        "พ.ศ"
+      ],
+      "edition_markers": [
+        "ฉบับที่",
+        "ฉะบับที่"
+      ],
+      "consolidation_markers": [
+        "Update",
+        "ครั้งที่"
+      ]
+    },
+    "uri_patterns": {
+      "act": "/akn/th/act/{year}/{number}",
+      "organic_act": "/akn/th/act/organic/{year}/{number}",
+      "emergency_decree": "/akn/th/act/emergency-decree/{year}/{number}",
+      "royal_decree": "/akn/th/act/royal-decree/{year}/{number}",
+      "ministerial_regulation": "/akn/th/act/ministerial-regulation/{year}/{number}",
+      "commission_rule": "/akn/th/act/commission-rule/{year}/{number}",
+      "notification": "/akn/th/act/notification/{year}/{number}",
+      "regulation": "/akn/th/act/regulation/{year}/{number}",
+      "rule": "/akn/th/act/rule/{year}/{number}",
+      "requirement": "/akn/th/act/requirement/{year}/{number}",
+      "order": "/akn/th/act/order/{year}/{number}",
+      "council_announcement": "/akn/th/act/council-announcement/{year}/{number}",
+      "council_order": "/akn/th/act/council-order/{year}/{number}",
+      "constitution": "/akn/th/act/constitution/{year}/constitution",
+      "code": "/akn/th/act/{year}/{number}"
+    },
+    "calendar_conversion": {
+      "kind": "buddhist",
+      "epoch_year": -543,
+      "month_names": [
+        "มกราคม",
+        "กุมภาพันธ์",
+        "มีนาคม",
+        "เมษายน",
+        "พฤษภาคม",
+        "มิถุนายน",
+        "กรกฎาคม",
+        "สิงหาคม",
+        "กันยายน",
+        "ตุลาคม",
+        "พฤศจิกายน",
+        "ธันวาคม"
+      ],
+      "month_day_is_gregorian": true,
+      "date_cues": [
+        "ให้ไว้ ณ วันที่",
+        "ตราไว้ ณ วันที่",
+        "ประกาศ ณ วันที่",
+        "สั่ง ณ วันที่"
+      ],
+      "year_particles": [
+        "พระพุทธศักราช",
+        "พุทธศักราช",
+        "พุทธสักราช",
+        "พ.ศ."
+      ],
+      "new_year_month": 4,
+      "new_year_reform_year": 2484
+    }
+  },
+  "numbering": {
+    "act_citation": "{thai-title} พ.ศ. {year}",
+    "insertion_style": "latin_via_thai_suffix"
+  },
+  "amendments": {
+    "style": "textual_civil_law",
+    "cross_reference_format": "full_thai_title_and_be_year"
+  },
+  "core_tlcs": [
+    {
+      "eId": "nationalAssembly",
+      "class": "TLCOrganization",
+      "href": "/ontology/org/th/national-assembly",
+      "showAs": "National Assembly of Thailand"
+    },
+    {
+      "eId": "houseOfRepresentatives",
+      "class": "TLCOrganization",
+      "href": "/ontology/org/th/house-of-representatives",
+      "showAs": "House of Representatives"
+    },
+    {
+      "eId": "senate",
+      "class": "TLCOrganization",
+      "href": "/ontology/org/th/senate",
+      "showAs": "Senate"
+    },
+    {
+      "eId": "king",
+      "class": "TLCRole",
+      "href": "/ontology/role/th/king",
+      "showAs": "His Majesty the King"
+    },
+    {
+      "eId": "primeMinister",
+      "class": "TLCRole",
+      "href": "/ontology/role/th/prime-minister",
+      "showAs": "Prime Minister"
+    },
+    {
+      "eId": "cabinet",
+      "class": "TLCOrganization",
+      "href": "/ontology/org/th/cabinet",
+      "showAs": "Council of Ministers"
+    },
+    {
+      "eId": "constitutionalCourt",
+      "class": "TLCOrganization",
+      "href": "/ontology/org/th/constitutional-court",
+      "showAs": "Constitutional Court"
+    },
+    {
+      "eId": "ocs",
+      "class": "TLCOrganization",
+      "href": "/ontology/org/th/council-of-state",
+      "showAs": "Office of the Council of State"
+    },
+    {
+      "eId": "officialGazette",
+      "class": "TLCObject",
+      "href": "/ontology/obj/th/royal-gazette",
+      "showAs": "Royal Thai Government Gazette (Ratchakitchanubeksa)"
+    },
+    {
+      "eId": "codify",
+      "class": "TLCOrganization",
+      "href": "/ontology/org/codify",
+      "showAs": "Codify"
+    }
+  ],
+  "structuring": {
+    "marker_boundary": "line_anchored",
+    "classification_rules": [
+      {
+        "signal": "title_regex",
+        "pattern": "^[\\s*]*(?:รัฐธรรมนูญ|ธรรมนูญการปกครอง)",
+        "target_document_class": "constitution",
+        "priority": 100
+      },
+      {
+        "signal": "title_regex",
+        "pattern": "^[\\s*]*(?:ประมวลกฎหมาย|ประมวลรัษฎากร|พระธรรมนูญศาลยุติธรรม)",
+        "target_document_class": "code",
+        "priority": 98
+      },
+      {
+        "signal": "title_regex",
+        "pattern": "^[\\s*]*พระราชบัญญัติประกอบรัฐธรรมนูญ",
+        "target_document_class": "organic_act",
+        "priority": 96
+      },
+      {
+        "signal": "title_regex",
+        "pattern": "^[\\s*]*พระราชบัญญัติ",
+        "target_document_class": "act",
+        "priority": 94
+      },
+      {
+        "signal": "title_regex",
+        "pattern": "^[\\s*]*พระราชก(?:ำ|ํา)หนด",
+        "target_document_class": "emergency_decree",
+        "priority": 92
+      },
+      {
+        "signal": "title_regex",
+        "pattern": "^[\\s*]*(?:พระราชก(?:ฤษฎ|ฤษฏ|ริสด)ีกา|พรฎ\\.)",
+        "target_document_class": "royal_decree",
+        "priority": 90
+      },
+      {
+        "signal": "title_regex",
+        "pattern": "^[\\s*]*(?:ก[ฎฏ](?:กระทรวง|ทบวง)|กฎส(?:ำ|ํา)นัก(?:นายกรัฐมนตรี|คณะรัฐมนตรี)|กฎเสนาบดี)",
+        "target_document_class": "ministerial_regulation",
+        "priority": 88
+      },
+      {
+        "signal": "title_regex",
+        "pattern": "^[\\s*]*ก[ฎฏ]\\s*ก\\.",
+        "target_document_class": "commission_rule",
+        "priority": 86
+      },
+      {
+        "signal": "title_regex",
+        "pattern": "^[\\s*]*แถลงการณ์(?:ของ)?(?:หัวหน้า)?คณะ(?:รักษาความสงบแห่งชาติ|ปฏิวัติ|ปฏิรูปการปกครอง|รักษาความสงบเรียบร้อยแห่งชาติ|มนตรีความมั่นคงแห่งชาติ)",
+        "target_document_class": "council_announcement",
+        "priority": 84
+      },
+      {
+        "signal": "title_regex",
+        "pattern": "^[\\s*]*ค(?:ำ|ํา)สั่ง(?:ของ)?(?:หัวหน้า)?คณะ(?:รักษาความสงบแห่งชาติ|ปฏิวัติ|ปฏิรูปการปกครอง|รักษาความสงบเรียบร้อยแห่งชาติ|มนตรีความมั่นคงแห่งชาติ)",
+        "target_document_class": "council_order",
+        "priority": 84
+      },
+      {
+        "signal": "title_regex",
+        "pattern": "^[\\s*]*ประกาศ",
+        "target_document_class": "notification",
+        "priority": 80
+      },
+      {
+        "signal": "title_regex",
+        "pattern": "^[\\s*]*ระเบียบ",
+        "target_document_class": "regulation",
+        "priority": 80
+      },
+      {
+        "signal": "title_regex",
+        "pattern": "^[\\s*]*ข้อบังคับ",
+        "target_document_class": "rule",
+        "priority": 80
+      },
+      {
+        "signal": "title_regex",
+        "pattern": "^[\\s*]*ข้อก(?:ำ|ํา)หนด",
+        "target_document_class": "requirement",
+        "priority": 80
+      },
+      {
+        "signal": "title_regex",
+        "pattern": "^[\\s*]*ค(?:ำ|ํา)สั่ง",
+        "target_document_class": "order",
+        "priority": 80
+      }
+    ],
+    "prompt_additions": "Thai numerals (๐-๙) become Arabic numerals before eId construction. มาตรา maps to SECTION, the basic unit, numbered continuously through the act. หมวด maps to CHAPTER and ส่วน to DIVISION. อนุมาตรา, and a วรรค that is independently citable, map to SUBSECTION; any other วรรค stays a paragraph of its section. Lettered items (ก)(ข)(ค) stay text inside their subsection. Codes use PART (ภาค, บรรพ) > TITLE (ลักษณะ) > CHAPTER > DIVISION > SECTION. In ministerial regulations ข้อ is the basic unit and อนุข้อ its subsection. Inserted sections keep their Thai suffix in the number (มาตรา ๕ ทวิ); structuring.insertion_suffixes maps it to the eId form.",
+    "insertion_suffixes": {
+      "ทวิ": "bis",
+      "ตรี": "ter",
+      "จัตวา": "quater",
+      "เบญจ": "quinquies",
+      "ฉ": "sexies",
+      "สัตต": "septies",
+      "อัฏฐ": "octies",
+      "นว": "novies",
+      "ทศ": "decies",
+      "เอกาทศ": "undecies",
+      "ทวาทศ": "duodecies",
+      "เตรส": "terdecies",
+      "จตุทศ": "quaterdecies",
+      "ปัณรส": "quindecies",
+      "โสฬส": "sexdecies",
+      "สัตตรส": "septdecies",
+      "อัฏฐารส": "octodecies"
+    },
+    "citation_successors": [
+      "ถึง",
+      "และ",
+      "มาตรา",
+      "หรือ",
+      "วรรค",
+      "กับ"
+    ],
+    "prose_precursors": [
+      "ตาม",
+      "แห่ง",
+      "ใน",
+      "ตามความใน",
+      "ของ",
+      "ถึง",
+      "กับ",
+      "และ",
+      "หรือ"
+    ]
+  },
+  "display": {
+    "heading_type": "section_heading",
+    "heading_case": "sentence_case",
+    "script": "thai",
+    "rtl": false,
+    "font_preference": "sans_serif"
+  },
+  "validation": {
+    "status": "draft",
+    "documents_examined": 0,
+    "bluebell_tested": false,
+    "unresolved_ambiguities": 0,
+    "note": "Public reference profile; synthetic XML controls do not certify corpus coverage."
+  },
+  "tier": 3,
+  "status": "draft",
+  "closing_phrases": [
+    "ผู้รับสนองพระบรมราชโองการ",
+    "ให้ไว้ ณ",
+    "ประกาศ ณ",
+    "สั่ง ณ"
+  ],
+  "attachments": [
+    {
+      "caption": "หมายเหตุ",
+      "normative": false
+    },
+    {
+      "caption": "บัญชี",
+      "normative": true,
+      "prefix": true
+    },
+    {
+      "caption": "ตาราง",
+      "normative": true,
+      "prefix": true
+    },
+    {
+      "caption": "ผนวก",
+      "normative": true,
+      "prefix": true
+    }
+  ],
+  "enacting_formula_markers": [
+    "มีพระบรมราชโองการ",
+    "ทรงพระกรุณาโปรดเกล้า",
+    "ให้ตราพระราชบัญญัติ",
+    "อาศัยอำนาจตามความใน",
+    "โดยที่เป็นการสมควร"
+  ],
+  "source_adapters": [
+    {
+      "kind": "json_portal",
+      "name": "ocs",
+      "base_url": "https://searchlaw.ocs.go.th",
+      "rate_limit_per_minute": 30,
+      "licence": "public_domain"
+    }
+  ],
+  "public_reference": true
+}

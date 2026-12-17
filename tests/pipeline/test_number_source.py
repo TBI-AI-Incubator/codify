@@ -100,10 +100,27 @@ def _bundled_codes() -> list[str]:
     return sorted(p.parent.name for p in JURISDICTIONS_DIR.glob("*/config.json"))
 
 
+# Thailand numbers its secondary classes from their titles.
+_OPTED_IN = {
+    "th": {
+        "commission_rule",
+        "council_announcement",
+        "council_order",
+        "ministerial_regulation",
+        "notification",
+        "order",
+        "regulation",
+        "requirement",
+        "royal_decree",
+        "rule",
+    }
+}
+
+
 @pytest.mark.parametrize("code", _bundled_codes())
-def test_no_bundled_class_opts_in(code: str) -> None:
-    """The default is the stated number, so every bundled URI mints as before."""
+def test_only_the_listed_bundled_classes_opt_in(code: str) -> None:
+    """The default is the stated number; a class that opts in is listed here deliberately."""
     cfg = try_load_config(code)
     assert cfg is not None
-    opted = [n for n, dc in cfg.document_classes.items() if dc.number_source != "stated"]
-    assert opted == []
+    opted = {n for n, dc in cfg.document_classes.items() if dc.number_source != "stated"}
+    assert opted == _OPTED_IN.get(code, set())
