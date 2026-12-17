@@ -1729,6 +1729,24 @@
       "public_reference": true
     },
     {
+      "code": "th",
+      "name": "Thailand",
+      "type": "national",
+      "tradition": [
+        "civil_law"
+      ],
+      "languages": [
+        "tha"
+      ],
+      "calendar": "buddhist_era",
+      "tier": 3,
+      "status": "draft",
+      "effective_tier": 2,
+      "coverage_status": "in_scope",
+      "subsumed_by": null,
+      "public_reference": true
+    },
+    {
       "code": "tl",
       "name": "Timor-Leste",
       "type": "national",
