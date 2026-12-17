@@ -28,13 +28,14 @@
           }
         },
         {
-          "local_term": "ส่วน",
+          "local_term": "ส่วนที่",
           "akn_element": "division",
           "level": "grouping",
           "bluebell_keyword": "DIVISION",
           "numbering": "arabic_continuous",
           "local_terms": {
-            "alt1": "Division"
+            "alt1": "ส่วน",
+            "alt2": "Division"
           }
         },
         {
@@ -77,13 +78,14 @@
           }
         },
         {
-          "local_term": "ส่วน",
+          "local_term": "ส่วนที่",
           "akn_element": "division",
           "level": "grouping",
           "bluebell_keyword": "DIVISION",
           "numbering": "arabic_continuous",
           "local_terms": {
-            "alt1": "Division"
+            "alt1": "ส่วน",
+            "alt2": "Division"
           }
         },
         {
@@ -126,13 +128,14 @@
           }
         },
         {
-          "local_term": "ส่วน",
+          "local_term": "ส่วนที่",
           "akn_element": "division",
           "level": "grouping",
           "bluebell_keyword": "DIVISION",
           "numbering": "arabic_continuous",
           "local_terms": {
-            "alt1": "Division"
+            "alt1": "ส่วน",
+            "alt2": "Division"
           }
         },
         {
@@ -196,13 +199,14 @@
           }
         },
         {
-          "local_term": "ส่วน",
+          "local_term": "ส่วนที่",
           "akn_element": "division",
           "level": "grouping",
           "bluebell_keyword": "DIVISION",
           "numbering": "arabic_continuous",
           "local_terms": {
-            "alt1": "Division"
+            "alt1": "ส่วน",
+            "alt2": "Division"
           }
         },
         {
@@ -245,13 +249,14 @@
           }
         },
         {
-          "local_term": "ส่วน",
+          "local_term": "ส่วนที่",
           "akn_element": "division",
           "level": "grouping",
           "bluebell_keyword": "DIVISION",
           "numbering": "arabic_continuous",
           "local_terms": {
-            "alt1": "Division"
+            "alt1": "ส่วน",
+            "alt2": "Division"
           }
         },
         {
@@ -299,13 +304,14 @@
           }
         },
         {
-          "local_term": "ส่วน",
+          "local_term": "ส่วนที่",
           "akn_element": "division",
           "level": "grouping",
           "bluebell_keyword": "DIVISION",
           "numbering": "arabic_continuous",
           "local_terms": {
-            "alt1": "Division"
+            "alt1": "ส่วน",
+            "alt2": "Division"
           }
         },
         {
@@ -522,13 +528,13 @@
     "classification_rules": [
       {
         "signal": "title_regex",
-        "pattern": "^[\\s*]*รัฐธรรมนูญ",
+        "pattern": "^[\\s*]*(?:รัฐธรรมนูญ|ธรรมนูญการปกครอง)",
         "target_document_class": "constitution",
         "priority": 100
       },
       {
         "signal": "title_regex",
-        "pattern": "^[\\s*]*(?:ประมวลกฎหมาย|พระธรรมนูญศาลยุติธรรม)",
+        "pattern": "^[\\s*]*(?:ประมวลกฎหมาย|ประมวลรัษฎากร|พระธรรมนูญศาลยุติธรรม)",
         "target_document_class": "code",
         "priority": 98
       },
