@@ -119,7 +119,7 @@ _OPTED_IN = {
 
 @pytest.mark.parametrize("code", _bundled_codes())
 def test_only_the_listed_bundled_classes_opt_in(code: str) -> None:
-    """The default is the stated number; a class that opts out is listed here deliberately."""
+    """The default is the stated number; a class that opts in is listed here deliberately."""
     cfg = try_load_config(code)
     assert cfg is not None
     opted = {n for n, dc in cfg.document_classes.items() if dc.number_source != "stated"}

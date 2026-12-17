@@ -77,6 +77,16 @@
           }
         },
         {
+          "local_term": "ส่วน",
+          "akn_element": "division",
+          "level": "grouping",
+          "bluebell_keyword": "DIVISION",
+          "numbering": "arabic_continuous",
+          "local_terms": {
+            "alt1": "Division"
+          }
+        },
+        {
           "local_term": "มาตรา",
           "akn_element": "section",
           "level": "basic",
@@ -113,6 +123,16 @@
           "numbering": "arabic_continuous",
           "local_terms": {
             "alt1": "Chapter"
+          }
+        },
+        {
+          "local_term": "ส่วน",
+          "akn_element": "division",
+          "level": "grouping",
+          "bluebell_keyword": "DIVISION",
+          "numbering": "arabic_continuous",
+          "local_terms": {
+            "alt1": "Division"
           }
         },
         {
@@ -173,6 +193,16 @@
           "numbering": "arabic_continuous",
           "local_terms": {
             "alt1": "Chapter"
+          }
+        },
+        {
+          "local_term": "ส่วน",
+          "akn_element": "division",
+          "level": "grouping",
+          "bluebell_keyword": "DIVISION",
+          "numbering": "arabic_continuous",
+          "local_terms": {
+            "alt1": "Division"
           }
         },
         {
@@ -581,7 +611,7 @@
         "priority": 80
       }
     ],
-    "prompt_additions": "Thai numerals (๐-๙) must be converted to Arabic numerals before eId construction. มาตรา (matra) maps to SECTION as the basic unit — treat as civil law article, not Anglophone section. หมวด (muat) maps to CHAPTER. วรรค (wak, unmarked paragraph breaks within มาตรา) map to SUBSECTION when independently citable, otherwise leave as paragraph content. อนุมาตรา (numbered sub-items in parentheses) map to SUBSECTION. Thai letter sub-items (ก)(ข)(ค) map to PARAGRAPH using sequential integer eIds (para_1, para_2...). Large codes use PART (ภาค/บรรพ) > TITLE (ลักษณะ) > CHAPTER (หมวด) > SECTION (มาตรา). Ordinary acts use CHAPTER (หมวด) > SECTION (มาตรา) only. Inserted sections keep their Thai suffix in the number (มาตรา ๕ ทวิ); the scaffold carries it and structuring.insertion_suffixes maps it to the eId form.",
+    "prompt_additions": "Thai numerals (๐-๙) become Arabic numerals before eId construction. มาตรา maps to SECTION, the basic unit, numbered continuously through the act. หมวด maps to CHAPTER and ส่วน to DIVISION. อนุมาตรา, and a วรรค that is independently citable, map to SUBSECTION; any other วรรค stays a paragraph of its section. Lettered items (ก)(ข)(ค) stay text inside their subsection. Codes use PART (ภาค, บรรพ) > TITLE (ลักษณะ) > CHAPTER > DIVISION > SECTION. In ministerial regulations ข้อ is the basic unit and อนุข้อ its subsection. Inserted sections keep their Thai suffix in the number (มาตรา ๕ ทวิ); structuring.insertion_suffixes maps it to the eId form.",
     "insertion_suffixes": {
       "ทวิ": "bis",
       "ตรี": "ter",
@@ -630,7 +660,7 @@
   },
   "validation": {
     "status": "draft",
-    "documents_examined": 6,
+    "documents_examined": 0,
     "bluebell_tested": false,
     "unresolved_ambiguities": 0,
     "note": "Public reference profile; synthetic XML controls do not certify corpus coverage."
