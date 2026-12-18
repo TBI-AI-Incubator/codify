@@ -104,6 +104,7 @@ def _bundled_codes() -> list[str]:
 _OPTED_IN = {
     "th": {
         "commission_rule",
+        "constitution",
         "council_announcement",
         "council_order",
         "ministerial_regulation",
@@ -124,3 +125,27 @@ def test_only_the_listed_bundled_classes_opt_in(code: str) -> None:
     assert cfg is not None
     opted = {n for n, dc in cfg.document_classes.items() if dc.number_source != "stated"}
     assert opted == _OPTED_IN.get(code, set())
+
+
+@pytest.mark.parametrize("stated", ["", "1"])
+def test_two_bundled_constitutions_of_one_year_are_two_works(stated: str) -> None:
+    """An interim charter and the constitution replacing it can share a year."""
+    try_load_config.cache_clear()
+    uris = set()
+    for title in (
+        "ธรรมนูญการปกครองราชอาณาจักร พุทธศักราช ๒๕๓๔",
+        "รัฐธรรมนูญแห่งราชอาณาจักรไทย พุทธศักราช ๒๕๓๔",
+    ):
+        desc = stages.resolve_descriptors(
+            {"title": title, "number": stated, "year": "1991", "date": ""},
+            jurisdiction_code="th",
+            source_bytes=title.encode(),
+            fallback_stem="source",
+            requested_doctype="constitution",
+        )
+        uri = build_frbr_work_uri("th", desc.doctype, desc.year, desc.number)
+        assert re.fullmatch(
+            rf"/akn/th/act/constitution/1991/{TITLE_DIGEST_PREFIX}[0-9a-f]{{12}}", uri
+        ), uri
+        uris.add(uri)
+    assert len(uris) == 2

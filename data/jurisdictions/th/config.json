@@ -237,6 +237,7 @@
       "akn_element": "act",
       "bluebell_compatible": true,
       "basic_unit": "section",
+      "number_source": "title_identity",
       "hierarchy": [
         {
           "local_term": "หมวด",
@@ -416,7 +417,7 @@
       "order": "/akn/th/act/order/{year}/{number}",
       "council_announcement": "/akn/th/act/council-announcement/{year}/{number}",
       "council_order": "/akn/th/act/council-order/{year}/{number}",
-      "constitution": "/akn/th/act/constitution/{year}/constitution",
+      "constitution": "/akn/th/act/constitution/{year}/{number}",
       "code": "/akn/th/act/{year}/{number}"
     },
     "calendar_conversion": {
