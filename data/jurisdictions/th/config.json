@@ -237,6 +237,7 @@
       "akn_element": "act",
       "bluebell_compatible": true,
       "basic_unit": "section",
+      "number_source": "title_identity",
       "hierarchy": [
         {
           "local_term": "หมวด",

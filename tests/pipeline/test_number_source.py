@@ -104,6 +104,7 @@ def _bundled_codes() -> list[str]:
 _OPTED_IN = {
     "th": {
         "commission_rule",
+        "constitution",
         "council_announcement",
         "council_order",
         "ministerial_regulation",
@@ -126,7 +127,8 @@ def test_only_the_listed_bundled_classes_opt_in(code: str) -> None:
     assert opted == _OPTED_IN.get(code, set())
 
 
-def test_two_bundled_constitutions_of_one_year_are_two_works() -> None:
+@pytest.mark.parametrize("stated", ["", "1"])
+def test_two_bundled_constitutions_of_one_year_are_two_works(stated: str) -> None:
     """An interim charter and the constitution replacing it can share a year."""
     try_load_config.cache_clear()
     uris = set()
@@ -135,7 +137,7 @@ def test_two_bundled_constitutions_of_one_year_are_two_works() -> None:
         "รัฐธรรมนูญแห่งราชอาณาจักรไทย พุทธศักราช ๒๕๓๔",
     ):
         desc = stages.resolve_descriptors(
-            {"title": title, "number": "", "year": "1991", "date": ""},
+            {"title": title, "number": stated, "year": "1991", "date": ""},
             jurisdiction_code="th",
             source_bytes=title.encode(),
             fallback_stem="source",
