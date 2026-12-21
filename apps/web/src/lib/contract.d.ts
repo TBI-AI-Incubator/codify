@@ -1124,6 +1124,18 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** GlossaryEntry */
+        GlossaryEntry: {
+            /**
+             * Note
+             * @default
+             */
+            note: string;
+            /** Source */
+            source: string;
+            /** Target */
+            target: string;
+        };
         /** HContainer */
         HContainer: {
             /**
@@ -1695,6 +1707,11 @@ export interface components {
              * @description The legal traditions the jurisdiction draws on. At least one is required.
              */
             tradition: ("civil_law" | "common_law" | "islamic" | "customary" | "hindu" | "confucian" | "jewish" | "socialist" | "sui_generis")[];
+            /**
+             * Translation Profiles
+             * @description Guidance and glossary for each source and target language pair.
+             */
+            translation_profiles?: components["schemas"]["TranslationProfile"][];
             /**
              * Type
              * @description Whether the jurisdiction is national, supranational, subnational or a crown dependency.
@@ -2484,6 +2501,20 @@ export interface components {
              * @description Words marking the year that follows as the instrument's own.
              */
             year_particles?: string[];
+        };
+        /** TranslationProfile */
+        TranslationProfile: {
+            /** Glossary */
+            glossary?: components["schemas"]["GlossaryEntry"][];
+            /**
+             * Guidance
+             * @default
+             */
+            guidance: string;
+            /** Source Language */
+            source_language: string;
+            /** Target Language */
+            target_language: string;
         };
         /** ValidationConfig */
         ValidationConfig: {

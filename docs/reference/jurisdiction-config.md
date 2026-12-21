@@ -14,6 +14,7 @@ Accepts unknown keys and keeps them.
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
+| `translation_profiles` | list of [TranslationProfile](#translationprofile) | `[]` | Guidance and glossary for each source and target language pair. |
 | `code` | string | required | The jurisdiction code, such as `xa`. |
 | `name` | string | required | The jurisdiction's name. |
 | `name_local` | string or null | `null` | The jurisdiction's name in its own language. |
@@ -67,6 +68,17 @@ Accepts unknown keys and keeps them.
 | `subsumed_by` | string or null | `null` | The code of the jurisdiction whose corpus covers this one. Required when `coverage_status` is `subsumed` and refused otherwise. |
 | `synthetic` | boolean | `false` | True for a fictional jurisdiction authored as synthetic test material. It is discovered and validated like any other config but kept out of the derived registry and the world atlas, which list real jurisdictions only. |
 | `public_reference` | boolean | `false` | True where the config ships in the open core. Defaults to false, so a jurisdiction joins the open set only by a deliberate edit. |
+
+## TranslationProfile
+
+Rejects unknown keys.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `source_language` | string | required |  |
+| `target_language` | string | required |  |
+| `guidance` | string | `""` |  |
+| `glossary` | list of [GlossaryEntry](#glossaryentry) | `[]` |  |
 
 ## DocumentClass
 
@@ -410,6 +422,16 @@ Accepts unknown keys and keeps them.
 | `system` | string | `""` | Name of the jurisdiction's own identifier scheme. Recorded for reference; the pipeline does not read it. |
 | `pattern` | string | `""` | Pattern of identifiers in that scheme. Recorded for reference; the pipeline does not read it. |
 | `eli_base` | string | `""` | Base URI of the jurisdiction's European Legislation Identifiers. Recorded for reference; the pipeline does not read it. |
+
+## GlossaryEntry
+
+Rejects unknown keys.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `source` | string | required |  |
+| `target` | string | required |  |
+| `note` | string | `""` |  |
 
 ## HierarchyEntry
 

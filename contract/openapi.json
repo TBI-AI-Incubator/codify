@@ -1499,6 +1499,35 @@
         "title": "FrbrConfig",
         "type": "object"
       },
+      "GlossaryEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "note": {
+            "default": "",
+            "maxLength": 512,
+            "title": "Note",
+            "type": "string"
+          },
+          "source": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Source",
+            "type": "string"
+          },
+          "target": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Target",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "target"
+        ],
+        "title": "GlossaryEntry",
+        "type": "object"
+      },
       "HContainer": {
         "additionalProperties": true,
         "properties": {
@@ -2829,6 +2858,14 @@
               "type": "string"
             },
             "title": "Tradition",
+            "type": "array"
+          },
+          "translation_profiles": {
+            "description": "Guidance and glossary for each source and target language pair.",
+            "items": {
+              "$ref": "#/components/schemas/TranslationProfile"
+            },
+            "title": "Translation Profiles",
             "type": "array"
           },
           "type": {
@@ -4350,6 +4387,38 @@
           }
         },
         "title": "TitleIdentity",
+        "type": "object"
+      },
+      "TranslationProfile": {
+        "additionalProperties": false,
+        "properties": {
+          "glossary": {
+            "items": {
+              "$ref": "#/components/schemas/GlossaryEntry"
+            },
+            "title": "Glossary",
+            "type": "array"
+          },
+          "guidance": {
+            "default": "",
+            "maxLength": 4000,
+            "title": "Guidance",
+            "type": "string"
+          },
+          "source_language": {
+            "title": "Source Language",
+            "type": "string"
+          },
+          "target_language": {
+            "title": "Target Language",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_language",
+          "target_language"
+        ],
+        "title": "TranslationProfile",
         "type": "object"
       },
       "ValidationConfig": {
