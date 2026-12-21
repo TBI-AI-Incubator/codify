@@ -173,3 +173,23 @@ def test_hijai_list_stays_intact_if_a_wrapper_would_share_a_label() -> None:
         for _ in range(2):
             _canonicalise_num_text(root, "eng")
             assert _num_texts(root) == ["(أ)", "(ب)", "(ت)", label]
+
+
+def test_hijai_order_in_list_aliases() -> None:
+    for tag in ("indent", "alinea", "clause", "subclause", "level", "proviso"):
+        root = etree.Element(f"{{{AKN_NS}}}article")
+        for value in ("(أ)", "(ب)", "(ت)", "(ث)"):
+            item = etree.SubElement(root, f"{{{AKN_NS}}}{tag}")
+            etree.SubElement(item, f"{{{AKN_NS}}}num").text = value
+        _canonicalise_num_text(root, "eng")
+        assert _num_texts(root) == ["(a)", "(b)", "(c)", "(d)"]
+
+
+def test_marker_guard_includes_punctuation_and_bare_letters() -> None:
+    for value in ("أ", "أ:", "أ.", "أ–"):
+        root = etree.Element(f"{{{AKN_NS}}}article")
+        for text in (value, "(a)"):
+            item = etree.SubElement(root, f"{{{AKN_NS}}}indent")
+            etree.SubElement(item, f"{{{AKN_NS}}}num").text = text
+        _canonicalise_num_text(root, "eng")
+        assert _num_texts(root) == [value, "(a)"]

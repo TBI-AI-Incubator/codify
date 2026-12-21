@@ -580,13 +580,13 @@ _ALEF_FORMS = str.maketrans("أإآ", "ااا")
 # Match the punctuation retained by point ingestion, including "( أ )" and "أ)".
 _LETTER_MARKER = re.compile(r"\(\s*(?P<enclosed>\w)\s*\)|(?P<bare>\w)[).‐-―:-]?")
 # A neighbouring wrapper can carry a conflicting number without being a list item.
-_HIJAI_ITEM_TAGS = {
-    f"{{{AKN_NS}}}{name}" for name in ("point", "item", "paragraph", "subparagraph")
-}
 _COLLISION_TAGS = {
     f"{{{AKN_NS}}}{name}"
     for name, kind in TAG_TO_KIND.items()
     if kind in {"point", "paragraph", "subparagraph"}
+}
+_HIJAI_ITEM_TAGS = _COLLISION_TAGS - {
+    f"{{{AKN_NS}}}{name}" for name in ("blockList", "blockContainer", "hcontainer")
 }
 
 
@@ -682,7 +682,7 @@ def _canonicalise_num_text(root: etree._Element, target_language: str | None) ->
             replacement = _LATIN_ABJAD_TO_HEBREW.get(letter)
         if replacement is not None:
             item = el.getparent()
-            if ")" in stripped and item is not None and item.tag in _COLLISION_TAGS:
+            if item is not None and item.tag in _COLLISION_TAGS:
                 parent = item.getparent()
                 if parent is not None:
                     changes[parent].append([(el, el.text)])
