@@ -404,3 +404,102 @@ def test_audit_reads_inline_cells_once_and_does_not_offer_note_paragraphs_as_slo
         )
         assert mixed in target
         assert conclusions_source_retained(source, target, "eng") == 1
+
+
+def test_indented_note_after_a_paragraph_does_not_start_a_new_paragraph() -> None:
+    from codify.storage.documents import InlineNote, InlineText, _walk_table
+
+    table = etree.fromstring(
+        f'<table xmlns="{NS}" eId="sig"><tr><td><p>Signed</p>\n  '
+        '<authorialNote placement="bottom"><p>Note</p></authorialNote>\n'
+        "</td></tr></table>".encode()
+    )
+    assert _walk_table(table).rows[0].cells[0].content == [
+        InlineText(text="Signed"),
+        InlineNote(children=[InlineText(text="Note")]),
+    ]
+
+
+def test_audit_mixed_cell_reads_outer_runs_once_without_exposing_them_to_writes() -> None:
+    from codify.translate.audit import conclusions_source_retained
+
+    table = """<table><tr><td>المجموع<table>
+<tr><td>ضريبة</td></tr></table>قبل الخصم</td></tr></table>"""
+    source = _AKN.replace("<conclusions>", "<conclusions>" + table)
+    assert _extract_conclusions_lines(source) == ["ضريبة", *_extract_conclusions_lines(_AKN)]
+    target = apply_translation_to_akn(
+        source, [], [], target_language="English", conclusions_lines=["Tax", *TestPatch._LINES]
+    )
+    assert conclusions_source_retained(source, target, "eng") == 2
+    assert conclusions_source_retained(source, target.replace("Tax", "ضريبة"), "eng") == 3
+
+
+def test_closing_money_is_protected_in_prompt_and_checked_before_write() -> None:
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    import pytest
+
+    from codify.translate.translate import _translate_conclusions
+
+    llm = AsyncMock()
+    llm.chat.return_value = "[[0]] ⟨N000⟩ dollars\n[[1]] ⟨N001⟩ dinars"
+    lines, _ = asyncio.run(
+        _translate_conclusions(["١٠٠ دولار", "٥٠٬٠٠٠ دينار"], target_language="English", llm=llm)
+    )
+    prompt = llm.chat.call_args.args[0]
+    assert "١٠٠" not in prompt and "⟨N000⟩ دولار" in prompt
+    assert lines == ["100 dollars", "50,000 dinars"]
+    source = _AKN.replace(
+        "<conclusions>", "<conclusions><table><tr><td>١٠٠ دولار</td></tr></table>"
+    )
+    for bad in ("20 dollars", "100 100 dollars", "100.5 dollars", "⟨N000⟩ dollars"):
+        with pytest.raises(ValueError, match="closing"):
+            apply_translation_to_akn(
+                source,
+                [],
+                [],
+                target_language="English",
+                conclusions_lines=[bad, *TestPatch._LINES],
+            )
+
+
+def test_rejected_closing_amounts_never_replace_source_values() -> None:
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    import pytest
+
+    from codify.translate.translate import _translate_conclusions
+
+    for reply in ("20 dollars", "⟨N000⟩ ⟨N000⟩ dollars", "⟨N001⟩ dollars", "⟨N000⟩0 dollars"):
+        llm = AsyncMock()
+        llm.chat.return_value = "[[0]] " + reply
+        with pytest.raises(ValueError, match="closing"):
+            asyncio.run(_translate_conclusions(["١٠٠ دولار"], target_language="English", llm=llm))
+
+
+def test_closing_fallback_keeps_original_amount_and_date_prose_can_be_localised() -> None:
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from codify.translate.translate import _closing_inputs, _translate_conclusions
+
+    source = _AKN.replace(
+        "<conclusions>", "<conclusions><table><tr><td>١٠٠ دولار</td></tr></table>"
+    )
+    lines, protected = _closing_inputs(source)
+    assert protected == {0}
+    llm = AsyncMock()
+    llm.chat.return_value = ""
+    kept, flags = asyncio.run(
+        _translate_conclusions(lines, target_language="English", llm=llm, protect_slots=protected)
+    )
+    assert flags and kept == lines
+    llm.chat.return_value = "[[0]] ⟨N000⟩ dollars\n\n[[1]] 12 April 2004"
+    target, _ = asyncio.run(
+        _translate_conclusions(
+            lines[:2], target_language="English", llm=llm, protect_slots=protected
+        )
+    )
+    assert target == ["100 dollars", "12 April 2004"]

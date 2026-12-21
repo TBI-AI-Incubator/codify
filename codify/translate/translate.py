@@ -42,6 +42,14 @@ from codify.translate.notes import (
     translation_context,
 )
 from codify.translate.notes_audit import run_checks as run_notes_checks
+from codify.translate.numeric_extract import (
+    NumericManifest,
+    closing_manifest,
+    decode_sentinels,
+    encode_sentinels,
+    find_stray_sentinels,
+    verify_closing_numbers,
+)
 from codify.translate.repair import MAX_REPAIR_ITERATIONS, repair_provision
 from codify.translate.translate_bodies import (
     DEFAULT_BATCH_SIZE,
@@ -53,6 +61,7 @@ from codify.translate.write import (
     conclusions_p_slots,
     preamble_p_slots,
     preface_p_slots,
+    protected_closing_slot,
 )
 from codify.translation_profiles import TranslationProfile, select_profile
 
@@ -130,9 +139,16 @@ def _extract_preface_lines(source_akn_xml: str) -> list[str]:
     return ["".join(p.itertext()).strip() for p in preface_p_slots(root)]
 
 
-def _extract_conclusions_lines(source_akn_xml: str) -> list[str]:
+def _closing_inputs(source_akn_xml: str) -> tuple[list[str], set[int]]:
     root = etree.fromstring(source_akn_xml.encode("utf-8"))
-    return [provision_text(p).strip() for p in conclusions_p_slots(root)]
+    slots = conclusions_p_slots(root)
+    return [provision_text(p).strip() for p in slots], {
+        i for i, p in enumerate(slots) if protected_closing_slot(p)
+    }
+
+
+def _extract_conclusions_lines(source_akn_xml: str) -> list[str]:
+    return _closing_inputs(source_akn_xml)[0]
 
 
 def _extract_preamble_lines(source_akn_xml: str) -> list[str]:
@@ -682,16 +698,54 @@ async def _translate_preface(
 
 
 async def _translate_conclusions(
-    source_lines: list[str], *, target_language: str, llm: LLMClient, context: str = ""
+    source_lines: list[str],
+    *,
+    target_language: str,
+    llm: LLMClient,
+    context: str = "",
+    protect_slots: set[int] | None = None,
 ) -> tuple[list[str], list[dict[str, str]]]:
-    return await _translate_flat_lines(
-        source_lines,
+    manifests: dict[int, NumericManifest] = {}
+    protected = list(source_lines)
+    start_id = 0
+    for i, line in enumerate(source_lines):
+        if (protect_slots is not None and i not in protect_slots) or _is_furniture_line(line):
+            continue
+        manifest = closing_manifest(line, start_id)
+        start_id += len(manifest.tokens)
+        manifests[i] = manifest
+        protected[i] = encode_sentinels(line, manifest)
+    translated, flags = await _translate_flat_lines(
+        protected,
         location="conclusions",
-        system_prompt=_CONCLUSIONS_SYSTEM,
+        system_prompt=_CONCLUSIONS_SYSTEM
+        + (
+            " Copy each numeric marker such as ⟨N000⟩ or ‹N000› exactly once, in order, "
+            "in its own line. Translate the currency word next to it."
+        ),
         target_language=target_language,
         llm=llm,
         context=context,
     )
+    result: list[str] = []
+    for i, (source, line) in enumerate(zip(source_lines, translated, strict=True)):
+        if line == protected[i]:
+            # A failed retry returns its input. Keep the original script and separators
+            # so the final audit can still recognise that exact source fallback.
+            result.append(source)
+            continue
+        if i not in manifests:
+            if find_stray_sentinels(line):
+                raise ValueError("misplaced numeric marker in closing text")
+            result.append(line)
+            continue
+        numbers = manifests[i]
+        decoded, missing = decode_sentinels(line, numbers, target_language=target_language)
+        if missing:
+            raise ValueError("missing numeric marker in closing text")
+        verify_closing_numbers(source, decoded)
+        result.append(decoded)
+    return result, flags
 
 
 async def _translate_preamble(
@@ -857,9 +911,13 @@ async def translate_document(
     )
     flags.extend(preamble_flags)
 
-    source_conclusions_lines = _extract_conclusions_lines(source_akn_xml)
+    source_conclusions_lines, protect_slots = _closing_inputs(source_akn_xml)
     conclusions_lines, conclusions_flags = await _translate_conclusions(
-        source_conclusions_lines, target_language=target_language, llm=llm, context=context
+        source_conclusions_lines,
+        target_language=target_language,
+        llm=llm,
+        context=context,
+        protect_slots=protect_slots,
     )
     flags.extend(conclusions_flags)
 

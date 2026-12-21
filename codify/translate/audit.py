@@ -564,7 +564,7 @@ def conclusions_source_retained(
         for p in closing_paragraphs(root):
             # A write can expose another layer of Markdown emphasis.
             # Each nontrivial pass shortens the string or replaces separators.
-            text = provision_text(p).strip()
+            text = (p if isinstance(p, str) else provision_text(p)).strip()
             while (cleaned := normalise_target_text(text).strip()) != text:
                 text = cleaned
             # Fold letter ligatures, but never expand a currency sign into words.

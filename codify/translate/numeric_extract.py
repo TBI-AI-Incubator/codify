@@ -173,6 +173,41 @@ def _pick_delimiters(source_text: str) -> tuple[str, str]:
     return _FALLBACK_OPEN, _FALLBACK_CLOSE
 
 
+# Keep the currency name in the prompt. A closing line has no provision ID
+# for the body repair pass, so its numeric values must survive in that slot.
+_CLOSING_VALUE = re.compile(r"[+−-]?\d+(?:[.,٬٫]\d+)*")
+
+
+def _closing_value(text: str) -> str:
+    return normalise_digits(text).replace("٬", ",").replace("٫", ".").replace("−", "-")
+
+
+def closing_manifest(text: str, start_id: int) -> NumericManifest:
+    opening, closing = _pick_delimiters(text)
+    tokens = [
+        NumericToken(
+            sentinel_id=f"N{start_id + i:03d}",
+            surface=m[0],
+            kind="digits",
+            expected_target_surface=_closing_value(m[0]),
+            start=m.start(),
+            end=m.end(),
+        )
+        for i, m in enumerate(_CLOSING_VALUE.finditer(text))
+    ]
+    return NumericManifest(tokens, opening, closing)
+
+
+def verify_closing_numbers(source: str, target: str) -> None:
+    """Reject substitutions, reordering, extra digits and leftover markers."""
+
+    def values(line: str) -> list[str]:
+        return [_closing_value(m[0]) for m in _CLOSING_VALUE.finditer(line)]
+
+    if values(source) != values(target) or find_stray_sentinels(target):
+        raise ValueError("numeric mismatch in closing text")
+
+
 # --- Extraction pipeline --------------------------------------------------
 
 _LABELLED_PATTERNS: tuple[tuple[re.Pattern[str], TokenKind], ...] = (

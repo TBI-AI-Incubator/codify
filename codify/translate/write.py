@@ -27,6 +27,7 @@ from codify.pipeline.enrich.arabic_normalise import (
     latinise_arabic_ordinal,
 )
 from codify.translate.anchors import body_paragraphs, plain_text_paragraph
+from codify.translate.numeric_extract import extract_tokens, verify_closing_numbers
 from codify.translate.translate_bodies import TranslatedBlock
 
 logger = structlog.get_logger()
@@ -329,34 +330,40 @@ def preamble_p_slots(root: etree._Element) -> list[etree._Element]:
     return []
 
 
-def closing_paragraphs(root: etree._Element) -> list[etree._Element]:
-    """Closing prose in the main act and attachments, in document order.
+def closing_paragraphs(root: etree._Element) -> list[etree._Element | str]:
+    """Collect non-overlapping prose. Raw runs around blocks are audit-only."""
+    slots: list[etree._Element | str] = []
 
-    A table cell may contain plain text instead of a paragraph. Never count
-    both a container and its contents or include the body of a lifted note.
-    """
-    slots: list[etree._Element] = []
+    def is_block(node: etree._Element) -> bool:
+        if not isinstance(node.tag, str) or _localname(node) == "authorialNote":
+            return False
+        return _localname(node) in {"p", "table"} or any(is_block(c) for c in node)
 
-    def has_blocks(node: etree._Element) -> bool:
-        return any(
-            _localname(child) != "authorialNote"
-            and (_localname(child) in {"p", "table"} or has_blocks(child))
-            for child in node
-            if isinstance(child.tag, str)
-        )
-
-    def visit(parent: etree._Element) -> None:
-        for child in parent:
-            if not isinstance(child.tag, str):
+    def visit(node: etree._Element, mixed: bool = False) -> None:
+        # A cell can surround a nested table with its own label and qualifier.
+        # Keep inline markup together within each run, excluding footnotes.
+        run = [node.text or ""] if mixed else []
+        for child in node:
+            name = _localname(child) if isinstance(child.tag, str) else ""
+            if mixed and not is_block(child):
+                if name and not is_lifted_note(child):
+                    run.append(provision_text(child))
+                run.append(child.tail or "")
                 continue
-            name = _localname(child)
-            if name in {"authorialNote", "conclusions"}:
+            if mixed:
+                if text := "".join(run).strip():
+                    slots.append(text)
+                run = [child.tail or ""]
+            if name in {"", "authorialNote", "conclusions"}:
                 continue
-            if name == "p" or (name in {"td", "th"} and not has_blocks(child)):
+            cell = name in {"td", "th"}
+            if name == "p" or (cell and not any(is_block(c) for c in child)):
                 if _p_has_text(child):
                     slots.append(child)
             else:
-                visit(child)
+                visit(child, cell or (mixed and name != "table"))
+        if mixed and (text := "".join(run).strip()):
+            slots.append(text)
 
     for section in root.iter(f"{{{AKN_NS}}}conclusions"):
         if not any(_localname(a) in {"authorialNote", "p"} for a in section.iterancestors()):
@@ -367,7 +374,9 @@ def closing_paragraphs(root: etree._Element) -> list[etree._Element]:
 def conclusions_p_slots(root: etree._Element) -> list[etree._Element]:
     """Patch only plain text. Keep inline references and lifted notes intact."""
     return [
-        el for el in closing_paragraphs(root) if plain_text_paragraph(el, allow_lifted_notes=True)
+        el
+        for el in closing_paragraphs(root)
+        if not isinstance(el, str) and plain_text_paragraph(el, allow_lifted_notes=True)
     ]
 
 
@@ -389,11 +398,20 @@ def _patch_preamble(root: etree._Element, preamble_lines: list[str]) -> None:
             _set_p_text(p, line)
 
 
+def protected_closing_slot(p: etree._Element) -> bool:
+    """Protect every table cell and monetary prose. Leave ordinary dates localisable."""
+    return any(_localname(a) in {"td", "th"} for a in (p, *p.iterancestors())) or any(
+        token.kind == "money" for token in extract_tokens(provision_text(p)).tokens
+    )
+
+
 def _patch_conclusions(root: etree._Element, conclusions_lines: list[str]) -> None:
     """Replace conclusions `<p>` slots with the translated lines. Same strict
     contract as `_patch_preface`."""
     if conclusions_lines:
         for p, line in zip(conclusions_p_slots(root), conclusions_lines, strict=True):
+            if protected_closing_slot(p):
+                verify_closing_numbers(provision_text(p), normalise_target_text(line))
             _set_p_text(p, line)
 
 

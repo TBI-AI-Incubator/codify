@@ -451,9 +451,11 @@ def _walk_cell(cell: etree._Element) -> list[InlineNode]:
     run: list[InlineNode] = []
 
     def paragraph(nodes: list[InlineNode]) -> None:
-        if not any(not isinstance(n, InlineText) or n.text.strip() for n in nodes):
+        visible = [n for n in nodes if not isinstance(n, InlineText) or n.text.strip()]
+        if all(isinstance(n, InlineNote) for n in visible):
+            out.extend(visible)
             return
-        if out and not all(isinstance(n, InlineNote) for n in nodes):
+        if out:
             out.append(InlineText(text="\n\n"))
         out.extend(nodes)
 
