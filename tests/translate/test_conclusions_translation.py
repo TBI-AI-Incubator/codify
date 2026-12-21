@@ -307,3 +307,48 @@ def test_note_structure_never_hides_surrounding_cell_text() -> None:
                 )
             else:
                 assert visible == "Signed here today"
+
+
+def test_numbered_instrument_closing_table_from_slots_to_delivery_and_reader() -> None:
+    """Repeated values must count once per occurrence, with notes separate."""
+    from codify.storage.documents import InlineNote, InlineText, _walk_table, _walk_text_block
+    from codify.translate.audit import conclusions_source_retained
+    from codify.translate.delivery import delivery_findings
+
+    table = """<table eId="signatures"><tr><th>الاسم</th><th>الصفة</th></tr>
+        <tr><td>نادر<authorialNote placement="bottom"><p>هامش</p></authorialNote></td>
+        <td><p eId="role">وزير الصحة</p></td></tr>
+        <tr><td>باسم</td><td>وزير الصحة</td></tr></table>"""
+    source = _AKN.replace("<num>1</num>", "<num>(أ)</num>").replace(
+        "<conclusions>", "<conclusions>" + table
+    )
+    slots = _extract_conclusions_lines(source)
+    assert slots[:6] == ["الاسم", "الصفة", "نادر", "وزير الصحة", "باسم", "وزير الصحة"]
+    assert len(slots) == 10
+    for repeated in (0, 1, 2):
+        titles = ["وزير الصحة"] * repeated + ["Health Minister"] * (2 - repeated)
+        cells = ["Name", "Role", "Nadir", titles[0], "Basim", titles[1]]
+        lines = [*cells, *TestPatch._LINES]
+        xml = apply_translation_to_akn(
+            source, [], [], target_language="English", conclusions_lines=lines
+        )
+        root = etree.fromstring(xml.encode())
+        assert root.findtext(f".//{{{NS}}}num") == "(a)"
+        assert _extract_conclusions_lines(xml) == lines
+        retained = conclusions_source_retained(source, xml, "eng")
+        assert retained == repeated
+        findings = delivery_findings({"conclusions_source_retained": retained})
+        assert [f.severity for f in findings] == (["advisory"] if repeated else [])
+        closing = root.find(f".//{{{NS}}}conclusions")
+        assert closing is not None
+        nodes = _walk_text_block(closing)
+        assert "".join(n.text for n in nodes if isinstance(n, InlineText)) == "\n\n".join(lines)
+        (note,) = [n for n in nodes if isinstance(n, InlineNote)]
+        assert note.children == [InlineText(text="هامش")]
+        rows = _walk_table(closing[0]).rows
+        assert rows[1].cells[1].akn_eid == "role"
+        assert [
+            "".join(n.text for n in c.content if isinstance(n, InlineText))
+            for row in rows
+            for c in row.cells
+        ] == cells
