@@ -609,7 +609,13 @@ def _latinise_hijai_lists(
     for parent in root.iter():
         if len(parent) < 3:
             continue
-        items = [item for item in parent if item.tag in _HIJAI_ITEM_TAGS]
+        # Unnumbered prose cannot establish or interrupt an alphabetic order.
+        # Keep every non-empty number, including malformed and mixed markers.
+        items = [
+            item
+            for item in parent
+            if item.tag in _HIJAI_ITEM_TAGS and (item.findtext(f"{{{AKN_NS}}}num") or "").strip()
+        ]
         if not 3 <= len(items) <= len(_HIJAI) or any(item.tag != items[0].tag for item in items):
             continue
         labels: list[tuple[etree._Element, str]] = []

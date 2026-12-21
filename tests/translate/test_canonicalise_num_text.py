@@ -216,3 +216,20 @@ def test_collision_guard_follows_every_numbered_sibling_without_assuming_list_or
             etree.SubElement(item, f"{{{AKN_NS}}}num").text = value
         _canonicalise_num_text(root, "eng")
         assert _num_texts(root) == ["(أ)", "(b)", "(v)", "a"]
+
+
+def test_hijai_sequence_ignores_unnumbered_siblings_but_respects_numbered_gaps() -> None:
+    for extra, third in [(None, "(c)"), ("  ", "(c)"), ("1", "(v)")]:
+        root = etree.Element(f"{{{AKN_NS}}}article")
+        for tag, value in [
+            ("paragraph", None),
+            ("point", "(أ)"),
+            ("point", extra),
+            ("point", "(ب)"),
+            ("point", "(ت)"),
+        ]:
+            item = etree.SubElement(root, f"{{{AKN_NS}}}{tag}")
+            if value is not None:
+                etree.SubElement(item, f"{{{AKN_NS}}}num").text = value
+        _canonicalise_num_text(root, "eng")
+        assert _num_texts(root)[-2:] == ["(b)", third]
