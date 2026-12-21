@@ -324,6 +324,12 @@ _CITATION_NOUNS: dict[str, frozenset[str]] = {
 _TRAILING_WORD = re.compile(r"(\w+)\s*$", re.UNICODE)
 
 
+# A compound reference can follow an abbreviation or a label in any script.
+# Remove a singular only with positive evidence of a repeated noun in the
+# translated list, e.g. "Articles (Article 9–20)".
+_REPEATED_RANGE_NOUN = re.compile(r"\b(article|section|paragraph|clause)s\s*\(?\s*\1\s*$", re.I)
+
+
 def strip_duplicated_citation_noun(before: str, surface: str, target_language: str | None) -> str:
     """Return ``before`` without a trailing citation noun the surface repeats. The
     extractor swallows the source noun into the sentinel, so the model supplies
@@ -386,7 +392,9 @@ def decode_sentinels(
         head = out[:pos]
         if tok.kind in ("article_para_ref", "para_of_article_ref", "article_ref"):
             head = strip_duplicated_citation_noun(head, replacement, target_language)
-        elif tok.kind in ("digits", "date") and not tok.near_a_label:
+        elif not tok.near_a_label and (
+            tok.kind == "digits" or (tok.kind == "date" and _REPEATED_RANGE_NOUN.search(head))
+        ):
             head = strip_invented_citation_noun(head, target_language)
         # The model can reorder markers. Either neighbour may already have
         # decoded to a digit, even if the previous number is only one digit.

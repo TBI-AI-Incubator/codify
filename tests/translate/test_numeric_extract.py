@@ -620,3 +620,16 @@ def test_word_suffix_is_not_a_citation_label(word: str) -> None:
     (token,) = manifest.tokens
     marker = manifest.sentinel_for(token)
     assert decode_sentinels(f"Article {marker}", manifest, target_language="eng") == ("77", [])
+
+
+@pytest.mark.parametrize(
+    "source", ["Art. 1/2", "Artículo 1/2", "المادة (1–2)", "סעיף (1–2)", "§ 1/2"]
+)
+def test_compound_reference_keeps_the_translated_source_label(source: str) -> None:
+    manifest = extract_tokens(source)
+    (token,) = manifest.tokens
+    marker = manifest.sentinel_for(token)
+    assert decode_sentinels(f"Article {marker}", manifest, target_language="eng") == (
+        f"Article {token.expected_target_surface}",
+        [],
+    )
