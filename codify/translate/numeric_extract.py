@@ -10,6 +10,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Literal
 
+import regex
+
 from codify.lang import NON_ASCII_DIGIT_CLASS, normalise_digits, to_iso639_3
 
 # Angle quotation marks (U+27E8/U+27E9) are absent from legislative Arabic and
@@ -175,7 +177,26 @@ def _pick_delimiters(source_text: str) -> tuple[str, str]:
 
 # Keep the currency name in the prompt. A closing line has no provision ID
 # for the body repair pass, so its numeric values must survive in that slot.
-_CLOSING_VALUE = re.compile(r"[+−-]?\d+(?:[.,٬٫]\d+)*")
+# Currency words, symbols and three-letter codes immediately beside a
+# number. Keep whitespace grouping only with currency context: "1 250"
+# alone may just be two independent values in a schedule.
+_MONTH = r"JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC"
+_CODE = rf"(?<![A-Za-z])(?!(?:{_MONTH})(?![A-Za-z]))[A-Z]{{3}}(?![A-Za-z])"
+_CLOSING_CURRENCY = rf"(?:\p{{Sc}}|(?i:{_CURRENCY_WORDS})|{_CODE})"
+_GROUPED = r"\d{1,3}(?:[ \u00a0\u202f\u2009]\d{3})++(?!\d)(?:[.,٫]\d+)?"
+_SINGLE = r"(?:\d+(?:[.,٬٫]\d+)*|[.,٫]\d+)"
+_CLOSING_VALUE = regex.compile(
+    rf"(?<={_CLOSING_CURRENCY}\h*)[+−-]?{_GROUPED}"
+    rf"|[+−-]?{_GROUPED}(?=\h*{_CLOSING_CURRENCY})"
+    rf"|[+−-]?{_SINGLE}"
+)
+_CLOSING_MONEY = regex.compile(
+    rf"{_CLOSING_CURRENCY}\h*[+−-]?{_SINGLE}|(?<!\d){_SINGLE}\h*{_CLOSING_CURRENCY}"
+)
+
+
+def has_closing_money(text: str) -> bool:
+    return _CLOSING_MONEY.search(text) is not None
 
 
 def _closing_value(text: str) -> str:
@@ -477,6 +498,11 @@ def filter_real_missing(
 _SENTINEL_RE = re.compile(
     rf"[{_PRIMARY_OPEN}{_FALLBACK_OPEN}]N\d{{3,}}[{_PRIMARY_CLOSE}{_FALLBACK_CLOSE}]"
 )
+
+
+def without_sentinels(text: str) -> str:
+    """Markers carry a Latin N, which is never evidence of translated prose."""
+    return _SENTINEL_RE.sub("", text)
 
 
 def find_stray_sentinels(text: str) -> list[str]:

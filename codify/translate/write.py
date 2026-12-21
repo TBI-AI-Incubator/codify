@@ -27,7 +27,7 @@ from codify.pipeline.enrich.arabic_normalise import (
     latinise_arabic_ordinal,
 )
 from codify.translate.anchors import body_paragraphs, plain_text_paragraph
-from codify.translate.numeric_extract import extract_tokens, verify_closing_numbers
+from codify.translate.numeric_extract import has_closing_money, verify_closing_numbers
 from codify.translate.translate_bodies import TranslatedBlock
 
 logger = structlog.get_logger()
@@ -400,8 +400,8 @@ def _patch_preamble(root: etree._Element, preamble_lines: list[str]) -> None:
 
 def protected_closing_slot(p: etree._Element) -> bool:
     """Protect every table cell and monetary prose. Leave ordinary dates localisable."""
-    return any(_localname(a) in {"td", "th"} for a in (p, *p.iterancestors())) or any(
-        token.kind == "money" for token in extract_tokens(provision_text(p)).tokens
+    return any(_localname(a) in {"td", "th"} for a in (p, *p.iterancestors())) or has_closing_money(
+        provision_text(p)
     )
 
 
@@ -411,7 +411,11 @@ def _patch_conclusions(root: etree._Element, conclusions_lines: list[str]) -> No
     if conclusions_lines:
         for p, line in zip(conclusions_p_slots(root), conclusions_lines, strict=True):
             if protected_closing_slot(p):
-                verify_closing_numbers(provision_text(p), normalise_target_text(line))
+                source = provision_text(p)
+                if source.strip() == line:
+                    # An exact fallback must not turn an invisible separator into a minus.
+                    continue
+                verify_closing_numbers(source, normalise_target_text(line))
             _set_p_text(p, line)
 
 

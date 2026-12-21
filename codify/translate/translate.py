@@ -49,6 +49,7 @@ from codify.translate.numeric_extract import (
     encode_sentinels,
     find_stray_sentinels,
     verify_closing_numbers,
+    without_sentinels,
 )
 from codify.translate.repair import MAX_REPAIR_ITERATIONS, repair_provision
 from codify.translate.translate_bodies import (
@@ -302,8 +303,9 @@ def _slot_translation_ok(source: str, cleaned: str, alien: list[re.Pattern[str]]
         # Count only source-script *letters*: the alien classes span whole
         # Unicode blocks, so digits and combining marks would otherwise inflate
         # the ratio and reject a short line that only kept source-script numerals.
-        letters = sum(1 for c in cleaned if c.isalpha())
-        alien_letters = sum(1 for c in cleaned if c.isalpha() and any(p.match(c) for p in alien))
+        prose = without_sentinels(cleaned)
+        letters = sum(1 for c in prose if c.isalpha())
+        alien_letters = sum(1 for c in prose if c.isalpha() and any(p.match(c) for p in alien))
         if letters and alien_letters / letters > 0.5:
             return False
     return True

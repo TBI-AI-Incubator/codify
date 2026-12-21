@@ -503,3 +503,63 @@ def test_closing_fallback_keeps_original_amount_and_date_prose_can_be_localised(
         )
     )
     assert target == ["100 dollars", "12 April 2004"]
+
+
+def test_closing_currency_forms_keep_each_amount_intact() -> None:
+    import pytest
+
+    from codify.translate.numeric_extract import closing_manifest, verify_closing_numbers
+    from codify.translate.translate import _closing_inputs
+
+    for token, wanted, bad in [
+        ("٫٥ دولار", ".5", "5 dollars"),
+        ("١ ٢٥٠ دولار", "1 250", "1 dollar and 250 dollars"),
+        ("١\u202f٢٥٠٫٥٠ دولار", "1\u202f250.50", "1 and 250.50 dollars"),
+        ("١٠٠ USD", "100", "20 USD"),
+        ("$١٠٠", "100", "$20"),
+        ("١٠٠ ﷼", "100", "20 ﷼"),
+    ]:
+        source = _AKN.replace("نادر بن سالم", "يدفع " + token)
+        assert _closing_inputs(source)[1] == {2}
+        manifest = closing_manifest(token, 0)
+        assert [v.expected_target_surface for v in manifest.tokens] == [wanted]
+        with pytest.raises(ValueError, match="closing"):
+            verify_closing_numbers(token, bad)
+        with pytest.raises(ValueError, match="closing"):
+            apply_translation_to_akn(
+                source,
+                [],
+                [],
+                target_language="English",
+                conclusions_lines=[*TestPatch._LINES[:2], bad, "Minister"],
+            )
+    assert _closing_inputs(_AKN.replace("نادر بن سالم", "27 APR 2023"))[1] == set()
+    assert len(closing_manifest("USD 1 250", 0).tokens) == 1
+    assert len(closing_manifest("1 250", 0).tokens) == 2
+    assert len(closing_manifest("12 and 125 dollars", 0).tokens) == 2
+
+
+def test_marker_cannot_disguise_an_arabic_echo_on_batch_or_retry() -> None:
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from codify.translate.translate import _translate_conclusions
+
+    llm = AsyncMock()
+    llm.chat.side_effect = ["[[0]] ⟨N000⟩ د.", "⟨N000⟩ د.", "⟨N000⟩ dollars"]
+    result, _ = asyncio.run(
+        _translate_conclusions(["١٠٠ دولار"], target_language="English", llm=llm)
+    )
+    assert result == ["100 dollars"]
+    assert llm.chat.call_count == 3
+
+
+def test_untranslated_amount_with_invisible_grouping_keeps_exact_xml_text() -> None:
+    amount = "١٠٠\u200b٠٠٠ دولار"
+    source = _AKN.replace(
+        "<conclusions>", f"<conclusions><table><tr><td>{amount}</td></tr></table>"
+    )
+    target = apply_translation_to_akn(
+        source, [], [], target_language="English", conclusions_lines=[amount, *TestPatch._LINES]
+    )
+    assert f"<td>{amount}</td>" in target
