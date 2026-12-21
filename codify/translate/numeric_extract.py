@@ -240,7 +240,8 @@ _LABEL_REACH = 48
 # A trailing letter is refused so a plural does not match through its singular
 # ("Article" inside "Articles", "סעיף" inside its plural). A plural governs the
 # whole list, so its members do not each earn a noun.
-_ANY_LABEL = re.compile(rf"(?:{_LABEL_WORDS})(?![^\W\d_])", re.UNICODE)
+# Clause licenses a noun without being rewritten as an article reference.
+_ANY_LABEL = re.compile(rf"(?:{_LABEL_WORDS}|Clause)(?![^\W\d_])", re.IGNORECASE)
 
 
 def _near_a_label(source_text: str, start: int) -> bool:

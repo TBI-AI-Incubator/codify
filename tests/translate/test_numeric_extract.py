@@ -603,3 +603,11 @@ def test_plural_range_does_not_license_an_invented_singular_noun() -> None:
     assert decode_sentinels(
         f"Articles (Article {marker})", manifest, target_language="eng"
     ) == ("Articles (9–20)", [])
+
+
+@pytest.mark.parametrize("label", ["Clause", "clause", "article", "PARAGRAPH", "section"])
+def test_existing_label_survives_compound_reference(label: str) -> None:
+    source = f"See {label} 1/2 of the agreement."
+    manifest = extract_tokens(source)
+    encoded = encode_sentinels(source, manifest)
+    assert decode_sentinels(encoded, manifest, target_language="eng") == (source, [])
