@@ -370,3 +370,43 @@ def test_walk_source_flags_skipped_eidless_elements() -> None:
     assert summary.skipped_without_eid == 1
     assert "hcontainer" in summary.skipped_kinds
     assert len(units) == 1  # only the chapter, not the eidless child
+
+
+@pytest.mark.asyncio
+async def test_closing_punctuation_in_table_labels_is_not_a_lost_clause() -> None:
+    class TableTranslation(_StubLLM):
+        def __init__(self, defect: str):
+            self.defect = defect
+
+        async def chat_schema(self, *args: Any, **kwargs: Any) -> Any:
+            response = await super().chat_schema(*args, **kwargs)
+            for block in response.blocks:
+                block.lines = [line.removesuffix(".") for line in block.lines]
+                if self.defect == "missing duty":
+                    block.lines[-1] = "(Collect fees)"
+                if self.defect == "extra paragraph":
+                    block.lines.insert(1, "Shift all following cells")
+                if self.defect == "empty response":
+                    block.lines = []
+            return response
+
+    table = (
+        "  TABLE\n"
+        "    TR\n      TC\n        District office.\n      TC\n        Maintain records\n"
+        "    TR\n      TC\n        Civic desk.\n      TC\n        (Collect fees) (File receipts)\n"
+    )
+    xml = parse_to_akn("ARTICLE 1\n" + table + "\nSCHEDULE 1\n" + table, country="xa", number="17")
+    for defect in ("", "missing duty", "extra paragraph", "empty response"):
+        result = await translate_document(
+            xml, target_language="English", llm=TableTranslation(defect)
+        )
+        if defect != "empty response":
+            assert "District office." not in result.akn_xml
+        expected = {
+            u.akn_eid for u in walk_source_units(parse_akn(xml), xml) if "Civic desk" in u.body_text
+        }
+        assert len(expected) == 2
+        assert set(result.audit["clause_gaps_by_eid"]) == (expected if defect else set())
+        assert {f["location"] for f in result.flags if f["code"] == "translate_clause_gap"} == (
+            expected if defect else set()
+        )

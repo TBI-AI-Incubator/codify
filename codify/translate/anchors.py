@@ -7,7 +7,7 @@ scaffold; the LLM only fills per-eid body text + heading.
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from lxml import etree
 from pydantic import BaseModel
@@ -44,6 +44,8 @@ class WalkSummary:
     units: int
     skipped_without_eid: int
     skipped_kinds: tuple[str, ...]
+    # Zero-based writable paragraph positions, in the order sent to the writer.
+    table_slots: dict[str, tuple[int, ...]] = field(default_factory=dict, hash=False)
 
 
 def _joined_body(el: BodyElement) -> str:
@@ -97,20 +99,30 @@ def _table_paragraphs(table: etree._Element) -> Iterator[etree._Element]:
                 )
 
 
-def _extract_body_lines_by_eid(source_xml: str) -> dict[str, list[str]]:
+def _extract_body_lines_by_eid(
+    source_xml: str,
+) -> tuple[dict[str, list[str]], dict[str, tuple[int, ...]]]:
     """Map each unit to its nonempty paragraph slots, including table cells."""
     root = etree.fromstring(source_xml.encode("utf-8"))
     out: dict[str, list[str]] = {}
+    table_slots: dict[str, tuple[int, ...]] = {}
     for el in root.iter():
         eid = el.get("eId")
         if eid:
             # Translation batches use one newline per writable paragraph. A soft
             # wrap inside one cell must never consume the next cell's target slot.
-            lines = [
-                " ".join(part.strip() for part in text.splitlines() if part.strip())
-                for p in body_paragraphs(el)
-                if (text := provision_text(p).strip())
-            ]
+            lines: list[str] = []
+            cells: list[int] = []
+            for p in body_paragraphs(el):
+                text = provision_text(p).strip()
+                if not text:
+                    continue
+                parent = p.getparent()
+                if parent is not None and parent.tag in _CELL_TAGS:
+                    cells.append(len(lines))
+                lines.append(" ".join(part.strip() for part in text.splitlines() if part.strip()))
+            if cells:
+                table_slots[eid] = tuple(cells)
             # An all-rich table has no writable cells. Keep its empty slot list
             # so the document-model fallback cannot turn link text into a slot.
             if lines or any(
@@ -118,7 +130,7 @@ def _extract_body_lines_by_eid(source_xml: str) -> dict[str, list[str]]:
                 for wrapper in el.iterchildren(*_WRAPPER_TAGS)
             ):
                 out[eid] = lines
-    return out
+    return out, table_slots
 
 
 def _attachment_units(source_xml: str, eid_to_lines: dict[str, list[str]]) -> list[SourceUnit]:
@@ -204,7 +216,7 @@ def walk_source(
     units: list[SourceUnit] = []
     skipped = 0
     skipped_kinds: list[str] = []
-    eid_to_lines = _extract_body_lines_by_eid(source_xml) if source_xml else {}
+    eid_to_lines, table_slots = _extract_body_lines_by_eid(source_xml) if source_xml else ({}, {})
 
     def _body_for(el: BodyElement) -> str:
         lines = eid_to_lines.get(el.akn_eid)
@@ -243,6 +255,7 @@ def walk_source(
         units=len(units),
         skipped_without_eid=skipped,
         skipped_kinds=tuple(sorted(set(skipped_kinds))),
+        table_slots=table_slots,
     )
 
 

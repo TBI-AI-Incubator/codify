@@ -115,3 +115,56 @@ class TestCheckClauseParity:
         target = "Clause one is a full statement. Clause two is another statement."
         _, gap = check_clause_parity(source, target, language="eng")
         assert gap is False
+
+
+def test_table_paragraphs_do_not_hide_missing_text() -> None:
+    from codify.translate.clause_parity import table_clause_gap
+
+    source = "A short title.\nFirst duty. Second duty. Third duty.\nAnother title.\nOther duty."
+    lines = source.splitlines()
+    for target in (
+        lines[:-1],
+        [*lines, "More"],
+        [" ", *lines[1:]],
+        ["Title", "First duty.", "Title", "New text. More text. Final text."],
+    ):
+        assert table_clause_gap(source, target, (0, 1, 2, 3), language="eng") is not None
+    # The missing prose is still checked outside the table.
+    assert table_clause_gap(
+        source, ["Title", "One duty", "Title", "Unchanged duty"], (0, 2, 3), language="eng"
+    )
+    # Two smaller losses in separate table paragraphs must not cancel out.
+    paragraphs = "First duty. Second duty.\nSecond row. More duties."
+    assert table_clause_gap(paragraphs, ["First duty", "Second row"], (0, 1), language="en")
+
+
+def test_parenthetical_reference_is_not_a_list_of_duties() -> None:
+    from codify.translate.clause_parity import table_clause_gap
+
+    assert (
+        table_clause_gap(
+            "See (Article one) and (Article two)",
+            ["See Articles one and two"],
+            (0,),
+            language="eng",
+        )
+        is None
+    )
+
+
+def test_table_lists_preserve_short_translations_and_ignore_prose() -> None:
+    from codify.translate.clause_parity import table_clause_gap
+
+    src = "(Fee collection) (Registration of records)"
+    for dst in ("(גבייה) (רישום)", "(收费) (登记)", "(Fees) and (Records)"):
+        assert table_clause_gap(src, [dst], (0,), language="eng") is None
+    for dst in ("(Fees)", "(Fees) (  )"):
+        assert table_clause_gap(src, [dst], (0,), language="eng")
+    assert table_clause_gap("(جمع الرسوم) و (حفظ السجلات)", ["(Fees)"], (0,), language="eng")
+    prose = "(See Article one) applies to all offices (except the central office)"
+    assert (
+        table_clause_gap(
+            prose, ["See Article one for all but the central office"], (0,), language="eng"
+        )
+        is None
+    )
