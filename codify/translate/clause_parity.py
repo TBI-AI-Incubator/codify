@@ -82,14 +82,21 @@ def check_clause_parity(
 
 # A run of bracketed phrases can be a list without sentence punctuation.
 # Count only lists that occupy the cell, not a citation embedded in prose.
-_GROUP = re.compile(r"\(([^()]+)\)")
+_GROUP = re.compile(r"\(([^()]*)\)")
+_SEPARATOR = re.compile(r"[\s,،;؛、，/]*(?:(?:and|or|و|أو|ו|או)[\s,،;؛、，/]*)?", re.IGNORECASE)
 
 
-def _groups(text: str) -> int:
+def _source_list_size(text: str) -> int:
     text = text.strip()
-    if not text.startswith("(") or not text.rstrip(".").endswith(")"):
+    if not text.startswith("("):
         return 0
-    return sum(len(m[1].split()) >= 2 for m in _GROUP.finditer(text))
+    count = end = 0
+    for match in _GROUP.finditer(text):
+        if not match[1].strip() or not _SEPARATOR.fullmatch(text[end : match.start()]):
+            return 0
+        count += 1
+        end = match.end()
+    return count if text[end:].strip() in ("", ".") else 0
 
 
 def table_clause_gap(
@@ -115,8 +122,12 @@ def table_clause_gap(
             prose.append(src)
             translated.append(dst)
             continue
-        groups = _groups(src)
-        if groups >= 2 and (remaining := _groups(dst)) < groups:
+        groups = _source_list_size(src)
+        # A translation can use a single word or a script without spaces.
+        if (
+            groups >= 2
+            and (remaining := sum(bool(m[1].strip()) for m in _GROUP.finditer(dst))) < groups
+        ):
             return remaining / groups, f"fewer bracketed phrases at table paragraph {i + 1}"
         before = count_clauses(src, language)
         after = count_clauses(dst, language)

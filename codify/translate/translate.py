@@ -1200,7 +1200,9 @@ async def translate_document(
             # cannot count as evidence that the translation was complete.
             lines = [normalise_target_text(line) for line in block.lines] if block else []
             finding: tuple[float, str] | None
-            if eid in restored_eids:
+            if eid in body_outcome.unaligned_eids:
+                finding = (0.0, "original response did not align with the table paragraphs")
+            elif eid in restored_eids:
                 finding = (0.0, "source text restored in a provision containing a table")
             else:
                 finding = table_clause_gap(unit.body_text, lines, slots, language=target_language)

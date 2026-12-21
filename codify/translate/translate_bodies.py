@@ -73,6 +73,9 @@ class BodyFillOutcome:
     exemplar_picks: int = 0
     exemplar_scans: int = 0
     exemplar_pool_active: bool = False
+    # Joining surplus lines or backfilling missing ones loses the original
+    # paragraph count. Table alignment needs that evidence even after repair.
+    unaligned_eids: set[str] = field(default_factory=set)
 
 
 def _serialise_batch_for_prompt(
@@ -167,6 +170,7 @@ async def translate_bodies(
     if not units:
         return BodyFillOutcome(response=BodyFillResponse(bodies=[]))
 
+    unaligned_eids: set[str] = set()
     groups = group_by_chapter(units, batch_size)
     all_batches: list[list[SourceUnit]] = [b for g in groups for b in g.batches]
     semaphore = asyncio.Semaphore(concurrency)
@@ -234,6 +238,7 @@ async def translate_bodies(
                             "code": "translate_batch_fallback",
                         }
                     )
+                unaligned_eids.update(u.akn_eid for u in batch)
                 bodies_fallback += len(batch)
                 return [_fallback_block(u) for u in batch], True
 
@@ -247,6 +252,7 @@ async def translate_bodies(
         for u in batch:
             block = by_eid.get(u.akn_eid)
             if block is None:
+                unaligned_eids.add(u.akn_eid)
                 logger.warning("translate_block_missing", eid=u.akn_eid, batch=idx)
                 flags.append(
                     {
@@ -274,6 +280,7 @@ async def translate_bodies(
 
             lines = block.lines
             if not lines and u.body_text:
+                unaligned_eids.add(u.akn_eid)
                 flags.append(
                     {
                         "location": u.akn_eid,
@@ -286,6 +293,7 @@ async def translate_bodies(
             elif u.body_text:
                 source_lines = u.body_text.splitlines()
                 if len(lines) != len(source_lines):
+                    unaligned_eids.add(u.akn_eid)
                     logger.info(
                         "translate_line_count_normalised",
                         eid=u.akn_eid,
@@ -418,6 +426,7 @@ async def translate_bodies(
     return BodyFillOutcome(
         response=BodyFillResponse(bodies=body_blocks),
         flags=flags,
+        unaligned_eids=unaligned_eids,
         bodies_fallback_to_source=bodies_fallback,
         headings_fallback_to_source=headings_fallback,
         exemplar_picks=pool_picks_total,

@@ -150,3 +150,21 @@ def test_parenthetical_reference_is_not_a_list_of_duties() -> None:
         )
         is None
     )
+
+
+def test_table_lists_preserve_short_translations_and_ignore_prose() -> None:
+    from codify.translate.clause_parity import table_clause_gap
+
+    src = "(Fee collection) (Registration of records)"
+    for dst in ("(גבייה) (רישום)", "(收费) (登记)", "(Fees) and (Records)"):
+        assert table_clause_gap(src, [dst], (0,), language="eng") is None
+    for dst in ("(Fees)", "(Fees) (  )"):
+        assert table_clause_gap(src, [dst], (0,), language="eng")
+    assert table_clause_gap("(جمع الرسوم) و (حفظ السجلات)", ["(Fees)"], (0,), language="eng")
+    prose = "(See Article one) applies to all offices (except the central office)"
+    assert (
+        table_clause_gap(
+            prose, ["See Article one for all but the central office"], (0,), language="eng"
+        )
+        is None
+    )
