@@ -596,7 +596,14 @@ def _marker_span(marker: str) -> tuple[int, int] | None:
     return match.span("enclosed" if match["enclosed"] else "bare") if match else None
 
 
-def _latinise_hijai_lists(root: etree._Element) -> None:
+# Restore the entire sequence on a collision. A partial Hijai list would
+# look like an abjad list on the next pass and change its numbering.
+_MarkerGroup = list[tuple[etree._Element, str]]
+
+
+def _latinise_hijai_lists(
+    root: etree._Element, changes: dict[etree._Element, list[_MarkerGroup]]
+) -> None:
     for parent in root.iter():
         if len(parent) < 3:
             continue
@@ -621,6 +628,7 @@ def _latinise_hijai_lists(root: etree._Element) -> None:
             latin = chr(ord("a") + offset) * (repeat + 1)
             labels.append((num, marker[:start] + latin + marker[end:]))
         else:
+            changes[parent].append([(num, num.text or "") for num, _ in labels])
             for num, replacement in labels:
                 num.text = replacement
 
@@ -639,12 +647,12 @@ def _canonicalise_num_text(root: etree._Element, target_language: str | None) ->
     """
     hebrew = _is_hebrew_target(target_language)
     abjad_map = _AR_ABJAD_TO_HEBREW if hebrew else _AR_ABJAD_TO_LATIN
-    if not hebrew:
-        _latinise_hijai_lists(root)
 
     # A wrapped marker and a legacy bare label can name different items.
     # Compare after all passes so conversion never collapses them to one label.
-    wrapped: dict[etree._Element, list[tuple[etree._Element, str]]] = defaultdict(list)
+    changes: dict[etree._Element, list[_MarkerGroup]] = defaultdict(list)
+    if not hebrew:
+        _latinise_hijai_lists(root, changes)
 
     for el in root.iter():
         if not isinstance(el.tag, str) or _localname(el) != "num":
@@ -677,21 +685,22 @@ def _canonicalise_num_text(root: etree._Element, target_language: str | None) ->
             if ")" in stripped and item is not None and item.tag in _COLLISION_TAGS:
                 parent = item.getparent()
                 if parent is not None:
-                    wrapped[parent].append((el, el.text))
+                    changes[parent].append([(el, el.text)])
             el.text = stripped[:start] + replacement + stripped[end:]
 
     def label(text: str) -> str:
         return "".join(c for c in text if c.isalnum()).casefold()
 
-    for group, changes in wrapped.items():
+    for group, batches in changes.items():
         counts = Counter(
             label(child.findtext(f"{{{AKN_NS}}}num") or "")
             for child in group
             if child.tag in _COLLISION_TAGS
         )
-        for num, original in changes:
-            if counts[label(num.text or "")] > 1:
-                num.text = original
+        for batch in batches:
+            if any(counts[label(num.text or "")] > 1 for num, _ in batch):
+                for num, original in batch:
+                    num.text = original
 
 
 def apply_translation_to_akn(

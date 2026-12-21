@@ -160,3 +160,16 @@ def test_separate_wrapper_does_not_change_hijai_numbering() -> None:
         etree.SubElement(root, f"{{{AKN_NS}}}{wrapper}")
         _canonicalise_num_text(root, "eng")
         assert _num_texts(root) == ["(a)", "(b)", "(c)"]
+
+
+def test_hijai_list_stays_intact_if_a_wrapper_would_share_a_label() -> None:
+    for wrapper, label in [("blockList", "C."), ("blockContainer", "(ج)"), ("hcontainer", "c")]:
+        root = etree.Element(f"{{{AKN_NS}}}article")
+        for value in ("(أ)", "(ب)", "(ت)"):
+            item = etree.SubElement(root, f"{{{AKN_NS}}}point")
+            etree.SubElement(item, f"{{{AKN_NS}}}num").text = value
+        other = etree.SubElement(root, f"{{{AKN_NS}}}{wrapper}")
+        etree.SubElement(other, f"{{{AKN_NS}}}num").text = label
+        for _ in range(2):
+            _canonicalise_num_text(root, "eng")
+            assert _num_texts(root) == ["(أ)", "(ب)", "(ت)", label]
