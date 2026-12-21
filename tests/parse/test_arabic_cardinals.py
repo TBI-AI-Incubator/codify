@@ -116,3 +116,29 @@ def test_every_listed_currency_anchors_the_words(currency: str) -> None:
 
 def test_a_non_currency_noun_does_not_anchor() -> None:
     assert find_money_word_mismatches("بغرامة لا تقل عن (500,000) خمسون ألف كتاب") == []
+
+
+@pytest.mark.parametrize(
+    ("words", "expected"),
+    [
+        ("ألفي وثلاثمائة", 2_300),
+        ("أَلْفَيْ و ستّمائة", 2_600),
+        ("مليوني وثمانين ألفاً", 2_080_000),
+        ("ألفين ومئتين", 2_200),
+        ("مليونان", 2_000_000),
+    ],
+)
+def test_dual_amount_is_compared_in_full_in_both_orders(words: str, expected: int) -> None:
+    assert parse_cardinal_words(words) == expected
+    for template in (f"{words} ريال محلي ({{}})", f"({{}}) {words} ريال"):
+        assert find_money_word_mismatches(template.format(expected)) == []
+        (mismatch,) = find_money_word_mismatches(template.format(expected + 1))
+        assert mismatch.words_value == expected
+        assert mismatch.words_text == words
+        assert mismatch.numeral_value == expected + 1
+
+
+def test_isolated_conjunction_does_not_extend_the_amount_into_prose() -> None:
+    (mismatch,) = find_money_word_mismatches("رسم و ألفي و ستين درهما (٦٠)")
+    assert mismatch.words_text == "ألفي و ستين"
+    assert mismatch.words_value == 2_060
