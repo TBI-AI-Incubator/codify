@@ -60,6 +60,7 @@ from codify.translate.translate_bodies import (
 from codify.translate.write import (
     apply_translation_to_akn,
     conclusions_p_slots,
+    normalise_target_text,
     preamble_p_slots,
     preface_p_slots,
     protected_closing_slot,
@@ -961,6 +962,8 @@ async def translate_document(
         for b in body_outcome.response.bodies
     ]
 
+    block_by_eid = {b.eid: b for b in blocks}
+
     # Route blocks padded with [UNTRANSLATED] markers into targeted repair.
     from codify.translate.repair import RepairIssue
     from codify.translate.translate_bodies import _UNTRANSLATED_MARKER
@@ -1021,7 +1024,6 @@ async def translate_document(
             outstanding.setdefault(_b.eid, [])
     if outstanding or outstanding_strays:
         unit_by_eid = {u.akn_eid: u for u in units}
-        block_by_eid = {b.eid: b for b in blocks}
         for iteration in range(1, MAX_REPAIR_ITERATIONS + 1):
             if not outstanding and not outstanding_strays:
                 break
@@ -1086,6 +1088,7 @@ async def translate_document(
     # Replace any remaining marker with its source line so it cannot reach
     # delivery; retained source text remains visible to the audit.
     _source_lines_by_eid = {u.akn_eid: (u.body_text or "").splitlines() for u in units}
+    restored_eids: set[str] = set()
     for _b in blocks:
         src = _source_lines_by_eid.get(_b.eid, [])
         swept = 0
@@ -1099,6 +1102,7 @@ async def translate_document(
                 _b.lines[i] = src[i] if i < len(src) else ""
                 swept += 1
         if swept:
+            restored_eids.add(_b.eid)
             flags.append(
                 {
                     "location": _b.eid,
@@ -1184,31 +1188,40 @@ async def translate_document(
     audit["exemplar_picks"] = body_outcome.exemplar_picks
     audit["exemplar_scans"] = body_outcome.exemplar_scans
 
-    # Flag provisions whose target contains fewer than 80% of source clauses.
-    from codify.translate.clause_parity import check_clause_parity
+    from codify.translate.clause_parity import check_clause_parity, table_clause_gap
 
-    unit_by_eid = {u.akn_eid: u for u in units}
     clause_gaps_by_eid: dict[str, float] = {}
-    for block in blocks:
-        src_unit = unit_by_eid.get(block.eid)
-        if src_unit is None:
-            continue
-        src_body = src_unit.body_text or ""
-        tgt_body = "\n".join(block.lines) if block.lines else ""
-        ratio, gap = check_clause_parity(src_body, tgt_body, language=target_language)
-        if gap:
-            clause_gaps_by_eid[block.eid] = round(ratio, 3)
-            flags.append(
-                {
-                    "location": block.eid,
-                    "issue": (
-                        f"clause count fell from {src_body[:60]!r}...; target "
-                        f"has {ratio:.0%} of source clauses (below 80% threshold); "
-                        "a subclause may have been dropped"
-                    ),
-                    "code": "translate_clause_gap",
-                }
+    for unit in units:
+        eid = unit.akn_eid
+        block = block_by_eid.get(eid)
+        slots = walk_summary.table_slots.get(eid)
+        if slots:
+            # The writer leaves the source in unfilled slots. Restored lines
+            # cannot count as evidence that the translation was complete.
+            lines = [normalise_target_text(line) for line in block.lines] if block else []
+            finding: tuple[float, str] | None
+            if eid in restored_eids:
+                finding = (0.0, "source text restored in a provision containing a table")
+            else:
+                finding = table_clause_gap(unit.body_text, lines, slots, language=target_language)
+            if finding is None:
+                continue
+            ratio, gap_reason = finding
+        else:
+            if block is None:
+                continue
+            ratio, gap = check_clause_parity(
+                unit.body_text, "\n".join(block.lines), language=target_language
             )
+            if not gap:
+                continue
+            gap_reason = (
+                f"clause count fell from {unit.body_text[:60]!r}...; target "
+                f"has {ratio:.0%} of source clauses (below 80% threshold); "
+                "a subclause may have been dropped"
+            )
+        clause_gaps_by_eid[eid] = round(ratio, 3)
+        flags.append({"location": eid, "issue": gap_reason, "code": "translate_clause_gap"})
     audit["clause_gaps_by_eid"] = clause_gaps_by_eid
     audit["notes_status"] = notes_status
     if notes_outcome.error:
@@ -1269,7 +1282,6 @@ async def translate_document(
             cap=20,
             seed=f"judge-{target_language}",
         )
-        block_by_eid = {b.eid: b for b in blocks}
         judge_client = judge_llm or llm
         unit_by_eid_for_repair = {u.akn_eid: u for u in units}
         for u in sample:

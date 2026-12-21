@@ -80,9 +80,64 @@ def check_clause_parity(
     return ratio, gap
 
 
+# A run of bracketed phrases can be a list without sentence punctuation.
+# Count only lists that occupy the cell, not a citation embedded in prose.
+_GROUP = re.compile(r"\(([^()]+)\)")
+
+
+def _groups(text: str) -> int:
+    text = text.strip()
+    if not text.startswith("(") or not text.rstrip(".").endswith(")"):
+        return 0
+    return sum(len(m[1].split()) >= 2 for m in _GROUP.finditer(text))
+
+
+def table_clause_gap(
+    source: str, target_lines: list[str], slots: tuple[int, ...], *, language: str
+) -> tuple[float, str] | None:
+    """Compare writable cell paragraphs in place, keeping the usual prose check.
+
+    Report the first local deficit. A missing slot has no trustworthy alignment.
+    A long translation in one cell cannot compensate for loss in another.
+    """
+    lines = source.split("\n")
+    if len(target_lines) != len(lines):
+        return 0.0, "translated paragraph count differs from the source"
+    cells = set(slots)
+    prose: list[str] = []
+    translated: list[str] = []
+    lost = 0
+    affected = 0
+    for i, (src, dst) in enumerate(zip(lines, target_lines, strict=True)):
+        if not dst.strip():
+            return 0.0, f"empty translation at paragraph {i + 1}"
+        if i not in cells:
+            prose.append(src)
+            translated.append(dst)
+            continue
+        groups = _groups(src)
+        if groups >= 2 and (remaining := _groups(dst)) < groups:
+            return remaining / groups, f"fewer bracketed phrases at table paragraph {i + 1}"
+        before = count_clauses(src, language)
+        after = count_clauses(dst, language)
+        if after < before:
+            affected += before
+            lost += before - after
+            if (
+                before - after >= CLAUSE_PARITY_MIN_DEFICIT
+                and after / before < CLAUSE_PARITY_THRESHOLD
+            ):
+                return after / before, f"possible clause loss at table paragraph {i + 1}"
+    if lost >= CLAUSE_PARITY_MIN_DEFICIT and (affected - lost) / affected < CLAUSE_PARITY_THRESHOLD:
+        return (affected - lost) / affected, "possible clause loss across table paragraphs"
+    ratio, gap = check_clause_parity("\n".join(prose), "\n".join(translated), language=language)
+    return (ratio, "possible clause loss outside the table") if gap else None
+
+
 __all__ = [
-    "CLAUSE_PARITY_MIN_DEFICIT",
     "CLAUSE_PARITY_THRESHOLD",
+    "CLAUSE_PARITY_MIN_DEFICIT",
     "check_clause_parity",
     "count_clauses",
+    "table_clause_gap",
 ]
