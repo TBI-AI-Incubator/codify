@@ -131,3 +131,27 @@ def test_wrong_or_unknown_languages_still_downgrade_notes() -> None:
         findings, severity = run_checks("x", _empty_notes(value), target_language="English")
         assert severity == "downgrade"
         assert findings[0]["code"] == "notes_language_mismatch"
+
+
+def test_regional_english_notes_match_the_language_of_the_request() -> None:
+    for stated, requested in [
+        ("British English", "eng"),
+        ("  AMERICAN ENGLISH ", "en"),
+        ("English (UK)", "English"),
+        ("English (US)", "en-US"),
+        ("en-GB", "British English"),
+    ]:
+        findings, severity = run_checks("x", _empty_notes(stated), target_language=requested)
+        assert not findings and severity is None
+
+
+def test_regional_aliases_do_not_hide_language_changes() -> None:
+    for stated, requested in [
+        ("British English", "Arabic"),
+        ("English (UK) and French", "English"),
+        ("English (unrecognised)", "eng"),
+        ("Old English", "English"),
+    ]:
+        findings, severity = run_checks("x", _empty_notes(stated), target_language=requested)
+        assert severity == "downgrade"
+        assert findings[0]["code"] == "notes_language_mismatch"

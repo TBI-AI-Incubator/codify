@@ -109,3 +109,127 @@ def test_hijai_marker_keeps_source_punctuation_and_normalises_presentation_forms
         "aa",
         "bb",
     ]
+
+
+def test_parenthesised_abjad_markers_keep_their_punctuation() -> None:
+    root = _tree_with_nums("(أ)", "ب)", "( ج )", "هـ:", "و–")
+    _canonicalise_num_text(root, "English")
+    assert _num_texts(root) == ["(a)", "b)", "( c )", "e:", "f–"]
+
+
+def test_unknown_compound_labels_are_never_truncated() -> None:
+    for target in ("English", "Hebrew"):
+        root = _tree_with_nums("د-١٢", "أ.ب", "(أ، ب)", "a-42", "b.3")
+        _canonicalise_num_text(root, target)
+        assert _num_texts(root) == ["د-12", "أ.ب", "(أ، ب)", "a-42", "b.3"]
+
+
+def test_hebrew_target_keeps_enclosure_on_source_and_legacy_latin_markers() -> None:
+    root = _tree_with_nums("(أ)", "ج)", "(b)", "d)")
+    _canonicalise_num_text(root, "heb")
+    assert _num_texts(root) == ["(א)", "ג)", "(ב)", "ד)"]
+
+
+def test_do_not_create_a_duplicate_sibling_label() -> None:
+    root = etree.Element(f"{{{AKN_NS}}}body")
+    for labels in (["(أ)", "(ب)", "b"], ["(أ)", "( أ )", "(ج)"]):
+        article = etree.SubElement(root, f"{{{AKN_NS}}}article")
+        for label in labels:
+            point = etree.SubElement(article, f"{{{AKN_NS}}}point")
+            etree.SubElement(point, f"{{{AKN_NS}}}num").text = label
+    _canonicalise_num_text(root, "eng")
+    assert _num_texts(root) == ["(a)", "(ب)", "b", "(أ)", "( أ )", "(c)"]
+
+
+def test_collision_guard_covers_list_aliases_and_mixed_siblings() -> None:
+    for first, second in [("indent", "point"), ("clause", "clause"), ("alinea", "subclause")]:
+        root = etree.Element(f"{{{AKN_NS}}}body")
+        for tag, value in [(first, "(أ)"), (second, "a")]:
+            item = etree.SubElement(root, f"{{{AKN_NS}}}{tag}")
+            etree.SubElement(item, f"{{{AKN_NS}}}num").text = value
+        _canonicalise_num_text(root, "eng")
+        assert _num_texts(root) == ["(أ)", "a"]
+
+
+def test_separate_wrapper_does_not_change_hijai_numbering() -> None:
+    for wrapper in ("blockList", "blockContainer", "hcontainer"):
+        root = etree.Element(f"{{{AKN_NS}}}article")
+        for value in ("(أ)", "(ب)", "(ت)"):
+            item = etree.SubElement(root, f"{{{AKN_NS}}}point")
+            etree.SubElement(item, f"{{{AKN_NS}}}num").text = value
+        etree.SubElement(root, f"{{{AKN_NS}}}{wrapper}")
+        _canonicalise_num_text(root, "eng")
+        assert _num_texts(root) == ["(a)", "(b)", "(c)"]
+
+
+def test_hijai_list_stays_intact_if_a_wrapper_would_share_a_label() -> None:
+    for wrapper, label in [("blockList", "C."), ("blockContainer", "(ج)"), ("hcontainer", "c")]:
+        root = etree.Element(f"{{{AKN_NS}}}article")
+        for value in ("(أ)", "(ب)", "(ت)"):
+            item = etree.SubElement(root, f"{{{AKN_NS}}}point")
+            etree.SubElement(item, f"{{{AKN_NS}}}num").text = value
+        other = etree.SubElement(root, f"{{{AKN_NS}}}{wrapper}")
+        etree.SubElement(other, f"{{{AKN_NS}}}num").text = label
+        for _ in range(2):
+            _canonicalise_num_text(root, "eng")
+            assert _num_texts(root) == ["(أ)", "(ب)", "(ت)", label]
+
+
+def test_hijai_order_in_list_aliases() -> None:
+    for tag in ("indent", "alinea", "clause", "subclause", "level", "proviso"):
+        root = etree.Element(f"{{{AKN_NS}}}article")
+        for value in ("(أ)", "(ب)", "(ت)", "(ث)"):
+            item = etree.SubElement(root, f"{{{AKN_NS}}}{tag}")
+            etree.SubElement(item, f"{{{AKN_NS}}}num").text = value
+        _canonicalise_num_text(root, "eng")
+        assert _num_texts(root) == ["(a)", "(b)", "(c)", "(d)"]
+
+
+def test_marker_guard_includes_punctuation_and_bare_letters() -> None:
+    for value in ("أ", "أ:", "أ.", "أ–"):
+        root = etree.Element(f"{{{AKN_NS}}}article")
+        for text in (value, "(a)"):
+            item = etree.SubElement(root, f"{{{AKN_NS}}}indent")
+            etree.SubElement(item, f"{{{AKN_NS}}}num").text = text
+        _canonicalise_num_text(root, "eng")
+        assert _num_texts(root) == [value, "(a)"]
+
+
+def test_hijai_collision_comparison_preserves_internal_punctuation() -> None:
+    for other_label, collision in [("A-A", False), ("( aa )", True), ("A*", False)]:
+        root = etree.Element(f"{{{AKN_NS}}}article")
+        letters = "ابتثجحخدذرزسشصضطظعغفقكلمنهو"
+        for value in letters:
+            item = etree.SubElement(root, f"{{{AKN_NS}}}point")
+            etree.SubElement(item, f"{{{AKN_NS}}}num").text = f"({value})"
+        wrapper = etree.SubElement(root, f"{{{AKN_NS}}}blockList")
+        etree.SubElement(wrapper, f"{{{AKN_NS}}}num").text = other_label
+        _canonicalise_num_text(root, "eng")
+        assert _num_texts(root)[-2:] == ["(و)" if collision else "(aa)", other_label]
+
+
+def test_collision_guard_follows_every_numbered_sibling_without_assuming_list_order() -> None:
+    for tag in ("article", "section", "chapter", "rule", "recital"):
+        root = etree.Element(f"{{{AKN_NS}}}body")
+        for value in ("(أ)", "(ب)", "(ت)", "a"):
+            item = etree.SubElement(root, f"{{{AKN_NS}}}{tag}")
+            etree.SubElement(item, f"{{{AKN_NS}}}num").text = value
+        _canonicalise_num_text(root, "eng")
+        assert _num_texts(root) == ["(أ)", "(b)", "(v)", "a"]
+
+
+def test_hijai_sequence_ignores_unnumbered_siblings_but_respects_numbered_gaps() -> None:
+    for extra, third in [(None, "(c)"), ("  ", "(c)"), ("1", "(v)")]:
+        root = etree.Element(f"{{{AKN_NS}}}article")
+        for tag, value in [
+            ("paragraph", None),
+            ("point", "(أ)"),
+            ("point", extra),
+            ("point", "(ب)"),
+            ("point", "(ت)"),
+        ]:
+            item = etree.SubElement(root, f"{{{AKN_NS}}}{tag}")
+            if value is not None:
+                etree.SubElement(item, f"{{{AKN_NS}}}num").text = value
+        _canonicalise_num_text(root, "eng")
+        assert _num_texts(root)[-2:] == ["(b)", third]

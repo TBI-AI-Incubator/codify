@@ -35,6 +35,10 @@ _TERMS_OF_ART_FLOOR_CHARS = 5_000
 def _norm_lang(lang: str) -> str:
     """Compare known aliases by ISO code and unknown names literally."""
     label = lang.strip().lower()
+    # Notes may name a spelling convention. Only fold exact labels here,
+    # without widening the language codes accepted for stored expressions.
+    if label in {"british english", "american english", "english (uk)", "english (us)"}:
+        return "eng"
     try:
         return to_iso639_3(label)
     except ValueError:

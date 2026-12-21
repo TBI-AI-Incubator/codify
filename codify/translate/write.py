@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections import Counter, defaultdict
 from datetime import date
 from typing import cast
 
@@ -17,7 +18,7 @@ import structlog
 from lxml import etree
 
 from codify.akn import AKN_NS
-from codify.akn.vocabulary import is_lifted_note, provision_text
+from codify.akn.vocabulary import TAG_TO_KIND, is_lifted_note, provision_text
 from codify.frbr import build_frbr_expression_uri
 from codify.lang import to_iso639_3
 from codify.pipeline.enrich.arabic_normalise import (
@@ -583,15 +584,44 @@ def _hebrew_ordinal(text: str) -> str | None:
 _HIJAI = "ابتثجحخدذرزسشصضطظعغفقكلمنهوي"
 _ALEF_FORMS = str.maketrans("أإآ", "ااا")
 # Match the punctuation retained by point ingestion, including "( أ )" and "أ)".
-_HIJAI_MARKER = re.compile(r"\(\s*(?P<enclosed>\w)\s*\)|(?P<bare>\w)[).‐-―:-]?")
-_LIST_ITEM_TAGS = {f"{{{AKN_NS}}}{name}" for name in ("point", "item", "paragraph", "subparagraph")}
+_MARKER_FORMAT = r"\(\s*(?P<enclosed>%s)\s*\)|(?P<bare>%s)[).‐-―:-]?"
+_LETTER_MARKER = re.compile(_MARKER_FORMAT % (r"\w", r"\w"))
+# The last two Hijai positions render as aa and bb. Only ignore punctuation
+# that can surround a marker, so e.g. A-A and AA remain distinct.
+_LABEL_MARKER = re.compile(_MARKER_FORMAT % (r"\w+", r"\w+"))
+# A neighbouring wrapper can carry a conflicting number without being a list item.
+_HIJAI_ITEM_TAGS = {
+    f"{{{AKN_NS}}}{name}"
+    for name, kind in TAG_TO_KIND.items()
+    if kind in {"point", "paragraph", "subparagraph"}
+    and name not in {"blockList", "blockContainer", "hcontainer"}
+}
 
 
-def _latinise_hijai_lists(root: etree._Element) -> None:
+def _marker_span(marker: str) -> tuple[int, int] | None:
+    """Match one whole label so a prefix such as a- never swallows a suffix."""
+    match = _LETTER_MARKER.fullmatch(marker)
+    return match.span("enclosed" if match["enclosed"] else "bare") if match else None
+
+
+# Restore the entire sequence on a collision. A partial Hijai list would
+# look like an abjad list on the next pass and change its numbering.
+_MarkerGroup = list[tuple[etree._Element, str]]
+
+
+def _latinise_hijai_lists(
+    root: etree._Element, changes: dict[etree._Element, list[_MarkerGroup]]
+) -> None:
     for parent in root.iter():
         if len(parent) < 3:
             continue
-        items = [item for item in parent if item.tag in _LIST_ITEM_TAGS]
+        # Unnumbered prose cannot establish or interrupt an alphabetic order.
+        # Keep every non-empty number, including malformed and mixed markers.
+        items = [
+            item
+            for item in parent
+            if item.tag in _HIJAI_ITEM_TAGS and (item.findtext(f"{{{AKN_NS}}}num") or "").strip()
+        ]
         if not 3 <= len(items) <= len(_HIJAI) or any(item.tag != items[0].tag for item in items):
             continue
         labels: list[tuple[etree._Element, str]] = []
@@ -600,10 +630,10 @@ def _latinise_hijai_lists(root: etree._Element) -> None:
             if num is None or not num.text:
                 break
             marker = num.text.translate(JOINER_STRIP_TABLE).strip()
-            match = _HIJAI_MARKER.fullmatch(marker)
-            if not match:
+            span = _marker_span(marker)
+            if span is None:
                 break
-            start, end = match.span("enclosed" if match["enclosed"] else "bare")
+            start, end = span
             letter = unicodedata.normalize("NFKC", marker[start:end]).translate(_ALEF_FORMS)
             if letter != expected:
                 break
@@ -612,6 +642,7 @@ def _latinise_hijai_lists(root: etree._Element) -> None:
             latin = chr(ord("a") + offset) * (repeat + 1)
             labels.append((num, marker[:start] + latin + marker[end:]))
         else:
+            changes[parent].append([(num, num.text or "") for num, _ in labels])
             for num, replacement in labels:
                 num.text = replacement
 
@@ -630,8 +661,12 @@ def _canonicalise_num_text(root: etree._Element, target_language: str | None) ->
     """
     hebrew = _is_hebrew_target(target_language)
     abjad_map = _AR_ABJAD_TO_HEBREW if hebrew else _AR_ABJAD_TO_LATIN
+
+    # A wrapped marker and a legacy bare label can name different items.
+    # Compare after all passes so conversion never collapses them to one label.
+    changes: dict[etree._Element, list[_MarkerGroup]] = defaultdict(list)
     if not hebrew:
-        _latinise_hijai_lists(root)
+        _latinise_hijai_lists(root, changes)
 
     for el in root.iter():
         if not isinstance(el.tag, str) or _localname(el) != "num":
@@ -648,19 +683,42 @@ def _canonicalise_num_text(root: etree._Element, target_language: str | None) ->
         # Strip joiners (TATWEEL + ZWNJ/ZWJ) so `هـ` matches the bare `ه`
         # lookup regardless of typographic elongation.
         stripped = el.text.translate(JOINER_STRIP_TABLE).strip()
-        if len(stripped) >= 2 and stripped[0] in abjad_map and stripped[1] in ".-":
-            el.text = f"{abjad_map[stripped[0]]}{stripped[1]}"
-        elif stripped in abjad_map:
-            el.text = abjad_map[stripped]
-        elif hebrew:
-            # The legacy-Latin branch, per `_LATIN_ABJAD_TO_HEBREW` and
-            # `_LATIN_DIGIT_TO_HEBREW` above.
-            if len(stripped) >= 2 and stripped[0] in _LATIN_ABJAD_TO_HEBREW and stripped[1] in ".-":
-                el.text = f"{_LATIN_ABJAD_TO_HEBREW[stripped[0]]}{stripped[1]}"
-            elif stripped in _LATIN_ABJAD_TO_HEBREW:
-                el.text = _LATIN_ABJAD_TO_HEBREW[stripped]
-            elif stripped in _LATIN_DIGIT_TO_HEBREW:
-                el.text = _LATIN_DIGIT_TO_HEBREW[stripped]
+        if hebrew and stripped in _LATIN_DIGIT_TO_HEBREW:
+            el.text = _LATIN_DIGIT_TO_HEBREW[stripped]
+            continue
+        span = _marker_span(stripped)
+        if span is None:
+            continue
+        start, end = span
+        letter = stripped[start:end]
+        replacement = abjad_map.get(letter)
+        if hebrew and replacement is None:
+            replacement = _LATIN_ABJAD_TO_HEBREW.get(letter)
+        if replacement is not None:
+            item = el.getparent()
+            if item is not None:
+                parent = item.getparent()
+                if parent is not None:
+                    changes[parent].append([(el, el.text)])
+            el.text = stripped[:start] + replacement + stripped[end:]
+
+    def label(text: str) -> str:
+        marker = text.translate(JOINER_STRIP_TABLE).strip().casefold()
+        match = _LABEL_MARKER.fullmatch(marker)
+        return (match["enclosed"] or match["bare"]) if match else marker
+
+    for group, batches in changes.items():
+        # Every numbered sibling participates, including articles and sections.
+        # Multiple num elements in one container are not sibling provisions.
+        counts = Counter(
+            key
+            for child in group
+            for key in {label(n.text or "") for n in child.iterfind("{*}num")}
+        )
+        for batch in batches:
+            if any(counts[label(num.text or "")] > 1 for num, _ in batch):
+                for num, original in batch:
+                    num.text = original
 
 
 def apply_translation_to_akn(
