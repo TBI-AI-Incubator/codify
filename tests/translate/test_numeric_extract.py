@@ -633,3 +633,27 @@ def test_compound_reference_keeps_the_translated_source_label(source: str) -> No
         f"Article {token.expected_target_surface}",
         [],
     )
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_plural_governs_the_full_range_list_in_target_order(reverse: bool) -> None:
+    manifest = extract_tokens("المواد (9–20)، (27–30)، (40–48)")
+    tokens = manifest.tokens[::-1] if reverse else manifest.tokens
+    a, b, c = [manifest.sentinel_for(t) for t in tokens]
+    decoded, missing = decode_sentinels(
+        f"Articles (Article {a}), (Article {b}) and (Article {c})",
+        manifest,
+        target_language="eng",
+    )
+    assert not missing
+    x, y, z = [t.surface for t in tokens]
+    assert decoded == f"Articles ({x}), ({y}) and ({z})"
+
+
+def test_a_previous_list_does_not_strip_an_independent_reference() -> None:
+    manifest = extract_tokens("Art. 1/2")
+    marker = manifest.sentinel_for(manifest.tokens[0])
+    decoded, _ = decode_sentinels(
+        f"Articles 2 and 3 refer to Article {marker}", manifest, target_language="eng"
+    )
+    assert decoded == "Articles 2 and 3 refer to Article 1/2"

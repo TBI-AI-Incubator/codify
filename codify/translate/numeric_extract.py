@@ -327,7 +327,14 @@ _TRAILING_WORD = re.compile(r"(\w+)\s*$", re.UNICODE)
 # A compound reference can follow an abbreviation or a label in any script.
 # Remove a singular only with positive evidence of a repeated noun in the
 # translated list, e.g. "Articles (Article 9–20)".
-_REPEATED_RANGE_NOUN = re.compile(r"\b(article|section|paragraph|clause)s\s*\(?\s*\1\s*$", re.I)
+# Earlier members may already be decoded, or still carry a marker when
+# translation changed their order. Stop at any prose outside the list.
+_REPEATED_RANGE_NOUN = re.compile(
+    r"\b(article|section|paragraph|clause)s\b"
+    r"(?:[\s\d(),،/–—-]|\b(?:and|or|to)\b|[⟨‹]N\d+[⟩›]|\b\1\b)*"
+    r"\b\1\s*$",
+    re.IGNORECASE,
+)
 
 
 def strip_duplicated_citation_noun(before: str, surface: str, target_language: str | None) -> str:
