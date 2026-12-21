@@ -408,7 +408,14 @@ def _push_inline(el: etree._Element, out: list[InlineNode]) -> None:
         # Its own node, or the reader would read the footnote as a clause of
         # the sentence it hangs off. An inline note has no placement and falls
         # through to the flatten below, keeping it inside its sentence.
-        children = [n for child in el if isinstance(child.tag, str) for n in _walk_inline(child)]
+        children: list[InlineNode] = []
+        for child in el:
+            if not isinstance(child.tag, str):
+                continue
+            if _local_name(child) == "table":
+                children.extend(_walk_text_block(child))
+            else:
+                children.extend(_walk_inline(child))
         out.append(
             InlineNote(children=children, inferred=el.get("refersTo") == "#inferred-binding")
         )
@@ -443,16 +450,17 @@ def _span_int(value: str | None) -> int:
 
 def _inline_cell(cell: etree._Element) -> bool:
     """A bare cell holds inline content in place of paragraph children."""
-    if cell.find(".//{*}table") is not None:
+
+    def contains_block(parent: etree._Element) -> bool:
+        for child in parent:
+            name = _local_name(child)
+            if name == "authorialNote":
+                continue  # The note has its own structure, independent of the cell.
+            if name in {"p", "table"} or contains_block(child):
+                return True
         return False
-    if any(
-        isinstance(child.tag, str)
-        and not is_lifted_note(child)
-        and (_local_name(child) == "p" or child.find(".//{*}p") is not None)
-        for child in cell
-    ):
-        return False
-    return bool("".join(cell.itertext()).strip())
+
+    return not contains_block(cell) and bool("".join(cell.itertext()).strip())
 
 
 def _walk_table(el: etree._Element) -> DocumentTable:

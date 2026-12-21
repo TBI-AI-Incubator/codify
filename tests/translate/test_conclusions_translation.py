@@ -281,3 +281,29 @@ def test_nested_amounts_stay_separate_and_note_comments_stay_private() -> None:
         assert "12\n\n34" in "".join(n.text for n in nodes if isinstance(n, InlineText))
         (note,) = [n for n in nodes if isinstance(n, InlineNote)]
         assert note.children == [InlineText(text="Note")]
+
+
+def test_note_structure_never_hides_surrounding_cell_text() -> None:
+    from codify.storage.documents import InlineNote, InlineText, _walk_table, _walk_text_block
+
+    for note in (
+        "<authorialNote><p>here</p></authorialNote>",
+        '<authorialNote placement="bottom"><table><tr><td>12</td><td>34</td></tr>'
+        "</table></authorialNote>",
+        "<span><authorialNote><p>here</p></authorialNote></span>",
+    ):
+        closing = etree.fromstring(
+            f'<conclusions xmlns="{NS}"><table eId="approval"><tr>'
+            f"<td>Signed {note} today</td></tr></table></conclusions>".encode()
+        )
+        for nodes in (_walk_table(closing[0]).rows[0].cells[0].content, _walk_text_block(closing)):
+            visible = "".join(n.text for n in nodes if isinstance(n, InlineText))
+            if "placement" in note:
+                assert visible == "Signed  today"
+                (lifted,) = [n for n in nodes if isinstance(n, InlineNote)]
+                assert (
+                    "".join(n.text for n in lifted.children if isinstance(n, InlineText))
+                    == "12\n\n34"
+                )
+            else:
+                assert visible == "Signed here today"
