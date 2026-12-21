@@ -197,17 +197,22 @@ _DENOMINATION = (
     rf"(?:{_CURRENCY_WORDS}|shillings?|pence|penn(?:y|ies)|piastres?|fils|mils?|cents?"
     r"|rupees?|pesos?|yen|yuan|rou?bles?|rands?|riy?als?|شلنات?|شلن|قروش|قرش|فلس|ملّ?يم)"
 )
-_CLOSING_CURRENCY = rf"(?:\p{{Sc}}|(?<![A-Za-z])(?i:{_DENOMINATION})(?![A-Za-z])|{_CODE})"
-_GROUPED = r"\d{1,3}(?:[ \u00a0\u202f\u2009]\d{3})++(?!\d)(?:[.,٫]\d+)?"
+_ABBREVIATION = r"""(?:ש["״׳']?ח|د\.\s?أ\.?|ش\.\s?ج\.?)"""
+_CURRENCY = rf"(?:\p{{Sc}}|(?<![A-Za-z])(?i:{_DENOMINATION})(?![A-Za-z])|{_CODE}|{_ABBREVIATION})"
+_SCALE = r"(?:[اأ]لف|آلاف|مليون|ملايين|مليار|مليارات|(?i:thousand|million|billion)s?)"
+_SUFFIX = rf"\s*(?:{_SCALE}\s+)?{_CURRENCY}"
+_PREFIX = rf"{_CURRENCY}\s*"
+# Between two values a dash separates the ends of a range. Elsewhere
+# keep the unary sign with its operand, even across a non-breaking space.
+_SIGN = r"(?:(?<!\d\h*)[+−-]\h*)?"
+_JOINER = r"[\h\u200b'’]"
+_GROUPED = rf"\d{{1,3}}(?:{_JOINER}\d{{3}})++(?!\d)(?:[.,٫]\d+)?"
 _SINGLE = r"(?:\d+(?:[.,٬٫]\d+)*|[.,٫]\d+)"
+_CLOSING_MONEY = regex.compile(rf"{_PREFIX}{_SIGN}{_SINGLE}|(?<!\d){_SINGLE}{_SUFFIX}")
 _CLOSING_VALUE = regex.compile(
-    rf"(?<={_CLOSING_CURRENCY}\h*)[+−-]?{_GROUPED}"
-    rf"|[+−-]?{_GROUPED}(?=\h*{_CLOSING_CURRENCY})"
-    rf"|[+−-]?{_SINGLE}"
+    rf"(?<={_PREFIX}){_SIGN}{_GROUPED}|{_SIGN}{_GROUPED}(?={_SUFFIX})|{_SIGN}{_SINGLE}"
 )
-_CLOSING_MONEY = regex.compile(
-    rf"{_CLOSING_CURRENCY}\h*[+−-]?{_SINGLE}|(?<!\d){_SINGLE}\h*{_CLOSING_CURRENCY}"
-)
+_VALUE_PART = regex.compile(rf"{_SIGN}{_SINGLE}")
 
 
 def has_closing_money(text: str) -> bool:
@@ -215,7 +220,8 @@ def has_closing_money(text: str) -> bool:
 
 
 def _closing_value(text: str) -> str:
-    return normalise_digits(text).replace("٬", ",").replace("٫", ".").replace("−", "-")
+    folded = normalise_digits(text).replace("٬", ",").replace("٫", ".").replace("−", "-")
+    return regex.sub(r"^([+-])\h+", r"\1", folded).replace("\u200b", "\u2009")
 
 
 def closing_manifest(text: str, start_id: int) -> NumericManifest:
@@ -237,20 +243,26 @@ def closing_manifest(text: str, start_id: int) -> NumericManifest:
 def verify_closing_numbers(source: str, target: str) -> None:
     """Reject substitutions, reordering, extra digits and leftover markers."""
 
-    # Only the source determines which groups make one amount. A translation
-    # may use a currency name that the source-language detector cannot read.
-    parts = iter(re.finditer(rf"[+−-]?{_SINGLE}", target))
-    for value in _CLOSING_VALUE.finditer(source):
+    def signature(line: str) -> tuple[list[str], list[int]]:
+        # Keep numeric parts and their grouping boundaries independent of the
+        # translated currency name. A new boundary can also merge two amounts.
+        values: list[str] = []
+        joins: list[int] = []
         end: int | None = None
-        for expected in value[0].split():
-            found = next(parts, None)
-            if found is None or _closing_value(found[0]) != _closing_value(expected):
-                raise ValueError("numeric mismatch in closing text")
-            if end is not None and not regex.fullmatch(r"\h+", target[end : found.start()]):
-                raise ValueError("split amount in closing text")
-            end = found.end()
-    if next(parts, None) is not None or find_stray_sentinels(target):
-        raise ValueError("unexpected number in closing text")
+        for part in _VALUE_PART.finditer(line):
+            number = _closing_value(part[0])
+            if (
+                end is not None
+                and regex.fullmatch(_JOINER, line[end : part.start()])
+                and regex.fullmatch(r"\d{3}(?:[.,]\d+)?", number)
+            ):
+                joins.append(len(values))
+            values.append(number)
+            end = part.end()
+        return values, joins
+
+    if signature(source) != signature(target) or find_stray_sentinels(target):
+        raise ValueError("numeric mismatch in closing text")
 
 
 # --- Extraction pipeline --------------------------------------------------

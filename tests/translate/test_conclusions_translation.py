@@ -591,3 +591,52 @@ def test_grouped_values_are_verified_against_source_boundaries() -> None:
     for target in ("1 dollar and 250 dollars", "1 250.5 dollars", "1 25 dollars", "1 250 250"):
         with pytest.raises(ValueError, match="closing"):
             verify_closing_numbers("١ ٢٥٠ دولار", target)
+
+
+def test_closing_grouping_separators_survive_decode_and_reject_splits_and_merges() -> None:
+    import pytest
+
+    from codify.translate.numeric_extract import closing_manifest, verify_closing_numbers
+
+    for s, value in [
+        ("١٠٠\u200b٠٠٠ دولار", "100\u2009000"),
+        ("CHF 100’000", "100’000"),
+        ("100'000 USD", "100'000"),
+    ]:
+        manifest = closing_manifest(s, 0)
+        assert [t.expected_target_surface for t in manifest.tokens] == [value]
+        verify_closing_numbers(s, value + " dollars")
+        with pytest.raises(ValueError, match="closing"):
+            verify_closing_numbers(s, "100 dollars and 000 dollars")
+    for sep in (" ", "\u00a0", "’", "\u200b"):
+        with pytest.raises(ValueError, match="closing"):
+            verify_closing_numbers("1 dollar and 250 dollars", f"1{sep}250 dollars")
+
+
+def test_range_separator_and_spaced_unary_minus_have_different_meanings() -> None:
+    import pytest
+
+    from codify.translate.numeric_extract import closing_manifest, verify_closing_numbers
+
+    for sep in ("-", " - ", "–", "−"):
+        span = "١٠" + sep + "٢٠ دولار"
+        assert [t.expected_target_surface for t in closing_manifest(span, 0).tokens] == ["10", "20"]
+        verify_closing_numbers(span, "10 to 20 dollars")
+        with pytest.raises(ValueError, match="closing"):
+            verify_closing_numbers(span, "10 to -20 dollars")
+    for sign in ("−\u00a0", "- ", "−"):
+        amount = sign + "١٠٠ دولار"
+        assert closing_manifest(amount, 0).tokens[0].expected_target_surface == "-100"
+        verify_closing_numbers(amount, "-100 dollars")
+        with pytest.raises(ValueError, match="closing"):
+            verify_closing_numbers(amount, "100 dollars")
+
+
+def test_scale_abbreviations_and_line_breaks_share_one_currency_context() -> None:
+    from codify.translate.numeric_extract import closing_manifest, has_closing_money
+
+    for suffix in ("ألف دولار", "ش.ج.", "ש״ח", "דולר", "د.أ.", "\nUSD", "\nدولار"):
+        line = f"١ ٢٥٠ {suffix}"
+        assert has_closing_money(line)
+        assert len(closing_manifest(line, 0).tokens) == 1
+    assert len(closing_manifest("1\n250 dollars", 0).tokens) == 2
