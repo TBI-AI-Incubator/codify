@@ -7,6 +7,7 @@ and sentinel fidelity, script purity, OCR-header bleed.
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections import Counter
 from typing import Any, NamedTuple
 
@@ -21,6 +22,7 @@ from codify.pipeline.enrich.validator import check_missing_container_titles
 from codify.translate.anchors import body_paragraphs
 from codify.translate.english_amounts import amount_conflicts
 from codify.translate.translate_bodies import _UNTRANSLATED_MARKER
+from codify.translate.write import closing_paragraphs, normalise_target_text
 
 _logger = structlog.get_logger()
 
@@ -540,6 +542,38 @@ def front_matter_slot_defects(source_akn_xml: str, translated_akn_xml: str) -> F
             duplicate += 1
         prev_eid, prev_text = eid, tgt
     return FrontMatterDefects(empty, duplicate, furniture)
+
+
+def conclusions_source_retained(
+    source_akn_xml: str, translated_akn_xml: str, target_language: str | None
+) -> int:
+    """Count unchanged source-script paragraphs in closing blocks, including tables.
+
+    Compare the final XML independently of the list sent to the translator.
+    Some signatures have no eId. Count repeated lines only as often as they
+    occur in both documents. The script check covers Arabic and Hebrew in
+    English output and Arabic in Hebrew output. Other targets are unchecked.
+    """
+    patterns = alien_patterns_for(target_language)
+    if not patterns or "conclusions" not in source_akn_xml:
+        return 0
+
+    def paragraphs(xml: str) -> Counter[str]:
+        root = etree.fromstring(xml.encode())
+        lines = Counter[str]()
+        for p in closing_paragraphs(root):
+            # A write can expose another layer of Markdown emphasis.
+            # Each nontrivial pass shortens the string or replaces separators.
+            text = (p if isinstance(p, str) else provision_text(p)).strip()
+            while (cleaned := normalise_target_text(text).strip()) != text:
+                text = cleaned
+            # Fold letter ligatures, but never expand a currency sign into words.
+            letters = "".join(c for c in text if c.isalpha())
+            if _has_alien_letters(unicodedata.normalize("NFKC", letters), patterns):
+                lines[text] += 1
+        return lines
+
+    return (paragraphs(source_akn_xml) & paragraphs(translated_akn_xml)).total()
 
 
 def front_matter_source_retained(

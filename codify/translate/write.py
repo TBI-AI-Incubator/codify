@@ -27,6 +27,7 @@ from codify.pipeline.enrich.arabic_normalise import (
     latinise_arabic_ordinal,
 )
 from codify.translate.anchors import body_paragraphs, plain_text_paragraph
+from codify.translate.numeric_extract import has_closing_money, verify_closing_numbers
 from codify.translate.translate_bodies import TranslatedBlock
 
 logger = structlog.get_logger()
@@ -46,15 +47,21 @@ _INVISIBLE_ANY = re.compile(rf"[{_INVISIBLE_SEPARATORS}]")
 _RESIDUAL_MARKDOWN = re.compile(r"\*\*|__")
 
 
+def normalise_target_text(text: str) -> str:
+    """Apply the same character cleanup on write and when comparing for fallback."""
+    text = _MD_BOLD.sub(r"\1", text)
+    text = _MD_UNDERLINE_BOLD.sub(r"\1", text)
+    text = _INVISIBLE_BETWEEN_WORDS.sub("-", text)
+    text = _INVISIBLE_ANY.sub("", text)
+    return text
+
+
 def _sanitise_target_text(text: str) -> str:
     """Strip Markdown emphasis and repair invisible-character separators
     in LLM-emitted target text. Assumes single-line input, a `<p>` never
     carries a raw newline mid-token, so the non-greedy paired-match does
     not need `re.DOTALL`."""
-    text = _MD_BOLD.sub(r"\1", text)
-    text = _MD_UNDERLINE_BOLD.sub(r"\1", text)
-    text = _INVISIBLE_BETWEEN_WORDS.sub("-", text)
-    text = _INVISIBLE_ANY.sub("", text)
+    text = normalise_target_text(text)
     residual = _RESIDUAL_MARKDOWN.findall(text)
     if residual:
         # Include a short preview to locate the offending provision.
@@ -323,29 +330,54 @@ def preamble_p_slots(root: etree._Element) -> list[etree._Element]:
     return []
 
 
-def conclusions_p_slots(root: etree._Element) -> list[etree._Element]:
-    """Non-empty `<p>` slots under the first `<conclusions>`, document order: direct
-    `<p>`s (place and date) plus `<blockContainer>` descendants (the signatory block).
+def closing_paragraphs(root: etree._Element) -> list[etree._Element | str]:
+    """Collect non-overlapping prose. Raw runs around blocks are audit-only."""
+    slots: list[etree._Element | str] = []
 
-    `<blockContainer>` children go through `plain_text_paragraph` as the preface's
-    `<longTitle>` does: `_set_p_text` flattens inline markup, so a mixed-content `<p>`
-    must never become a patch slot.
-    """
-    for el in root.iter():
-        if not isinstance(el.tag, str) or _localname(el) != "conclusions":
-            continue
-        slots: list[etree._Element] = []
-        for child in el:
-            if not isinstance(child.tag, str):
+    def is_block(node: etree._Element) -> bool:
+        if not isinstance(node.tag, str) or _localname(node) == "authorialNote":
+            return False
+        return _localname(node) in {"p", "table"} or any(is_block(c) for c in node)
+
+    def visit(node: etree._Element, mixed: bool = False) -> None:
+        # A cell can surround a nested table with its own label and qualifier.
+        # Keep inline markup together within each run, excluding footnotes.
+        run = [node.text or ""] if mixed else []
+        for child in node:
+            name = _localname(child) if isinstance(child.tag, str) else ""
+            if mixed and not is_block(child):
+                if name and not is_lifted_note(child):
+                    run.append(provision_text(child))
+                run.append(child.tail or "")
                 continue
-            name = _localname(child)
-            if name == "p":
+            if mixed:
+                if text := "".join(run).strip():
+                    slots.append(text)
+                run = [child.tail or ""]
+            if name in {"", "authorialNote", "conclusions"}:
+                continue
+            cell = name in {"td", "th"}
+            if name == "p" or (cell and not any(is_block(c) for c in child)):
                 if _p_has_text(child):
                     slots.append(child)
-            elif name == "blockContainer":
-                slots.extend(p for p in _descendant_ps(child) if plain_text_paragraph(p))
-        return slots
-    return []
+            else:
+                visit(child, cell or (mixed and name != "table"))
+        if mixed and (text := "".join(run).strip()):
+            slots.append(text)
+
+    for section in root.iter(f"{{{AKN_NS}}}conclusions"):
+        if not any(_localname(a) in {"authorialNote", "p"} for a in section.iterancestors()):
+            visit(section)
+    return slots
+
+
+def conclusions_p_slots(root: etree._Element) -> list[etree._Element]:
+    """Patch only plain text. Keep inline references and lifted notes intact."""
+    return [
+        el
+        for el in closing_paragraphs(root)
+        if not isinstance(el, str) and plain_text_paragraph(el, allow_lifted_notes=True)
+    ]
 
 
 def _patch_preface(root: etree._Element, preface_lines: list[str]) -> None:
@@ -366,11 +398,24 @@ def _patch_preamble(root: etree._Element, preamble_lines: list[str]) -> None:
             _set_p_text(p, line)
 
 
+def protected_closing_slot(p: etree._Element) -> bool:
+    """Protect every table cell and monetary prose. Leave ordinary dates localisable."""
+    return any(_localname(a) in {"td", "th"} for a in (p, *p.iterancestors())) or has_closing_money(
+        provision_text(p)
+    )
+
+
 def _patch_conclusions(root: etree._Element, conclusions_lines: list[str]) -> None:
     """Replace conclusions `<p>` slots with the translated lines. Same strict
     contract as `_patch_preface`."""
     if conclusions_lines:
         for p, line in zip(conclusions_p_slots(root), conclusions_lines, strict=True):
+            if protected_closing_slot(p):
+                source = provision_text(p)
+                if source.strip() == line:
+                    # An exact fallback must not turn an invisible separator into a minus.
+                    continue
+                verify_closing_numbers(source, normalise_target_text(line))
             _set_p_text(p, line)
 
 

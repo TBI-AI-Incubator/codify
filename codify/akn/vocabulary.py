@@ -193,7 +193,8 @@ def provision_text(el: etree._Element) -> str:
     """
     parts: list[str] = [el.text or ""]
     for child in el:
-        if not is_lifted_note(child):
+        # Comments and processing instructions have a tail but no visible body.
+        if isinstance(child.tag, str) and not is_lifted_note(child):
             parts.append(provision_text(child))
         parts.append(child.tail or "")
     return "".join(parts)
