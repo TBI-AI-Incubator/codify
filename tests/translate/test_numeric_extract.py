@@ -545,3 +545,115 @@ def test_a_plural_label_does_not_match_through_its_singular() -> None:
         target_language="English",
     )
     assert decoded == "Articles (9), (20) repealed."
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("1997-2002", "1997-2002"),
+        ("٢٠٠٩–٢٠٠٤", "2009–2004"),
+        ("07/481/03", "07/481/03"),
+        ("৭/১২৩/০৫/ক", "7/123/05/ক"),
+        ("๐๓ / ๙๙๙ / ๒", "03 / 999 / 2"),
+        ("2024/1/7", "2024/1/7"),
+    ],
+)
+def test_compound_number_is_one_lossless_token(source: str, expected: str) -> None:
+    manifest = extract_tokens(source)
+    assert len(manifest.tokens) == 1
+    assert decode_sentinels(encode_sentinels(source, manifest), manifest) == (expected, [])
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Law No. 9/563/02",
+        "200-450 Dollars",
+        "Decree No. 67 of 2020-2023",
+        "المادة 77 لسنة ٢٠٠٤-٢٠٠٧",
+        "1/2/333/44444",
+        "Order No. 80 of 20251",
+    ],
+)
+def test_no_digit_is_claimed_twice_or_left_exposed(text: str) -> None:
+    manifest = extract_tokens(text)
+    for i, ch in enumerate(text):
+        if ch.isdecimal():
+            assert sum(tok.start <= i < tok.end for tok in manifest.tokens) == 1
+    encoded = encode_sentinels(text, manifest)
+    for tok in manifest.tokens:
+        assert encoded.count(manifest.sentinel_for(tok)) == 1
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_adjacent_references_keep_short_numbers_separate(reverse: bool) -> None:
+    manifest = extract_tokens("المادة (7)فقرة (2)")
+    markers = [manifest.sentinel_for(tok) for tok in manifest.tokens]
+    if reverse:
+        markers.reverse()
+    translated, lost = decode_sentinels("See " + "".join(markers), manifest)
+    assert not lost
+    assert translated.split() == (["See", "2", "7"] if reverse else ["See", "7", "2"])
+
+
+def test_plural_range_does_not_license_an_invented_singular_noun() -> None:
+    manifest = extract_tokens("المواد (9–20)")
+    (token,) = manifest.tokens
+    marker = manifest.sentinel_for(token)
+    assert decode_sentinels(f"Articles (Article {marker})", manifest, target_language="eng") == (
+        "Articles (9–20)",
+        [],
+    )
+
+
+@pytest.mark.parametrize("label", ["Clause", "clause", "article", "PARAGRAPH", "section"])
+def test_existing_label_survives_compound_reference(label: str) -> None:
+    source = f"See {label} 1/2 of the agreement."
+    manifest = extract_tokens(source)
+    encoded = encode_sentinels(source, manifest)
+    assert decode_sentinels(encoded, manifest, target_language="eng") == (source, [])
+
+
+@pytest.mark.parametrize("word", ["intersection", "particle", "subclause"])
+def test_word_suffix_is_not_a_citation_label(word: str) -> None:
+    manifest = extract_tokens(f"The {word} is 77 metres away.")
+    (token,) = manifest.tokens
+    marker = manifest.sentinel_for(token)
+    assert decode_sentinels(f"Article {marker}", manifest, target_language="eng") == ("77", [])
+
+
+@pytest.mark.parametrize(
+    "source", ["Art. 1/2", "Artículo 1/2", "المادة (1–2)", "סעיף (1–2)", "§ 1/2"]
+)
+def test_compound_reference_keeps_the_translated_source_label(source: str) -> None:
+    manifest = extract_tokens(source)
+    (token,) = manifest.tokens
+    marker = manifest.sentinel_for(token)
+    assert decode_sentinels(f"Article {marker}", manifest, target_language="eng") == (
+        f"Article {token.expected_target_surface}",
+        [],
+    )
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_plural_governs_the_full_range_list_in_target_order(reverse: bool) -> None:
+    manifest = extract_tokens("المواد (9–20)، (27–30)، (40–48)")
+    tokens = manifest.tokens[::-1] if reverse else manifest.tokens
+    a, b, c = [manifest.sentinel_for(t) for t in tokens]
+    decoded, missing = decode_sentinels(
+        f"Articles (Article {a}), (Article {b}) and (Article {c})",
+        manifest,
+        target_language="eng",
+    )
+    assert not missing
+    x, y, z = [t.surface for t in tokens]
+    assert decoded == f"Articles ({x}), ({y}) and ({z})"
+
+
+def test_a_previous_list_does_not_strip_an_independent_reference() -> None:
+    manifest = extract_tokens("Art. 1/2")
+    marker = manifest.sentinel_for(manifest.tokens[0])
+    decoded, _ = decode_sentinels(
+        f"Articles 2 and 3 refer to Article {marker}", manifest, target_language="eng"
+    )
+    assert decoded == "Articles 2 and 3 refer to Article 1/2"

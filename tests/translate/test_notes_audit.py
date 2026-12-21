@@ -118,3 +118,16 @@ class TestTargetLanguageMismatch:
             "short body", notes, target_language="English", source_language="eng"
         )
         assert not any(f["code"] == "notes_language_mismatch" for f in findings)
+
+
+def test_equivalent_target_languages_do_not_downgrade_notes() -> None:
+    for stated, requested in [("English", "eng"), ("en", "English"), ("fr", "fra"), ("ar", "ara")]:
+        findings, severity = run_checks("x", _empty_notes(stated), target_language=requested)
+        assert not findings and severity is None
+
+
+def test_wrong_or_unknown_languages_still_downgrade_notes() -> None:
+    for value in ["not a language", "fr", "Arabic"]:
+        findings, severity = run_checks("x", _empty_notes(value), target_language="English")
+        assert severity == "downgrade"
+        assert findings[0]["code"] == "notes_language_mismatch"
