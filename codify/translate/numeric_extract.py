@@ -199,20 +199,40 @@ _DENOMINATION = (
 )
 _ABBREVIATION = r"""(?:ש["״׳']?ח|د\.\s?أ\.?|ش\.\s?ج\.?)"""
 _CURRENCY = rf"(?:\p{{Sc}}|(?<![A-Za-z])(?i:{_DENOMINATION})(?![A-Za-z])|{_CODE}|{_ABBREVIATION})"
-_SCALE = r"(?:[اأ]لف|آلاف|مليون|ملايين|مليار|مليارات|(?i:thousand|million|billion)s?)"
-_SUFFIX = rf"\s*(?:{_SCALE}\s+)?{_CURRENCY}"
-_PREFIX = rf"{_CURRENCY}\s*"
+# Preserve the multiplier, but let the model translate the word itself.
+_MULTIPLIERS = {
+    100: r"hundreds?|مئة|مائة|مئات|מאה|מאות",
+    1000: r"thousands?|[اأ]لف|آلاف|אלף|אלפים",
+    10**6: r"millions?|مليون|ملايين|מיליון|מיליונים",
+    10**9: r"billions?|مليار|مليارات|מיליארד|מיליארדים",
+    10**12: r"trillions?|تريليون|تريليونات|טריליון|טריליונים",
+}
+_SCALE = rf"(?i:{'|'.join(_MULTIPLIERS.values())})(?!\p{{L}})"
+# Legal prose frequently encloses the amount, the number or the scale in
+# brackets. The brackets themselves need no interpretation as a negative.
+_RIGHT = r"\s*(?:[\]）)]\s*)?"
+_SUFFIX = rf"{_RIGHT}(?:{_SCALE}{_RIGHT})?{_CURRENCY}"
+_PREFIX = rf"{_CURRENCY}\s*(?:[(（\[]\s*)?"
 # Between two values a dash separates the ends of a range. Elsewhere
 # keep the unary sign with its operand, even across a non-breaking space.
-_SIGN = r"(?:(?<!\d\h*)[+−-]\h*)?"
+_UNARY = r"(?<!\d\h*)[+−-]\h*"
+# Stable currency symbols and codes can travel inside a signed marker.
+# Currency words must stay visible for translation.
+_SIGN = rf"(?:{_UNARY}(?:(?:\p{{Sc}}|{_CODE})\h*)?)?"
 _JOINER = r"[\h\u200b'’]"
 _GROUPED = rf"\d{{1,3}}(?:{_JOINER}\d{{3}})++(?!\d)(?:[.,٫]\d+)?"
-_SINGLE = r"(?:\d+(?:[.,٬٫]\d+)*|[.,٫]\d+)"
+_DECIMAL = r"(?:\d+(?:[.,٬٫]\d+)*|[.,٫]\d+)"
+_SLASH = r"\h*[/⁄∕]\h*"
+_SINGLE = rf"{_DECIMAL}(?:{_SLASH}{_DECIMAL})*"
 _CLOSING_MONEY = regex.compile(rf"{_PREFIX}{_SIGN}{_SINGLE}|(?<!\d){_SINGLE}{_SUFFIX}")
 _CLOSING_VALUE = regex.compile(
-    rf"(?<={_PREFIX}){_SIGN}{_GROUPED}|{_SIGN}{_GROUPED}(?={_SUFFIX})|{_SIGN}{_SINGLE}"
+    rf"(?<={_PREFIX}){_SIGN}{_GROUPED}|{_UNARY}(?:\p{{Sc}}|{_CODE})\h*{_GROUPED}"
+    rf"|{_SIGN}{_GROUPED}(?={_SUFFIX})|{_SIGN}{_SINGLE}"
 )
-_VALUE_PART = regex.compile(rf"{_SIGN}{_SINGLE}")
+# Inspect every numeric part independently of currency vocabulary. This
+# also checks a sign before a translated denomination and a trailing scale.
+_VALUE_PART = regex.compile(rf"(?:(?P<sign>{_UNARY})(?:{_PREFIX})?)?(?P<number>{_SINGLE})")
+_FOLLOWING_SCALE = regex.compile(rf"{_RIGHT}(?P<scale>{_SCALE})")
 
 
 def has_closing_money(text: str) -> bool:
@@ -222,6 +242,14 @@ def has_closing_money(text: str) -> bool:
 def _closing_value(text: str) -> str:
     folded = normalise_digits(text).replace("٬", ",").replace("٫", ".").replace("−", "-")
     return regex.sub(r"^([+-])\h+", r"\1", folded).replace("\u200b", "\u2009")
+
+
+def _multiplier(line: str, offset: int) -> int:
+    match = _FOLLOWING_SCALE.match(line, offset)
+    if not match:
+        return 1
+    word = match["scale"]
+    return next(n for n, pattern in _MULTIPLIERS.items() if regex.fullmatch(pattern, word, regex.I))
 
 
 def closing_manifest(text: str, start_id: int) -> NumericManifest:
@@ -243,21 +271,22 @@ def closing_manifest(text: str, start_id: int) -> NumericManifest:
 def verify_closing_numbers(source: str, target: str) -> None:
     """Reject substitutions, reordering, extra digits and leftover markers."""
 
-    def signature(line: str) -> tuple[list[str], list[int]]:
+    def signature(line: str) -> tuple[list[tuple[str, int]], list[int]]:
         # Keep numeric parts and their grouping boundaries independent of the
         # translated currency name. A new boundary can also merge two amounts.
-        values: list[str] = []
+        values: list[tuple[str, int]] = []
         joins: list[int] = []
         end: int | None = None
         for part in _VALUE_PART.finditer(line):
-            number = _closing_value(part[0])
+            sign = (part["sign"] or "").strip().replace("−", "-")
+            number = sign + regex.sub(_SLASH, "/", _closing_value(part["number"]))
             if (
                 end is not None
                 and regex.fullmatch(_JOINER, line[end : part.start()])
                 and regex.fullmatch(r"\d{3}(?:[.,]\d+)?", number)
             ):
                 joins.append(len(values))
-            values.append(number)
+            values.append((number, _multiplier(line, part.end())))
             end = part.end()
         return values, joins
 

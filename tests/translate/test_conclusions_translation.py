@@ -640,3 +640,48 @@ def test_scale_abbreviations_and_line_breaks_share_one_currency_context() -> Non
         assert has_closing_money(line)
         assert len(closing_manifest(line, 0).tokens) == 1
     assert len(closing_manifest("1\n250 dollars", 0).tokens) == 2
+
+
+def test_fraction_sign_parentheses_and_scale_in_closing_prose() -> None:
+    import pytest
+
+    from codify.translate.numeric_extract import (
+        closing_manifest,
+        decode_sentinels,
+        encode_sentinels,
+        has_closing_money,
+        verify_closing_numbers,
+    )
+    from codify.translate.translate import _closing_inputs
+
+    for source, marker, good, bad in [
+        ("١/٢ دولار", "1/2", "1 / 2 dollars", "1 to 2 dollars"),
+        ("١ ⁄ ٢ دولار", "1 ⁄ 2", "1/2 dollars", "1 and 2 dollars"),
+        ("يدفع (١٠٠) دولار", "100", "Pay (100) dollars", "Pay (20) dollars"),
+        ("الرصيد: -$١٠٠", "-$100", "Balance: $-100", "Balance: $100"),
+        ("− USD ١ ٢٥٠", "-USD 1 250", "-1 250 USD", "USD 1 250"),
+        ("١٠٠ ألف دولار", "100", "100 thousand dollars", "100 dollars"),
+        ("(١٠٠ مليون) دينار", "100", "(100 million) dinars", "(100 billion) dinars"),
+        ("$١٠٠ مليار", "100", "$100 billion", "$100"),
+        ("١ ٢٥٠ دولار", "1 250", "1 250 dollars", "1 250 thousand dollars"),
+    ]:
+        assert has_closing_money(source)
+        line = _AKN.replace("نادر بن سالم", source)
+        assert _closing_inputs(line)[1] == {2}
+        manifest = closing_manifest(source, 0)
+        assert [t.expected_target_surface for t in manifest.tokens] == [marker]
+        decoded, missing = decode_sentinels(encode_sentinels(source, manifest), manifest)
+        assert not missing
+        verify_closing_numbers(source, decoded)
+        verify_closing_numbers(source, good)
+        with pytest.raises(ValueError, match="closing"):
+            verify_closing_numbers(source, bad)
+        with pytest.raises(ValueError, match="closing"):
+            apply_translation_to_akn(
+                line,
+                [],
+                [],
+                target_language="English",
+                conclusions_lines=[*TestPatch._LINES[:2], bad, "Minister"],
+            )
+    assert not has_closing_money("صدر في (١٢/٤/٢٠٠٤)")
