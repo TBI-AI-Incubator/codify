@@ -109,3 +109,33 @@ def test_hijai_marker_keeps_source_punctuation_and_normalises_presentation_forms
         "aa",
         "bb",
     ]
+
+
+def test_parenthesised_abjad_markers_keep_their_punctuation() -> None:
+    root = _tree_with_nums("(أ)", "ب)", "( ج )", "هـ:", "و–")
+    _canonicalise_num_text(root, "English")
+    assert _num_texts(root) == ["(a)", "b)", "( c )", "e:", "f–"]
+
+
+def test_unknown_compound_labels_are_never_truncated() -> None:
+    for target in ("English", "Hebrew"):
+        root = _tree_with_nums("د-١٢", "أ.ب", "(أ، ب)", "a-42", "b.3")
+        _canonicalise_num_text(root, target)
+        assert _num_texts(root) == ["د-12", "أ.ب", "(أ، ب)", "a-42", "b.3"]
+
+
+def test_hebrew_target_keeps_enclosure_on_source_and_legacy_latin_markers() -> None:
+    root = _tree_with_nums("(أ)", "ج)", "(b)", "d)")
+    _canonicalise_num_text(root, "heb")
+    assert _num_texts(root) == ["(א)", "ג)", "(ב)", "ד)"]
+
+
+def test_do_not_create_a_duplicate_sibling_label() -> None:
+    root = etree.Element(f"{{{AKN_NS}}}body")
+    for labels in (["(أ)", "(ب)", "b"], ["(أ)", "( أ )", "(ج)"]):
+        article = etree.SubElement(root, f"{{{AKN_NS}}}article")
+        for label in labels:
+            point = etree.SubElement(article, f"{{{AKN_NS}}}point")
+            etree.SubElement(point, f"{{{AKN_NS}}}num").text = label
+    _canonicalise_num_text(root, "eng")
+    assert _num_texts(root) == ["(a)", "(ب)", "b", "(أ)", "( أ )", "(c)"]
