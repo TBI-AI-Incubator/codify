@@ -612,3 +612,11 @@ def test_existing_label_survives_compound_reference(label: str) -> None:
     manifest = extract_tokens(source)
     encoded = encode_sentinels(source, manifest)
     assert decode_sentinels(encoded, manifest, target_language="eng") == (source, [])
+
+
+@pytest.mark.parametrize("word", ["intersection", "particle", "subclause"])
+def test_word_suffix_is_not_a_citation_label(word: str) -> None:
+    manifest = extract_tokens(f"The {word} is 77 metres away.")
+    (token,) = manifest.tokens
+    marker = manifest.sentinel_for(token)
+    assert decode_sentinels(f"Article {marker}", manifest, target_language="eng") == ("77", [])

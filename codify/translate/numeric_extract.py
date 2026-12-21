@@ -90,7 +90,7 @@ _DIGIT_CHARS = r"0-9" + NON_ASCII_DIGIT_CLASS
 # so claiming it into the first member ("Articles 9 and 20") swallows a noun
 # belonging to all of them; left in prose the model translates it once.
 _LABEL_WORDS = (
-    r"Article|Section|Paragraph|Chapter"
+    r"(?<!\w)(?:Article|Section|Paragraph|Chapter)"
     r"|مادة|المادة|فصل|الفصل|بند|البند|فقرة|الفقرة"
     r"|סעיף|הסעיף|פסקה|הפסקה"
 )
@@ -241,7 +241,7 @@ _LABEL_REACH = 48
 # ("Article" inside "Articles", "סעיף" inside its plural). A plural governs the
 # whole list, so its members do not each earn a noun.
 # Clause licenses a noun without being rewritten as an article reference.
-_ANY_LABEL = re.compile(rf"(?:{_LABEL_WORDS}|Clause)(?![^\W\d_])", re.IGNORECASE)
+_ANY_LABEL = re.compile(rf"(?:{_LABEL_WORDS}|(?<!\w)Clause)(?![^\W\d_])", re.IGNORECASE)
 
 
 def _near_a_label(source_text: str, start: int) -> bool:
