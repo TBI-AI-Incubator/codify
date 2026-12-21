@@ -26,6 +26,7 @@ from pydantic import (
 )
 
 from codify.data_paths import data_dir
+from codify.translation_profiles import TranslationProfile
 
 # Atlas models live in a sibling module. The three container models are used by
 # JurisdictionConfig's annotations; the rest are re-exports so
@@ -1875,6 +1876,18 @@ class LegalEra(BaseModel):
 
 class JurisdictionConfig(BaseModel):
     model_config = _LOOSE
+
+    translation_profiles: list[TranslationProfile] = Field(
+        default_factory=list,
+        description="Guidance and glossary for each source and target language pair.",
+    )
+
+    @field_validator("translation_profiles")
+    @classmethod
+    def unique_profiles(cls, profiles: list[TranslationProfile]) -> list[TranslationProfile]:
+        if len({(p.source_language, p.target_language) for p in profiles}) != len(profiles):
+            raise ValueError("duplicate translation language pair")
+        return profiles
 
     code: str = Field(description=("The jurisdiction code, such as `xa`."))
     name: str = Field(description=("The jurisdiction's name."))

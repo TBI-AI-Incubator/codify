@@ -34,8 +34,10 @@ from codify.translate.notes import (
     PinnedTerm,
     apply_pinned_terms,
     build_translation_notes,
+    guidance_prompt,
+    matching_terms,
     notes_to_prompt,
-    select_pinned_terms,
+    translation_context,
 )
 from codify.translate.notes_audit import run_checks as run_notes_checks
 from codify.translate.repair import MAX_REPAIR_ITERATIONS, repair_provision
@@ -50,6 +52,7 @@ from codify.translate.write import (
     preamble_p_slots,
     preface_p_slots,
 )
+from codify.translation_profiles import TranslationProfile, select_profile
 
 logger = structlog.get_logger()
 
@@ -66,6 +69,7 @@ class TranslationResult:
     notes: dict[str, Any]
     audit: dict[str, Any]
     flags: list[dict[str, str]] = field(default_factory=list)
+    title_context: str = ""
 
 
 _TITLE_SYSTEM = (
@@ -248,12 +252,14 @@ def source_prose(akn_xml: str) -> str:
     return "".join(out)
 
 
-async def translate_title(title: str, *, target_language: str, llm: LLMClient) -> str:
+async def translate_title(
+    title: str, *, target_language: str, llm: LLMClient, context: str = ""
+) -> str:
     title = (title or "").strip()
     if not title:
         return ""
     prompt = f"Target language: {target_language}\n\nTitle to translate:\n{title}"
-    out = _strip_code_fences((await llm.chat(prompt, system=_TITLE_SYSTEM)).strip())
+    out = _strip_code_fences((await llm.chat(context + prompt, system=_TITLE_SYSTEM)).strip())
     return out.strip().strip('"') or title
 
 
@@ -293,6 +299,7 @@ async def _retry_backfilled_lines(
     system_prompt: str,
     target_language: str,
     llm: LLMClient,
+    context: str = "",
 ) -> tuple[list[str], int]:
     """Second pass over under-returned slots, retrying each up to `_MAX_SLOT_RETRIES`
     and falling back to the verbatim source line when every attempt fails. A retry
@@ -318,7 +325,7 @@ async def _retry_backfilled_lines(
             )
             try:
                 raw = await llm.chat(
-                    f"Target language: {target_language}\n\n"
+                    context + f"Target language: {target_language}\n\n"
                     f"Translate this single {location} line into {target_language}.{firm}\n"
                     f"{source_lines[i]}",
                     system=system_prompt,
@@ -429,6 +436,7 @@ async def _translate_flat_lines(
     system_prompt: str,
     target_language: str,
     llm: LLMClient,
+    context: str = "",
 ) -> tuple[list[str], list[dict[str, str]]]:
     """Translate a flat block of prose, one line per source slot, `location` naming the
     region in flag codes. Each slot is addressed by a `[[n]]` key the response must
@@ -470,7 +478,7 @@ async def _translate_flat_lines(
         batches += 1
         try:
             raw = await llm.chat(
-                _slot_prompt(batch, location=location, target_language=target_language),
+                context + _slot_prompt(batch, location=location, target_language=target_language),
                 system=system_prompt,
             )
         except Exception as exc:
@@ -554,6 +562,7 @@ async def _translate_flat_lines(
             system_prompt=system_prompt,
             target_language=target_language,
             llm=llm,
+            context=context,
         )
     if unmatched:
         flags.append(
@@ -658,7 +667,7 @@ def _echo_repeated_lines(source_lines: list[str], lines: list[str]) -> int:
 
 
 async def _translate_preface(
-    source_lines: list[str], *, target_language: str, llm: LLMClient
+    source_lines: list[str], *, target_language: str, llm: LLMClient, context: str = ""
 ) -> tuple[list[str], list[dict[str, str]]]:
     return await _translate_flat_lines(
         source_lines,
@@ -666,11 +675,12 @@ async def _translate_preface(
         system_prompt=_PREFACE_SYSTEM,
         target_language=target_language,
         llm=llm,
+        context=context,
     )
 
 
 async def _translate_conclusions(
-    source_lines: list[str], *, target_language: str, llm: LLMClient
+    source_lines: list[str], *, target_language: str, llm: LLMClient, context: str = ""
 ) -> tuple[list[str], list[dict[str, str]]]:
     return await _translate_flat_lines(
         source_lines,
@@ -678,11 +688,12 @@ async def _translate_conclusions(
         system_prompt=_CONCLUSIONS_SYSTEM,
         target_language=target_language,
         llm=llm,
+        context=context,
     )
 
 
 async def _translate_preamble(
-    source_lines: list[str], *, target_language: str, llm: LLMClient
+    source_lines: list[str], *, target_language: str, llm: LLMClient, context: str = ""
 ) -> tuple[list[str], list[dict[str, str]]]:
     return await _translate_flat_lines(
         source_lines,
@@ -690,6 +701,7 @@ async def _translate_preamble(
         system_prompt=_PREAMBLE_SYSTEM,
         target_language=target_language,
         llm=llm,
+        context=context,
     )
 
 
@@ -711,6 +723,8 @@ async def translate_document(
     judge_model: str | None = None,
     expression_date: str | None = None,
     pinned_terms: Sequence[PinnedTerm] | None = None,
+    translation_profiles: Sequence[TranslationProfile] = (),
+    source_title: str | None = None,
 ) -> TranslationResult:
     """Translate an AKN document into `target_language`, unit by unit, keeping its structure
     and eIds. Returns the translated AKN with notes, an audit record and flags for anything
@@ -764,11 +778,28 @@ async def translate_document(
         target=target_language,
     )
 
+    profile = select_profile(translation_profiles, source_language, target_language)
+    # Both parsing the source and scanning it per term can be expensive.
+    chosen = (
+        await asyncio.to_thread(
+            lambda: matching_terms(source_prose(source_akn_xml), profile, pinned_terms)
+        )
+        if pinned_terms or (profile and profile.glossary)
+        else []
+    )
+    context = translation_context(profile, chosen)
+    # Title translation can run in a later step. Freeze its own matching terms
+    # now so that a retry cannot pick up a different glossary.
+    title_context = ""
+    if source_title and (profile or pinned_terms):
+        title_terms = await asyncio.to_thread(matching_terms, source_title, profile, pinned_terms)
+        title_context = translation_context(profile, title_terms)
     notes_outcome = await build_translation_notes(
         source_bluebell,
         target_language=target_language,
         llm=llm,
         on_partial=on_notes_partial,
+        context=context,
     )
     notes = notes_outcome.notes
     notes_status = notes_outcome.status
@@ -800,33 +831,33 @@ async def translate_document(
     # Attach the notes_status to the dict handed to the caller so the run
     # stream carries the degradation on the same event that already ships
     # the terminology sheet; no separate protocol slot needed.
-    # A linear scan per term: off the event loop for a large list.
-    chosen = (
-        await asyncio.to_thread(select_pinned_terms, source_prose(source_akn_xml), pinned_terms)
-        if pinned_terms
-        else []
-    )
     notes = apply_pinned_terms(notes, chosen)
+    if profile:
+        notes["translation_profile"] = {
+            "source_language": profile.source_language,
+            "target_language": profile.target_language,
+            "sha256": profile.digest(),
+        }
     notes["notes_status"] = notes_status
     if on_notes is not None:
         on_notes(notes)
-    notes_block = notes_to_prompt(notes)
+    notes_block = guidance_prompt(profile) + notes_to_prompt(notes)
 
     source_preface_lines = _extract_preface_lines(source_akn_xml)
     preface_lines, preface_flags = await _translate_preface(
-        source_preface_lines, target_language=target_language, llm=llm
+        source_preface_lines, target_language=target_language, llm=llm, context=context
     )
     flags.extend(preface_flags)
 
     source_preamble_lines = _extract_preamble_lines(source_akn_xml)
     preamble_lines, preamble_flags = await _translate_preamble(
-        source_preamble_lines, target_language=target_language, llm=llm
+        source_preamble_lines, target_language=target_language, llm=llm, context=context
     )
     flags.extend(preamble_flags)
 
     source_conclusions_lines = _extract_conclusions_lines(source_akn_xml)
     conclusions_lines, conclusions_flags = await _translate_conclusions(
-        source_conclusions_lines, target_language=target_language, llm=llm
+        source_conclusions_lines, target_language=target_language, llm=llm, context=context
     )
     flags.extend(conclusions_flags)
 
@@ -954,6 +985,7 @@ async def translate_document(
                     prior_heading=block.heading,
                     target_language=target_language,
                     llm=llm,
+                    context=context,
                     missing_sentinels=outstanding.get(eid, []),
                     stray_sentinels=outstanding_strays.get(eid, []),
                     extra_issues=extra_issues,
@@ -1225,6 +1257,7 @@ async def translate_document(
                 llm=judge_client,
                 missing_sentinels=[],
                 stray_sentinels=[],
+                context=context,
                 extra_issues=judge_repair_issues,
             )
             block.lines = attempt.outcome_lines
@@ -1253,7 +1286,9 @@ async def translate_document(
             }
         )
 
-    return TranslationResult(akn_xml=akn_xml, notes=notes, audit=audit, flags=flags)
+    return TranslationResult(
+        akn_xml=akn_xml, notes=notes, audit=audit, flags=flags, title_context=title_context
+    )
 
 
 __all__ = ["TranslationResult", "translate_document", "translate_title"]
