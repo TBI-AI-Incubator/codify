@@ -149,3 +149,14 @@ def test_collision_guard_covers_list_aliases_and_mixed_siblings() -> None:
             etree.SubElement(item, f"{{{AKN_NS}}}num").text = value
         _canonicalise_num_text(root, "eng")
         assert _num_texts(root) == ["(أ)", "a"]
+
+
+def test_separate_wrapper_does_not_change_hijai_numbering() -> None:
+    for wrapper in ("blockList", "blockContainer", "hcontainer"):
+        root = etree.Element(f"{{{AKN_NS}}}article")
+        for value in ("(أ)", "(ب)", "(ت)"):
+            item = etree.SubElement(root, f"{{{AKN_NS}}}point")
+            etree.SubElement(item, f"{{{AKN_NS}}}num").text = value
+        etree.SubElement(root, f"{{{AKN_NS}}}{wrapper}")
+        _canonicalise_num_text(root, "eng")
+        assert _num_texts(root) == ["(a)", "(b)", "(c)"]

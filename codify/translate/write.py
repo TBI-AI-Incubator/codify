@@ -579,7 +579,11 @@ _HIJAI = "ابتثجحخدذرزسشصضطظعغفقكلمنهوي"
 _ALEF_FORMS = str.maketrans("أإآ", "ااا")
 # Match the punctuation retained by point ingestion, including "( أ )" and "أ)".
 _LETTER_MARKER = re.compile(r"\(\s*(?P<enclosed>\w)\s*\)|(?P<bare>\w)[).‐-―:-]?")
-_LIST_ITEM_TAGS = {
+# A neighbouring wrapper can carry a conflicting number without being a list item.
+_HIJAI_ITEM_TAGS = {
+    f"{{{AKN_NS}}}{name}" for name in ("point", "item", "paragraph", "subparagraph")
+}
+_COLLISION_TAGS = {
     f"{{{AKN_NS}}}{name}"
     for name, kind in TAG_TO_KIND.items()
     if kind in {"point", "paragraph", "subparagraph"}
@@ -596,7 +600,7 @@ def _latinise_hijai_lists(root: etree._Element) -> None:
     for parent in root.iter():
         if len(parent) < 3:
             continue
-        items = [item for item in parent if item.tag in _LIST_ITEM_TAGS]
+        items = [item for item in parent if item.tag in _HIJAI_ITEM_TAGS]
         if not 3 <= len(items) <= len(_HIJAI) or any(item.tag != items[0].tag for item in items):
             continue
         labels: list[tuple[etree._Element, str]] = []
@@ -670,7 +674,7 @@ def _canonicalise_num_text(root: etree._Element, target_language: str | None) ->
             replacement = _LATIN_ABJAD_TO_HEBREW.get(letter)
         if replacement is not None:
             item = el.getparent()
-            if ")" in stripped and item is not None and item.tag in _LIST_ITEM_TAGS:
+            if ")" in stripped and item is not None and item.tag in _COLLISION_TAGS:
                 parent = item.getparent()
                 if parent is not None:
                     wrapped[parent].append((el, el.text))
@@ -683,7 +687,7 @@ def _canonicalise_num_text(root: etree._Element, target_language: str | None) ->
         counts = Counter(
             label(child.findtext(f"{{{AKN_NS}}}num") or "")
             for child in group
-            if child.tag in _LIST_ITEM_TAGS
+            if child.tag in _COLLISION_TAGS
         )
         for num, original in changes:
             if counts[label(num.text or "")] > 1:
