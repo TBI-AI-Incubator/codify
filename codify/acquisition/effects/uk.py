@@ -283,8 +283,35 @@ def _atom_effect(node: etree._Element) -> FeedEffect:
                 if key == "Created" or key.endswith(("Date", "Modified"))
             },
             "InForce": [dict(entry.attrib) for entry in timings],
+            **{
+                kind: refs
+                for kind in ("CommencementAuthority", "Savings")
+                if (refs := _authority_references(node, kind))
+            },
         },
     )
+
+
+def _authority_references(node: etree._Element, kind: str) -> list[dict[str, str]]:
+    """Keep each section or range as one record in publisher order.
+
+    Attributes keep their names and labels use #text. Index nested sections
+    from zero (Section[0].Ref, etc.) since a lone child can mark either end.
+    """
+    references: list[dict[str, str]] = []
+    for ref in node.findall(f".//ukm:{kind}/*", _NS):
+        if ref.tag not in (f"{{{_NS['ukm']}}}Section", f"{{{_NS['ukm']}}}SectionRange"):
+            continue
+        record = dict(ref.attrib)
+        if label := (ref.text or "").strip():
+            record["#text"] = label
+        for index, section in enumerate(ref.findall("ukm:Section", _NS)):
+            prefix = f"Section[{index}]."
+            record.update({prefix + key: value for key, value in section.attrib.items()})
+            if label := (section.text or "").strip():
+                record[prefix + "#text"] = label
+        references.append(record)
+    return references
 
 
 class UkEffectsAdapter:
