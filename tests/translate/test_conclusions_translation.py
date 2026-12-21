@@ -563,3 +563,31 @@ def test_untranslated_amount_with_invisible_grouping_keeps_exact_xml_text() -> N
         source, [], [], target_language="English", conclusions_lines=[amount, *TestPatch._LINES]
     )
     assert f"<td>{amount}</td>" in target
+
+
+def test_currency_words_and_codes_do_not_claim_ordinary_date_labels() -> None:
+    from codify.translate.numeric_extract import has_closing_money
+
+    for line in ("DATED THE 27 APR 2023", "Gaza May 2023", "ON 01 DEC 2026", "ART 15"):
+        assert not has_closing_money(line)
+    for line in (
+        "10 shillings",
+        "25 SHILLINGS",
+        "20 USD",
+        "GBP 5",
+        "٥ جنيه",
+        "1 250 United States dollars",
+    ):
+        assert has_closing_money(line)
+
+
+def test_grouped_values_are_verified_against_source_boundaries() -> None:
+    import pytest
+
+    from codify.translate.numeric_extract import verify_closing_numbers
+
+    for target in ("1 250 United States dollars", "1\u00a0250 USD", "1 250 units of currency"):
+        verify_closing_numbers("١ ٢٥٠ دولار", target)
+    for target in ("1 dollar and 250 dollars", "1 250.5 dollars", "1 25 dollars", "1 250 250"):
+        with pytest.raises(ValueError, match="closing"):
+            verify_closing_numbers("١ ٢٥٠ دولار", target)

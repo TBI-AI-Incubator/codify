@@ -180,9 +180,24 @@ def _pick_delimiters(source_text: str) -> tuple[str, str]:
 # Currency words, symbols and three-letter codes immediately beside a
 # number. Keep whitespace grouping only with currency context: "1 250"
 # alone may just be two independent values in a schedule.
-_MONTH = r"JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC"
-_CODE = rf"(?<![A-Za-z])(?!(?:{_MONTH})(?![A-Za-z]))[A-Z]{{3}}(?![A-Za-z])"
-_CLOSING_CURRENCY = rf"(?:\p{{Sc}}|(?i:{_CURRENCY_WORDS})|{_CODE})"
+# Explicit codes and historical denominations. A generic three-letter
+# pattern treated "THE 27" in an attestation date as a monetary amount.
+_CLOSING_CODES = """
+AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND BOB BRL BSD BTN BWP
+BYN BZD CAD CDF CHF CLP CNY COP CRC CUP CVE CZK DJF DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP
+GEL GHS GIP GMD GNF GTQ GYD HKD HNL HTG HUF IDR ILS INR IQD IRR ISK JMD JOD JPY KES KGS KHR
+KMF KPW KRW KWD KYD KZT LAK LBP LKR LRD LSL LYD MAD MDL MGA MKD MMK MNT MOP MRU MUR MVR MWK
+MXN MYR MZN NAD NGN NIO NOK NPR NZD OMR PAB PEN PGK PHP PKR PLN PYG QAR RON RSD RUB RWF SAR
+SBD SCR SDG SEK SGD SHP SLE SLL SOS SRD SSP STN SYP SZL THB TJS TMT TND TOP TRY TTD TWD TZS
+UAH UGX USD UYU UZS VES VND VUV WST XAF XCD XCG XOF XPF YER ZAR ZMW ZWG NIS DEM FRF ITL ESP
+""".split()
+_CODE = rf"(?<![A-Za-z])(?:{'|'.join(_CLOSING_CODES)})(?![A-Za-z])"
+_DENOMINATION = (
+    r"(?:United States |New Israeli |Israeli New |U\.S\. )?"
+    rf"(?:{_CURRENCY_WORDS}|shillings?|pence|penn(?:y|ies)|piastres?|fils|mils?|cents?"
+    r"|rupees?|pesos?|yen|yuan|rou?bles?|rands?|riy?als?|شلنات?|شلن|قروش|قرش|فلس|ملّ?يم)"
+)
+_CLOSING_CURRENCY = rf"(?:\p{{Sc}}|(?<![A-Za-z])(?i:{_DENOMINATION})(?![A-Za-z])|{_CODE})"
 _GROUPED = r"\d{1,3}(?:[ \u00a0\u202f\u2009]\d{3})++(?!\d)(?:[.,٫]\d+)?"
 _SINGLE = r"(?:\d+(?:[.,٬٫]\d+)*|[.,٫]\d+)"
 _CLOSING_VALUE = regex.compile(
@@ -222,11 +237,20 @@ def closing_manifest(text: str, start_id: int) -> NumericManifest:
 def verify_closing_numbers(source: str, target: str) -> None:
     """Reject substitutions, reordering, extra digits and leftover markers."""
 
-    def values(line: str) -> list[str]:
-        return [_closing_value(m[0]) for m in _CLOSING_VALUE.finditer(line)]
-
-    if values(source) != values(target) or find_stray_sentinels(target):
-        raise ValueError("numeric mismatch in closing text")
+    # Only the source determines which groups make one amount. A translation
+    # may use a currency name that the source-language detector cannot read.
+    parts = iter(re.finditer(rf"[+−-]?{_SINGLE}", target))
+    for value in _CLOSING_VALUE.finditer(source):
+        end: int | None = None
+        for expected in value[0].split():
+            found = next(parts, None)
+            if found is None or _closing_value(found[0]) != _closing_value(expected):
+                raise ValueError("numeric mismatch in closing text")
+            if end is not None and not regex.fullmatch(r"\h+", target[end : found.start()]):
+                raise ValueError("split amount in closing text")
+            end = found.end()
+    if next(parts, None) is not None or find_stray_sentinels(target):
+        raise ValueError("unexpected number in closing text")
 
 
 # --- Extraction pipeline --------------------------------------------------
