@@ -31,6 +31,26 @@ from codify.translate.translate_bodies import TranslatedBlock
 
 logger = structlog.get_logger()
 
+# Length ratios can catch truncated replies and appended commentary. Short
+# fragments vary too much across languages for the same test to be useful.
+_SLOT_LEN_MAX_RATIO = 4.0
+_SLOT_LEN_MIN_RATIO = 0.25
+_SLOT_LEN_FLOOR = 80
+
+
+def _length_implausible(source: str, target: str) -> bool:
+    """True when a translated slot's length is too far from its source's to be
+    a translation of it. Short slots are exempt via the floor, where ratios are
+    meaningless."""
+    src_len, tgt_len = len(source.strip()), len(target.strip())
+    if max(src_len, tgt_len) <= _SLOT_LEN_FLOOR:
+        return False
+    if not src_len:
+        return False
+    ratio = tgt_len / src_len
+    return ratio > _SLOT_LEN_MAX_RATIO or ratio < _SLOT_LEN_MIN_RATIO
+
+
 # Sanitiser regexes for LLM text, applied to paragraph and heading writes.
 # Paired Markdown emphasis is removed; single markers are preserved.
 _MD_BOLD = re.compile(r"\*\*(.+?)\*\*")
