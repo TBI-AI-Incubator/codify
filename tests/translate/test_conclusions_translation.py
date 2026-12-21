@@ -194,3 +194,38 @@ def test_closing_fallback_survives_writer_cleanup() -> None:
     assert "وزير-الصحة" in target
     assert conclusions_source_retained(source, target, "eng") == 1
     assert conclusions_source_retained(source, target, "fra") == 0
+
+
+def test_direct_reference_survives_and_comments_are_never_prose() -> None:
+    attached = """<attachments><attachment><act name="act"><conclusions>
+      <p>Signed under <ref href="#art_1">section 1</ref></p>
+      <p>Signed<!-- editor --> at<?draft internal?> home</p>
+    </conclusions></act></attachment></attachments>"""
+    source = _AKN.replace("</act>", attached + "</act>")
+    lines = _extract_conclusions_lines(source)
+    assert lines == [*_extract_conclusions_lines(_AKN), "Signed at home"]
+    result = apply_translation_to_akn(
+        source, [], [], target_language="English", conclusions_lines=lines
+    )
+    assert 'href="#art_1"' in result
+    assert "Signed at home" in result
+
+
+def test_direct_cells_are_slots_and_presentation_forms_are_checked() -> None:
+    from codify.translate.audit import conclusions_source_retained
+
+    source = _AKN.replace(
+        "<conclusions>",
+        "<conclusions><table><tr><th>المكان</th><td>ﷲ</td><td><p>٣</p></td></tr></table>",
+    )
+    assert _extract_conclusions_lines(source)[:3] == ["المكان", "ﷲ", "٣"]
+    target = apply_translation_to_akn(
+        source,
+        [],
+        [],
+        target_language="English",
+        conclusions_lines=["Place", "ﷲ", "٣", *TestPatch._LINES],
+    )
+    assert "<th>Place</th>" in target
+    assert conclusions_source_retained(source, target, "eng") == 1
+    assert conclusions_source_retained(source, target.replace("ﷲ", "الله"), "eng") == 0

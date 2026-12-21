@@ -328,28 +328,29 @@ def preamble_p_slots(root: etree._Element) -> list[etree._Element]:
     return []
 
 
-def conclusions_p_slots(root: etree._Element) -> list[etree._Element]:
-    """Collect closing lines in document order, including attached instruments.
+def closing_paragraphs(root: etree._Element) -> list[etree._Element]:
+    """Closing prose in the main act and attachments, in document order.
 
-    Keep lifted footnotes on their owner and never translate the note as a
-    signature. The writer would flatten other inline markup in table cells.
+    A table cell may contain plain text instead of a paragraph. Never count
+    both a container and its contents or include the body of a lifted note.
     """
     slots: list[etree._Element] = []
     for section in root.iter(f"{{{AKN_NS}}}conclusions"):
-        for child in section:
-            if not isinstance(child.tag, str):
+        for el in section.iter(f"{{{AKN_NS}}}p", f"{{{AKN_NS}}}td", f"{{{AKN_NS}}}th"):
+            if any(is_lifted_note(a) for a in el.iterancestors()):
                 continue
-            name = _localname(child)
-            if name == "p" and _p_has_text(child):
-                slots.append(child)
-            elif name in {"blockContainer", "table"}:
-                slots.extend(
-                    p
-                    for p in _descendant_ps(child)
-                    if not any(is_lifted_note(a) for a in p.iterancestors())
-                    and plain_text_paragraph(p, allow_lifted_notes=True)
-                )
+            if _localname(el) != "p" and not plain_text_paragraph(el, allow_lifted_notes=True):
+                continue
+            if _p_has_text(el):
+                slots.append(el)
     return slots
+
+
+def conclusions_p_slots(root: etree._Element) -> list[etree._Element]:
+    """Patch only plain text. Keep inline references and lifted notes intact."""
+    return [
+        el for el in closing_paragraphs(root) if plain_text_paragraph(el, allow_lifted_notes=True)
+    ]
 
 
 def _patch_preface(root: etree._Element, preface_lines: list[str]) -> None:
