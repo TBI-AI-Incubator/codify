@@ -131,12 +131,12 @@ _STATUTE_WORDS_EN = r"Law|Act|Decree(?:-|\s+)?Law|Regulation|Decree|Order"
 # Keep the closing-paren spacing constrained so the year suffix remains matchable.
 _STATUTE_REF_EN = re.compile(
     rf"(?:{_STATUTE_WORDS_EN})\s+No\.?{_paren_or_bare(_NUM)}"
-    rf"(?:\s+(?:of|for)\s+(\d{{4}}))?",
+    rf"(?:\s+(?:of|for)\s+(\d{{4}})(?!\d))?",
     re.UNICODE | re.IGNORECASE,
 )
 _STATUTE_REF_AR = re.compile(
     rf"{_LABEL_PROCLITICS}(?:قانون|قرار\s+بقانون|النظام|نظام|القانون|القرار)\s+رقم"
-    rf"{_paren_or_bare(_NUM)}(?:\s+لسنة\s+(\d{{4}}))?",
+    rf"{_paren_or_bare(_NUM)}(?:\s+لسنة\s+(\d{{4}})(?!\d))?",
     re.UNICODE,
 )
 
@@ -153,12 +153,9 @@ _MONEY = re.compile(
     re.UNICODE,
 )
 
-# Dates: DD/MM/YYYY, DD-MM-YYYY, DD/MM, YYYY.
-_DATE = re.compile(
-    rf"[{_DIGIT_CHARS}]{{1,4}}\s*[/-]\s*[{_DIGIT_CHARS}]{{1,2}}"
-    rf"(?:\s*[/-]\s*[{_DIGIT_CHARS}]{{1,4}})?",
-    re.UNICODE,
-)
+# Dates, ranges and compound identifiers share the same lossless rendering.
+# A calendar-shaped prefix of a longer reference used to split its middle number.
+_COMPOUND = re.compile(rf"(?<![{_DIGIT_CHARS}]){_NUM}(?:[^\S\r\n]*[/–—-][^\S\r\n]*{_NUM})+")
 
 # Bare digit sequences: last-pass sweep after the labelled forms have
 # consumed their runs.
@@ -187,7 +184,7 @@ _LABELLED_PATTERNS: tuple[tuple[re.Pattern[str], TokenKind], ...] = (
     (_STATUTE_REF_AR, "statute_ref"),
     (_STATUTE_REF_EN, "statute_ref"),
     (_MONEY, "money"),
-    (_DATE, "date"),
+    (_COMPOUND, "date"),
 )
 
 
@@ -203,13 +200,16 @@ def extract_tokens(source_text: str, *, start_id: int = 0) -> NumericManifest:
     # first; each match records its span so subsequent patterns and the
     # bare-digit sweep skip already-claimed characters.
     candidates: list[tuple[int, int, str, TokenKind]] = []
-    consumed: list[tuple[int, int]] = []
+    consumed = bytearray(len(source_text))
 
     def _claim(start: int, end: int, surface: str, kind: TokenKind) -> None:
-        if any(s <= start and e >= end for s, e in consumed):
+        # A partial overlap also breaks the reverse-order replacement offsets.
+        # Keep the earlier (more specific) token and let the bare sweep cover
+        # any remaining whole numbers.
+        if any(consumed[start:end]):
             return
         candidates.append((start, end, surface, kind))
-        consumed.append((start, end))
+        consumed[start:end] = b"\x01" * (end - start)
 
     for pat, kind in _LABELLED_PATTERNS:
         for m in pat.finditer(source_text):
@@ -381,23 +381,20 @@ def decode_sentinels(
         if pos < 0:
             missing.append(tok.sentinel_id)
             continue
-        # A thin space when the preceding character is an already-decoded
-        # digit, so two adjacent decoded surfaces do not fuse.
         replacement = citation_surface(tok, target_language)
-        # Only pad when the preceding digit is contiguous with the sentinel:
-        # a digit on the prior word once produced a bogus space, "1 1.".
-        lookback = out[max(0, pos - 3) : pos]
-        _digit_word_before = (
-            pos > 0 and out[pos - 1].isdigit() and not any(c.isspace() for c in lookback)
-        )
-        if _digit_word_before and replacement[:1].isdigit():
-            replacement = " " + replacement
         head = out[:pos]
         if tok.kind in ("article_para_ref", "para_of_article_ref", "article_ref"):
             head = strip_duplicated_citation_noun(head, replacement, target_language)
         elif tok.kind == "digits" and not tok.near_a_label:
             head = strip_invented_citation_noun(head, target_language)
-        out = head + replacement + out[pos + len(sentinel) :]
+        # The model can reorder markers. Either neighbour may already have
+        # decoded to a digit, even if the previous number is only one digit.
+        tail = out[pos + len(sentinel) :]
+        if head[-1:].isdigit() and replacement[:1].isdigit():
+            replacement = "\u2009" + replacement
+        if tail[:1].isdigit() and replacement[-1:].isdigit():
+            replacement += "\u2009"
+        out = head + replacement + tail
     return out, missing
 
 

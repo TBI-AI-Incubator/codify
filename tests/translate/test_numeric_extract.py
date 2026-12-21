@@ -545,3 +545,52 @@ def test_a_plural_label_does_not_match_through_its_singular() -> None:
         target_language="English",
     )
     assert decoded == "Articles (9), (20) repealed."
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("1997-2002", "1997-2002"),
+        ("٢٠٠٩–٢٠٠٤", "2009–2004"),
+        ("07/481/03", "07/481/03"),
+        ("৭/১২৩/০৫/ক", "7/123/05/ক"),
+        ("๐๓ / ๙๙๙ / ๒", "03 / 999 / 2"),
+        ("2024/1/7", "2024/1/7"),
+    ],
+)
+def test_compound_number_is_one_lossless_token(source: str, expected: str) -> None:
+    manifest = extract_tokens(source)
+    assert len(manifest.tokens) == 1
+    assert decode_sentinels(encode_sentinels(source, manifest), manifest) == (expected, [])
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Law No. 9/563/02",
+        "200-450 Dollars",
+        "Decree No. 67 of 2020-2023",
+        "المادة 77 لسنة ٢٠٠٤-٢٠٠٧",
+        "1/2/333/44444",
+        "Order No. 80 of 20251",
+    ],
+)
+def test_no_digit_is_claimed_twice_or_left_exposed(text: str) -> None:
+    manifest = extract_tokens(text)
+    for i, ch in enumerate(text):
+        if ch.isdecimal():
+            assert sum(tok.start <= i < tok.end for tok in manifest.tokens) == 1
+    encoded = encode_sentinels(text, manifest)
+    for tok in manifest.tokens:
+        assert encoded.count(manifest.sentinel_for(tok)) == 1
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_adjacent_references_keep_short_numbers_separate(reverse: bool) -> None:
+    manifest = extract_tokens("المادة (7)فقرة (2)")
+    markers = [manifest.sentinel_for(tok) for tok in manifest.tokens]
+    if reverse:
+        markers.reverse()
+    translated, lost = decode_sentinels("See " + "".join(markers), manifest)
+    assert not lost
+    assert translated.split() == (["See", "2", "7"] if reverse else ["See", "7", "2"])

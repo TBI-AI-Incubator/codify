@@ -9,6 +9,8 @@ from __future__ import annotations
 import re
 from typing import Any, Literal
 
+from codify.lang import to_iso639_3
+
 _HeuristicSeverity = Literal["downgrade", "warn"]
 
 
@@ -31,8 +33,12 @@ _TERMS_OF_ART_FLOOR_CHARS = 5_000
 
 
 def _norm_lang(lang: str) -> str:
-    """Normalise a language name/code for equality: lowercase + strip."""
-    return (lang or "").strip().lower()
+    """Compare known aliases by ISO code and unknown names literally."""
+    label = lang.strip().lower()
+    try:
+        return to_iso639_3(label)
+    except ValueError:
+        return label
 
 
 def _has_definitions_clause(bluebell: str, source_language: str | None) -> bool:
