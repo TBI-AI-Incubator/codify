@@ -86,6 +86,42 @@ Matching ignores case, Unicode width and, for Arabic, diacritics. In Thai, Lao, 
 
 </details>
 
+### Set defaults for a jurisdiction
+
+Add `translation_profiles` at the top level of the jurisdiction’s `config.json`.
+Each entry covers one language direction. You can supply guidance, a glossary or both.
+
+```json
+{
+  "translation_profiles": [
+    {
+      "source_language": "eng",
+      "target_language": "fra",
+      "guidance": "Keep the official names of courts in the original language.",
+      "glossary": [
+        {"source": "official text", "target": "texte officiel"}
+      ]
+    }
+  ]
+}
+```
+
+Pass `translation_profiles=load_config("xa").translation_profiles` to
+`translate_document` along with the actual source and target languages.
+Import `load_config` from `codify.jurisdictions`. With an unknown source or
+no matching pair, the translator skips the defaults. A profile for English
+to French never applies in reverse. Language aliases resolve to the same pair.
+
+Only terms found in the source enter the notes. An explicit `pinned_terms`
+entry wins over a configured term, and both take precedence over a model suggestion.
+Choose phrases that can take one translation throughout the act. Put advice
+about ambiguous words in the guidance. Check the result against the source.
+
+The notes record the selected pair and the SHA-256 digest of the validated profile.
+For a separate title call, supply `source_title` to `translate_document` and pass
+`context=result.title_context` to `translate_title` for that title. This keeps
+the same guidance and selects glossary entries from the title itself.
+
 ### Translate
 
 This step calls a model, so no output is shown. It returns a `TranslationResult`: `akn_xml`, `notes` (the glossary), `audit` (the measurements) and `flags` (each `{"location", "issue", "code"}`).

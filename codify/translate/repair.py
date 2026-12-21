@@ -133,6 +133,7 @@ async def repair_provision(
     missing_sentinels: list[str],
     stray_sentinels: list[str],
     extra_issues: list[RepairIssue] | None = None,
+    context: str = "",
 ) -> RepairAttempt:
     """Run one repair pass on a provision. Returns the corrected translation plus a
     diagnosis of any remaining audit failures. ``extra_issues`` lets the judge phase
@@ -146,7 +147,9 @@ async def repair_provision(
         unit, manifest, prior_lines, prior_heading, target_language, issues
     )
     try:
-        response = await llm.chat_schema(prompt, RepairedBlock, system=REPAIR_SYSTEM_PROMPT)
+        response = await llm.chat_schema(
+            context + prompt, RepairedBlock, system=REPAIR_SYSTEM_PROMPT
+        )
     except Exception as exc:
         logger.warning(
             "translate_repair_failed",

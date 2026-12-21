@@ -851,6 +851,8 @@ async def translate_document(
     judge_model: str | None = None,
     expression_date: str | None = None,
     pinned_terms: Sequence[PinnedTerm] | None = None,
+    translation_profiles: Sequence[TranslationProfile] = (),
+    source_title: str | None = None,
 ) -> TranslationResult
 ```
 

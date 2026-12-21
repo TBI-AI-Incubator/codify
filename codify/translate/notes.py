@@ -16,6 +16,8 @@ import structlog
 from pydantic import BaseModel
 
 from codify.core.llm import LLMClient
+from codify.translation_profiles import TranslationProfile
+from codify.translation_profiles import normalise_term as _norm
 
 # Callback for streamed partial notes, receives lists of terms found so far.
 NotesPartial = Callable[[dict[str, Any]], None]
@@ -91,7 +93,12 @@ _TERM_KEYS = ("defined_terms", "terms_of_art", "named_entities")
 
 
 async def build_translation_notes(
-    bluebell: str, *, target_language: str, llm: LLMClient, on_partial: NotesPartial | None = None
+    bluebell: str,
+    *,
+    target_language: str,
+    llm: LLMClient,
+    on_partial: NotesPartial | None = None,
+    context: str = "",
 ) -> NotesOutcome:
     """Produce the notes for an act, slabbing large documents and merging the per-slab
     term lists; `on_partial` receives them as they stream. Returns the merged
@@ -100,13 +107,19 @@ async def build_translation_notes(
     """
     if len(bluebell) <= NOTES_MAX_CHARS:
         return await _notes_call(
-            bluebell, target_language=target_language, llm=llm, on_partial=on_partial
+            bluebell,
+            target_language=target_language,
+            llm=llm,
+            on_partial=on_partial,
+            context=context,
         )
 
     slabs = [bluebell[i : i + NOTES_MAX_CHARS] for i in range(0, len(bluebell), NOTES_MAX_CHARS)]
     logger.info("translation_notes_slabbed", slabs=len(slabs), chars=len(bluebell))
     outcomes = [
-        await _notes_call(s, target_language=target_language, llm=llm, on_partial=on_partial)
+        await _notes_call(
+            s, target_language=target_language, llm=llm, on_partial=on_partial, context=context
+        )
         for s in slabs
     ]
     merged_notes = _merge_notes([o.notes for o in outcomes], target_language=target_language)
@@ -124,7 +137,12 @@ def _partial_terms(partial: object) -> dict[str, Any]:
 
 
 async def _notes_call(
-    bluebell: str, *, target_language: str, llm: LLMClient, on_partial: NotesPartial | None = None
+    bluebell: str,
+    *,
+    target_language: str,
+    llm: LLMClient,
+    on_partial: NotesPartial | None = None,
+    context: str = "",
 ) -> NotesOutcome:
     """Build notes for one act or slab. `complete` filters blank entries individually, so
     one malformed entry never evicts a populated slab and `entries_dropped` counts them;
@@ -132,7 +150,10 @@ async def _notes_call(
     when no validated shape returned. `ValueError` is what `chat_schema` re-raises on
     `ValidationError`, so catching it is deliberate.
     """
-    prompt = f"Target language: {target_language}\n\nThe act, in Bluebell format:\n\n{bluebell}"
+    prompt = (
+        context
+        + f"Target language: {target_language}\n\nThe act, in Bluebell format:\n\n{bluebell}"
+    )
     forward = (lambda p: on_partial(_partial_terms(p))) if on_partial else None
     try:
         parsed = await llm.chat_schema_stream(
@@ -238,13 +259,6 @@ class PinnedTerm:
 
 # Scripts written without spaces between words: matched as substrings.
 _UNSPACED = ("THAI", "LAO", "KHMER", "MYANMAR", "CJK", "HIRAGANA", "KATAKANA", "TIBETAN")
-
-
-def _norm(text: str) -> str:
-    """NFKC, case-folded, Arabic diacritics and tatweel removed, whitespace collapsed."""
-    folded = unicodedata.normalize("NFKC", text).casefold().replace("i\u0307", "i")
-    kept = (c for c in folded if not (0x64B <= ord(c) <= 0x65F or ord(c) in (0x670, 0x640)))
-    return " ".join("".join(kept).split())
 
 
 def _wordy(ch: str) -> bool:
@@ -355,3 +369,33 @@ __all__ = [
     "notes_to_prompt",
     "select_pinned_terms",
 ]
+
+
+def matching_terms(
+    text: str, profile: TranslationProfile | None, imported: Sequence[PinnedTerm] | None
+) -> list[PinnedTerm]:
+    """Explicit imports win over defaults, even for alternate spellings."""
+    terms = list(imported or ())
+    if profile:
+        terms.extend(
+            PinnedTerm(t.source, t.target, t.note, "jurisdiction") for t in profile.glossary
+        )
+    chosen: dict[str, PinnedTerm] = {}
+    for term in select_pinned_terms(text, terms):
+        chosen.setdefault(_norm(term.source), term)
+    return list(chosen.values())
+
+
+def guidance_prompt(profile: TranslationProfile | None) -> str:
+    if profile and profile.guidance:
+        return f"Jurisdiction guidance for this translation:\n{profile.guidance}\n\n"
+    return ""
+
+
+def translation_context(profile: TranslationProfile | None, terms: Sequence[PinnedTerm]) -> str:
+    """Context for calls that do not receive the full act's translation notes."""
+    prompt = guidance_prompt(profile)
+    if terms:
+        prompt += "Use these translations for the corresponding source terms:\n"
+        prompt += "".join(f"- {t.source} → {t.target} [{t.note}]\n" for t in terms) + "\n"
+    return prompt
