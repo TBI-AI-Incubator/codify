@@ -221,27 +221,53 @@ def _target(effect: etree._Element, side: str) -> ProvisionTarget:
     label = str(effect.get(side, "")).strip()
     node = effect.find(f"ukm:{side}", _NS)
     refs: list[str | tuple[str, str]] = []
+    attributes: list[dict[str, str]] = []
+    incomplete = False
     if node is not None:
         for child in node:
             if child.tag == f"{{{_NS['ukm']}}}SectionRange":
-                refs.append((child.attrib["Start"], child.attrib["End"]))
+                start = child.get("Start", "").strip()
+                end = child.get("End", "").strip()
+                refs.append((start, end))
+                incomplete |= not start or not end
             elif child.tag == f"{{{_NS['ukm']}}}Section":
-                refs.append(child.attrib["Ref"])
+                ref = child.get("Ref", "").strip()
+                refs.append(ref)
+                incomplete |= not ref
+            else:
+                continue
+            # A range can also carry a missing marker on a nested endpoint.
+            attributes.extend(dict(part.attrib) for part in child.iter("*"))
 
     if not refs:
         whole = label.casefold() in {"act", "order", "regulations", "rules", "measure"}
         return ProvisionTarget("whole_work" if whole else "unspecified", label, ())
+    # A missing child must never leave its parent as the exact target.
+    if incomplete:
+        return ProvisionTarget("unspecified", label, tuple(refs), tuple(attributes))
+    missing = any(
+        _truthy(value)
+        for attrs in attributes
+        for name, value in attrs.items()
+        if name in {"Missing", "MissingStart", "MissingEnd", "StartMissing", "EndMissing"}
+    )
+    markers = tuple(attributes) if missing else ()
     for parent, child_ref in zip(refs, refs[1:], strict=False):
         start = child_ref if isinstance(child_ref, str) else child_ref[0]
         if not isinstance(parent, str) or not start.startswith(parent + "-"):
-            return ProvisionTarget("list", label, tuple(refs))
-    return ProvisionTarget("single" if isinstance(refs[-1], str) else "range", label, tuple(refs))
+            return ProvisionTarget("list", label, tuple(refs), markers)
+    if isinstance(refs[-1], tuple):
+        return ProvisionTarget("range", label, tuple(refs), markers)
+    return ProvisionTarget("unspecified" if missing else "single", label, tuple(refs), markers)
 
 
 def _locator(target: ProvisionTarget) -> str:
     if target.eid:
         return f"#{target.eid}"
-    return f"{target.kind}: {target.label}" if target.label else ""
+    if target.label:
+        return f"{target.kind}: {target.label}"
+    # An incomplete reference differs from an absent provision on the amending side.
+    return target.kind if target.reference_attributes else ""
 
 
 def _atom_effect(node: etree._Element) -> FeedEffect:
