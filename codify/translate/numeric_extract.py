@@ -385,7 +385,7 @@ def decode_sentinels(
         head = out[:pos]
         if tok.kind in ("article_para_ref", "para_of_article_ref", "article_ref"):
             head = strip_duplicated_citation_noun(head, replacement, target_language)
-        elif tok.kind == "digits" and not tok.near_a_label:
+        elif tok.kind in ("digits", "date") and not tok.near_a_label:
             head = strip_invented_citation_noun(head, target_language)
         # The model can reorder markers. Either neighbour may already have
         # decoded to a digit, even if the previous number is only one digit.

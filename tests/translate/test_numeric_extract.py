@@ -594,3 +594,12 @@ def test_adjacent_references_keep_short_numbers_separate(reverse: bool) -> None:
     translated, lost = decode_sentinels("See " + "".join(markers), manifest)
     assert not lost
     assert translated.split() == (["See", "2", "7"] if reverse else ["See", "7", "2"])
+
+
+def test_plural_range_does_not_license_an_invented_singular_noun() -> None:
+    manifest = extract_tokens("المواد (9–20)")
+    (token,) = manifest.tokens
+    marker = manifest.sentinel_for(token)
+    assert decode_sentinels(
+        f"Articles (Article {marker})", manifest, target_language="eng"
+    ) == ("Articles (9–20)", [])
