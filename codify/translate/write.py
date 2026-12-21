@@ -578,7 +578,11 @@ def _hebrew_ordinal(text: str) -> str | None:
 _HIJAI = "ابتثجحخدذرزسشصضطظعغفقكلمنهوي"
 _ALEF_FORMS = str.maketrans("أإآ", "ااا")
 # Match the punctuation retained by point ingestion, including "( أ )" and "أ)".
-_LETTER_MARKER = re.compile(r"\(\s*(?P<enclosed>\w)\s*\)|(?P<bare>\w)[).‐-―:-]?")
+_MARKER_FORMAT = r"\(\s*(?P<enclosed>%s)\s*\)|(?P<bare>%s)[).‐-―:-]?"
+_LETTER_MARKER = re.compile(_MARKER_FORMAT % (r"\w", r"\w"))
+# The last two Hijai positions render as aa and bb. Only ignore punctuation
+# that can surround a marker, so e.g. A-A and AA remain distinct.
+_LABEL_MARKER = re.compile(_MARKER_FORMAT % (r"\w+", r"\w+"))
 # A neighbouring wrapper can carry a conflicting number without being a list item.
 _COLLISION_TAGS = {
     f"{{{AKN_NS}}}{name}"
@@ -689,7 +693,9 @@ def _canonicalise_num_text(root: etree._Element, target_language: str | None) ->
             el.text = stripped[:start] + replacement + stripped[end:]
 
     def label(text: str) -> str:
-        return "".join(c for c in text if c.isalnum()).casefold()
+        marker = text.translate(JOINER_STRIP_TABLE).strip().casefold()
+        match = _LABEL_MARKER.fullmatch(marker)
+        return (match["enclosed"] or match["bare"]) if match else marker
 
     for group, batches in changes.items():
         counts = Counter(

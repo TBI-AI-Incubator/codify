@@ -193,3 +193,16 @@ def test_marker_guard_includes_punctuation_and_bare_letters() -> None:
             etree.SubElement(item, f"{{{AKN_NS}}}num").text = text
         _canonicalise_num_text(root, "eng")
         assert _num_texts(root) == [value, "(a)"]
+
+
+def test_hijai_collision_comparison_preserves_internal_punctuation() -> None:
+    for other_label, collision in [("A-A", False), ("( aa )", True), ("A*", False)]:
+        root = etree.Element(f"{{{AKN_NS}}}article")
+        letters = "ابتثجحخدذرزسشصضطظعغفقكلمنهو"
+        for value in letters:
+            item = etree.SubElement(root, f"{{{AKN_NS}}}point")
+            etree.SubElement(item, f"{{{AKN_NS}}}num").text = f"({value})"
+        wrapper = etree.SubElement(root, f"{{{AKN_NS}}}blockList")
+        etree.SubElement(wrapper, f"{{{AKN_NS}}}num").text = other_label
+        _canonicalise_num_text(root, "eng")
+        assert _num_texts(root)[-2:] == ["(و)" if collision else "(aa)", other_label]
