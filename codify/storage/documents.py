@@ -408,7 +408,7 @@ def _push_inline(el: etree._Element, out: list[InlineNode]) -> None:
         # Its own node, or the reader would read the footnote as a clause of
         # the sentence it hangs off. An inline note has no placement and falls
         # through to the flatten below, keeping it inside its sentence.
-        children = [n for child in el for n in _walk_inline(child)]
+        children = [n for child in el if isinstance(child.tag, str) for n in _walk_inline(child)]
         out.append(
             InlineNote(children=children, inferred=el.get("refersTo") == "#inferred-binding")
         )
@@ -443,6 +443,8 @@ def _span_int(value: str | None) -> int:
 
 def _inline_cell(cell: etree._Element) -> bool:
     """A bare cell holds inline content in place of paragraph children."""
+    if cell.find(".//{*}table") is not None:
+        return False
     if any(
         isinstance(child.tag, str)
         and not is_lifted_note(child)
@@ -473,16 +475,12 @@ def _walk_table(el: etree._Element) -> DocumentTable:
             cname = _local_name(cell)
             if cname not in ("th", "td"):
                 continue
-            content: list[InlineNode] = _walk_inline(cell) if _inline_cell(cell) else []
-            cell_anchor_eid: str | None = None
-            for p in cell:
-                if _local_name(p) != "p":
-                    continue
-                if cell_anchor_eid is None:
-                    cell_anchor_eid = p.get("eId")
-                if content:
-                    content.append(InlineText(text="\n\n"))
-                content.extend(_walk_inline(p))
+            # Use the same block walker as conclusions so nested cell values
+            # keep their paragraph breaks even when the XML is minified.
+            content = _walk_inline(cell) if _inline_cell(cell) else _walk_text_block(cell)
+            cell_anchor_eid = next(
+                (p.get("eId") for p in cell if _local_name(p) == "p" and p.get("eId")), None
+            )
             cells.append(
                 DocumentTableCell(
                     content=content,

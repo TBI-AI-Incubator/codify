@@ -264,3 +264,20 @@ def test_translated_cells_reach_conclusions_and_typed_table() -> None:
         "Date\n\nToday",
         "",
     ]
+
+
+def test_nested_amounts_stay_separate_and_note_comments_stay_private() -> None:
+    from codify.storage.documents import InlineNote, InlineText, _walk_table, _walk_text_block
+
+    closing = etree.fromstring(
+        f"""<conclusions xmlns="{NS}"><table eId="outer"><tr>
+        <td><table eId="inner"><tr><td>12</td><td>34</td></tr></table></td>
+        <td>Signed<authorialNote placement="bottom"><!--draft-->
+        <?internal hide?><p>Note</p></authorialNote></td>
+        </tr></table></conclusions>""".encode()
+    )
+    cells = _walk_table(closing[0]).rows[0].cells
+    for nodes in (_walk_text_block(closing), cells[0].content + cells[1].content):
+        assert "12\n\n34" in "".join(n.text for n in nodes if isinstance(n, InlineText))
+        (note,) = [n for n in nodes if isinstance(n, InlineNote)]
+        assert note.children == [InlineText(text="Note")]
