@@ -584,13 +584,11 @@ _LETTER_MARKER = re.compile(_MARKER_FORMAT % (r"\w", r"\w"))
 # that can surround a marker, so e.g. A-A and AA remain distinct.
 _LABEL_MARKER = re.compile(_MARKER_FORMAT % (r"\w+", r"\w+"))
 # A neighbouring wrapper can carry a conflicting number without being a list item.
-_COLLISION_TAGS = {
+_HIJAI_ITEM_TAGS = {
     f"{{{AKN_NS}}}{name}"
     for name, kind in TAG_TO_KIND.items()
     if kind in {"point", "paragraph", "subparagraph"}
-}
-_HIJAI_ITEM_TAGS = _COLLISION_TAGS - {
-    f"{{{AKN_NS}}}{name}" for name in ("blockList", "blockContainer", "hcontainer")
+    and name not in {"blockList", "blockContainer", "hcontainer"}
 }
 
 
@@ -686,7 +684,7 @@ def _canonicalise_num_text(root: etree._Element, target_language: str | None) ->
             replacement = _LATIN_ABJAD_TO_HEBREW.get(letter)
         if replacement is not None:
             item = el.getparent()
-            if item is not None and item.tag in _COLLISION_TAGS:
+            if item is not None:
                 parent = item.getparent()
                 if parent is not None:
                     changes[parent].append([(el, el.text)])
@@ -698,10 +696,12 @@ def _canonicalise_num_text(root: etree._Element, target_language: str | None) ->
         return (match["enclosed"] or match["bare"]) if match else marker
 
     for group, batches in changes.items():
+        # Every numbered sibling participates, including articles and sections.
+        # Multiple num elements in one container are not sibling provisions.
         counts = Counter(
-            label(child.findtext(f"{{{AKN_NS}}}num") or "")
+            key
             for child in group
-            if child.tag in _COLLISION_TAGS
+            for key in {label(n.text or "") for n in child.iterfind("{*}num")}
         )
         for batch in batches:
             if any(counts[label(num.text or "")] > 1 for num, _ in batch):

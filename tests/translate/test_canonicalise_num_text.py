@@ -206,3 +206,13 @@ def test_hijai_collision_comparison_preserves_internal_punctuation() -> None:
         etree.SubElement(wrapper, f"{{{AKN_NS}}}num").text = other_label
         _canonicalise_num_text(root, "eng")
         assert _num_texts(root)[-2:] == ["(و)" if collision else "(aa)", other_label]
+
+
+def test_collision_guard_follows_every_numbered_sibling_without_assuming_list_order() -> None:
+    for tag in ("article", "section", "chapter", "rule", "recital"):
+        root = etree.Element(f"{{{AKN_NS}}}body")
+        for value in ("(أ)", "(ب)", "(ت)", "a"):
+            item = etree.SubElement(root, f"{{{AKN_NS}}}{tag}")
+            etree.SubElement(item, f"{{{AKN_NS}}}num").text = value
+        _canonicalise_num_text(root, "eng")
+        assert _num_texts(root) == ["(أ)", "(b)", "(v)", "a"]
