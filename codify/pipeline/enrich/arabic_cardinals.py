@@ -74,11 +74,13 @@ _SCALES: dict[str, tuple[int, int]] = {
     "الفا": (1_000, 1),
     "الاف": (1_000, 1),
     "الفان": (1_000, 2),
+    "الفي": (1_000, 2),  # Dual in the construct state drops the final nun.
     "الفين": (1_000, 2),
     "مليون": (1_000_000, 1),
     "مليونا": (1_000_000, 1),
     "ملايين": (1_000_000, 1),
     "مليونان": (1_000_000, 2),
+    "مليوني": (1_000_000, 2),
     "مليونين": (1_000_000, 2),
 }
 
@@ -213,9 +215,19 @@ def _words_before(text: str, end: int) -> tuple[str, int | None]:
     if not seen_currency:
         return "", None
     run: list[str] = []
+    # A space after the conjunction can split a single amount. Include
+    # that token only when we find another number on its left.
+    conjunction = ""
     for tok in reversed(head_tokens[:k]):
-        if _token_values([fold_arabic_for_match(tok).lstrip("و")]) is None:
+        folded = fold_arabic_for_match(tok)
+        if folded == "و" and run and not conjunction:
+            conjunction = tok
+            continue
+        if _token_values([folded.lstrip("و")]) is None:
             break
+        if conjunction:
+            run.insert(0, conjunction)
+            conjunction = ""
         run.insert(0, tok)
     phrase = " ".join(run)
     return phrase, parse_cardinal_words(phrase) if phrase else None
@@ -239,10 +251,9 @@ def find_money_word_mismatches(text: str) -> list[MoneyWordMismatch]:
         if value is None:
             continue
         # "(50) ألف دينار" is multiplier notation (numeral × scale), not a
-        # second reading of the amount; a words phrase opening on a bare
-        # scale word never disagrees with its numeral.
-        first_word = fold_arabic_for_match(words).split()[0].lstrip("و") if words.strip() else ""
-        if first_word in _SCALES:
+        # second reading. A dual scale already specifies a quantity.
+        first_word = fold_arabic_for_match(words).split()[0].lstrip("و")
+        if first_word in _SCALES and _SCALES[first_word][1] == 1:
             continue
         if value != numeral:
             out.append(
