@@ -600,9 +600,10 @@ def test_plural_range_does_not_license_an_invented_singular_noun() -> None:
     manifest = extract_tokens("المواد (9–20)")
     (token,) = manifest.tokens
     marker = manifest.sentinel_for(token)
-    assert decode_sentinels(
-        f"Articles (Article {marker})", manifest, target_language="eng"
-    ) == ("Articles (9–20)", [])
+    assert decode_sentinels(f"Articles (Article {marker})", manifest, target_language="eng") == (
+        "Articles (9–20)",
+        [],
+    )
 
 
 @pytest.mark.parametrize("label", ["Clause", "clause", "article", "PARAGRAPH", "section"])
