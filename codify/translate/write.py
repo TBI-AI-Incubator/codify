@@ -324,9 +324,9 @@ def preamble_p_slots(root: etree._Element) -> list[etree._Element]:
 
 def conclusions_p_slots(root: etree._Element) -> list[etree._Element]:
     """Non-empty `<p>` slots under the first `<conclusions>`, document order: direct
-    `<p>`s (place and date) plus `<blockContainer>` descendants (the signatory block).
+    `<p>`s (place and date) and plain paragraphs in signatory blocks and tables.
 
-    `<blockContainer>` children go through `plain_text_paragraph` as the preface's
+    Block and table descendants go through `plain_text_paragraph` as the preface's
     `<longTitle>` does: `_set_p_text` flattens inline markup, so a mixed-content `<p>`
     must never become a patch slot.
     """
@@ -341,7 +341,7 @@ def conclusions_p_slots(root: etree._Element) -> list[etree._Element]:
             if name == "p":
                 if _p_has_text(child):
                     slots.append(child)
-            elif name == "blockContainer":
+            elif name in {"blockContainer", "table"}:
                 slots.extend(p for p in _descendant_ps(child) if plain_text_paragraph(p))
         return slots
     return []

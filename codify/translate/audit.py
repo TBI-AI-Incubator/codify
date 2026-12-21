@@ -542,6 +542,31 @@ def front_matter_slot_defects(source_akn_xml: str, translated_akn_xml: str) -> F
     return FrontMatterDefects(empty, duplicate, furniture)
 
 
+def conclusions_source_retained(
+    source_akn_xml: str, translated_akn_xml: str, target_language: str | None
+) -> int:
+    """Count unchanged source-script paragraphs in closing blocks, including tables.
+
+    Compare the final XML independently of the list sent to the translator.
+    Some signatures have no eId. Count repeated lines only as often as they
+    occur in both documents.
+    """
+    patterns = alien_patterns_for(target_language)
+    if not patterns or "conclusions" not in source_akn_xml:
+        return 0
+
+    def paragraphs(xml: str) -> Counter[str]:
+        root = etree.fromstring(xml.encode())
+        return Counter(
+            text
+            for section in root.iter(f"{{{AKN_NS}}}conclusions")
+            for p in section.iter(f"{{{AKN_NS}}}p")
+            if _has_alien_letters(text := "".join(p.itertext()).strip(), patterns)
+        )
+
+    return (paragraphs(source_akn_xml) & paragraphs(translated_akn_xml)).total()
+
+
 def front_matter_source_retained(
     source_akn_xml: str, translated_akn_xml: str, target_language: str | None = None
 ) -> int:

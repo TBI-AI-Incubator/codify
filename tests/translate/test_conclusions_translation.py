@@ -113,3 +113,46 @@ class TestPatch:
             apply_translation_to_akn(
                 _AKN, [], [], target_language="English", conclusions_lines=["only one"]
             )
+
+
+def test_conclusion_table_slots_round_trip_without_flattening_references() -> None:
+    table = """<table eId="tab"><tr>
+      <th><p eId="name">الاسم</p></th>
+      <td><p eId="office">وزير الصحة</p></td>
+      <td><p><ref href="#art_1">1</ref></p></td>
+      <td><p/></td>
+    </tr></table>"""
+    source = _AKN.replace("<conclusions>", "<conclusions>" + table)
+    lines = ["Name", "Minister of Health", *TestPatch._LINES]
+    assert _extract_conclusions_lines(source)[:2] == ["الاسم", "وزير الصحة"]
+    result = apply_translation_to_akn(
+        source, [], [], target_language="English", conclusions_lines=lines
+    )
+    root = etree.fromstring(result.encode())
+    assert _conclusions_texts(result) == lines
+    assert root.xpath('//*[@eId="office"]/text()') == ["Minister of Health"]
+    assert root.xpath('//*[@href="#art_1"]/text()') == ["1"]
+    assert len(root.findall(".//{*}td")) == 3
+
+
+def test_unchanged_closing_text_produces_a_delivery_finding() -> None:
+    from codify.translate.audit import conclusions_source_retained
+    from codify.translate.delivery import delivery_findings
+
+    source = _AKN.replace(
+        "<conclusions>",
+        "<conclusions><table><tr><td><p>وزير الصحة</p></td><td><p>٢٤</p></td></tr></table>",
+    )
+    target = apply_translation_to_akn(
+        source,
+        [],
+        [],
+        target_language="English",
+        conclusions_lines=["وزير الصحة", "٢٤", *TestPatch._LINES],
+    )
+    retained = conclusions_source_retained(source, target, "English")
+    assert retained == 1
+    assert conclusions_source_retained(source, target, "ara") == 0
+    assert conclusions_source_retained(source, target.replace("وزير الصحة", "Minister"), "eng") == 0
+    findings = delivery_findings({"conclusions_source_retained": retained})
+    assert [(f.category, f.severity) for f in findings] == [("conclusions_retained", "advisory")]

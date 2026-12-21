@@ -22,6 +22,7 @@ _POLICY: dict[str, tuple[Severity, str]] = {
     "structural_loss": ("review", "provision lost or re-nested"),
     "lost_correction": ("review", "an established correction was dropped"),
     "body_untranslated": ("advisory", "paragraph left in the source script"),
+    "conclusions_retained": ("advisory", "closing paragraph still in the source script"),
     "front_matter_retained": ("advisory", "front-matter slot still in the source"),
     "front_matter_empty": ("advisory", "front-matter slot blank where the source has text"),
     "front_matter_duplicate": ("advisory", "front-matter slot repeats a neighbour"),
@@ -50,6 +51,7 @@ _COUNTED_MAPS: dict[str, tuple[str, str]] = {
 }
 # count-only audit keys (no map at all) -> category
 _COUNT_KEYS: dict[str, str] = {
+    "conclusions_source_retained": "conclusions_retained",
     "front_matter_source_retained": "front_matter_retained",
     "front_matter_duplicate_slots": "front_matter_duplicate",
     "untranslated_marker_hits": "untranslated_marker",

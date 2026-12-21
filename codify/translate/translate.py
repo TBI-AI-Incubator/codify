@@ -25,6 +25,7 @@ from codify.translate.anchors import walk_source
 from codify.translate.audit import (
     alien_patterns_for,
     audit_translation,
+    conclusions_source_retained,
     count_doubled_citation_nouns,
     front_matter_slot_defects,
     front_matter_source_retained,
@@ -1105,6 +1106,9 @@ async def translate_document(
             eids=sorted(doubled[1]),
         )
     audit["front_matter_source_retained"] = front_matter_source_retained(
+        source_akn_xml, akn_xml, target_language
+    )
+    audit["conclusions_source_retained"] = conclusions_source_retained(
         source_akn_xml, akn_xml, target_language
     )
     audit["bodies_fallback_to_source"] = body_outcome.bodies_fallback_to_source
