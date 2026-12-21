@@ -19,6 +19,9 @@ class ProvisionTarget:
     kind: Literal["single", "range", "list", "whole_work", "unspecified"]
     label: str
     references: tuple[str | tuple[str, str], ...]
+    #: Published attributes in document order when a reference is incomplete
+    #: or carries a missing marker. Empty slots in references keep their place.
+    reference_attributes: tuple[dict[str, str], ...] = field(default=(), hash=False)
 
     @property
     def eid(self) -> str | None:
