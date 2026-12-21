@@ -17,6 +17,7 @@ from lxml import etree
 
 from codify.akn.bluebell import akn_xml_to_bluebell
 from codify.akn.io import parse_akn
+from codify.akn.vocabulary import provision_text
 from codify.core.llm import LLMClient
 from codify.lang import NON_ASCII_DIGIT_CLASS, normalise_digits
 from codify.observability import ProgressEvent
@@ -131,7 +132,7 @@ def _extract_preface_lines(source_akn_xml: str) -> list[str]:
 
 def _extract_conclusions_lines(source_akn_xml: str) -> list[str]:
     root = etree.fromstring(source_akn_xml.encode("utf-8"))
-    return ["".join(p.itertext()).strip() for p in conclusions_p_slots(root)]
+    return [provision_text(p).strip() for p in conclusions_p_slots(root)]
 
 
 def _extract_preamble_lines(source_akn_xml: str) -> list[str]:

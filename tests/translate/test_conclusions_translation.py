@@ -156,3 +156,41 @@ def test_unchanged_closing_text_produces_a_delivery_finding() -> None:
     assert conclusions_source_retained(source, target.replace("وزير الصحة", "Minister"), "eng") == 0
     findings = delivery_findings({"conclusions_source_retained": retained})
     assert [(f.category, f.severity) for f in findings] == [("conclusions_retained", "advisory")]
+
+
+def test_attached_closing_table_keeps_lifted_note_out_of_translation_and_audit() -> None:
+    from codify.translate.audit import conclusions_source_retained
+
+    attached = """<attachments><attachment><act name="act"><conclusions>
+      <table><tr><td><p>وزير الصحة<authorialNote placement="bottom">
+      <p>هامش</p></authorialNote></p></td></tr></table>
+    </conclusions></act></attachment></attachments>"""
+    source = _AKN.replace("</act>", attached + "</act>")
+    assert _extract_conclusions_lines(source) == [*_extract_conclusions_lines(_AKN), "وزير الصحة"]
+    target = apply_translation_to_akn(
+        source,
+        [],
+        [],
+        target_language="English",
+        conclusions_lines=[*TestPatch._LINES, "Minister of Health"],
+    )
+    assert "Minister of Health" in target and "هامش" in target
+    assert conclusions_source_retained(source, target, "eng") == 0
+    fallback = target.replace("Minister of Health", "وزير الصحة").replace("هامش", "note")
+    assert conclusions_source_retained(source, fallback, "eng") == 1
+
+
+def test_closing_fallback_survives_writer_cleanup() -> None:
+    from codify.translate.audit import conclusions_source_retained
+
+    source = _AKN.replace("نادر بن سالم", "وزير\u00adالصحة")
+    target = apply_translation_to_akn(
+        source,
+        [],
+        [],
+        target_language="English",
+        conclusions_lines=[*TestPatch._LINES[:2], "وزير\u00adالصحة", "Minister"],
+    )
+    assert "وزير-الصحة" in target
+    assert conclusions_source_retained(source, target, "eng") == 1
+    assert conclusions_source_retained(source, target, "fra") == 0

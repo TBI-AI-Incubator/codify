@@ -45,15 +45,21 @@ _INVISIBLE_ANY = re.compile(rf"[{_INVISIBLE_SEPARATORS}]")
 _RESIDUAL_MARKDOWN = re.compile(r"\*\*|__")
 
 
+def normalise_target_text(text: str) -> str:
+    """Apply the same character cleanup on write and when comparing for fallback."""
+    text = _MD_BOLD.sub(r"\1", text)
+    text = _MD_UNDERLINE_BOLD.sub(r"\1", text)
+    text = _INVISIBLE_BETWEEN_WORDS.sub("-", text)
+    text = _INVISIBLE_ANY.sub("", text)
+    return text
+
+
 def _sanitise_target_text(text: str) -> str:
     """Strip Markdown emphasis and repair invisible-character separators
     in LLM-emitted target text. Assumes single-line input, a `<p>` never
     carries a raw newline mid-token, so the non-greedy paired-match does
     not need `re.DOTALL`."""
-    text = _MD_BOLD.sub(r"\1", text)
-    text = _MD_UNDERLINE_BOLD.sub(r"\1", text)
-    text = _INVISIBLE_BETWEEN_WORDS.sub("-", text)
-    text = _INVISIBLE_ANY.sub("", text)
+    text = normalise_target_text(text)
     residual = _RESIDUAL_MARKDOWN.findall(text)
     if residual:
         # Include a short preview to locate the offending provision.
@@ -323,28 +329,27 @@ def preamble_p_slots(root: etree._Element) -> list[etree._Element]:
 
 
 def conclusions_p_slots(root: etree._Element) -> list[etree._Element]:
-    """Non-empty `<p>` slots under the first `<conclusions>`, document order: direct
-    `<p>`s (place and date) and plain paragraphs in signatory blocks and tables.
+    """Collect closing lines in document order, including attached instruments.
 
-    Block and table descendants go through `plain_text_paragraph` as the preface's
-    `<longTitle>` does: `_set_p_text` flattens inline markup, so a mixed-content `<p>`
-    must never become a patch slot.
+    Keep lifted footnotes on their owner and never translate the note as a
+    signature. The writer would flatten other inline markup in table cells.
     """
-    for el in root.iter():
-        if not isinstance(el.tag, str) or _localname(el) != "conclusions":
-            continue
-        slots: list[etree._Element] = []
-        for child in el:
+    slots: list[etree._Element] = []
+    for section in root.iter(f"{{{AKN_NS}}}conclusions"):
+        for child in section:
             if not isinstance(child.tag, str):
                 continue
             name = _localname(child)
-            if name == "p":
-                if _p_has_text(child):
-                    slots.append(child)
+            if name == "p" and _p_has_text(child):
+                slots.append(child)
             elif name in {"blockContainer", "table"}:
-                slots.extend(p for p in _descendant_ps(child) if plain_text_paragraph(p))
-        return slots
-    return []
+                slots.extend(
+                    p
+                    for p in _descendant_ps(child)
+                    if not any(is_lifted_note(a) for a in p.iterancestors())
+                    and plain_text_paragraph(p, allow_lifted_notes=True)
+                )
+    return slots
 
 
 def _patch_preface(root: etree._Element, preface_lines: list[str]) -> None:

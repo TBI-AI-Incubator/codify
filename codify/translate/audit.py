@@ -21,6 +21,7 @@ from codify.pipeline.enrich.validator import check_missing_container_titles
 from codify.translate.anchors import body_paragraphs
 from codify.translate.english_amounts import amount_conflicts
 from codify.translate.translate_bodies import _UNTRANSLATED_MARKER
+from codify.translate.write import normalise_target_text
 
 _logger = structlog.get_logger()
 
@@ -549,7 +550,8 @@ def conclusions_source_retained(
 
     Compare the final XML independently of the list sent to the translator.
     Some signatures have no eId. Count repeated lines only as often as they
-    occur in both documents.
+    occur in both documents. The script check covers Arabic and Hebrew in
+    English output and Arabic in Hebrew output. Other targets are unchecked.
     """
     patterns = alien_patterns_for(target_language)
     if not patterns or "conclusions" not in source_akn_xml:
@@ -561,7 +563,10 @@ def conclusions_source_retained(
             text
             for section in root.iter(f"{{{AKN_NS}}}conclusions")
             for p in section.iter(f"{{{AKN_NS}}}p")
-            if _has_alien_letters(text := "".join(p.itertext()).strip(), patterns)
+            if not any(is_lifted_note(a) for a in p.iterancestors())
+            and _has_alien_letters(
+                text := normalise_target_text(provision_text(p)).strip(), patterns
+            )
         )
 
     return (paragraphs(source_akn_xml) & paragraphs(translated_akn_xml)).total()
