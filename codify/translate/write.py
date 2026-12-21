@@ -336,14 +336,31 @@ def closing_paragraphs(root: etree._Element) -> list[etree._Element]:
     both a container and its contents or include the body of a lifted note.
     """
     slots: list[etree._Element] = []
+
+    def has_blocks(node: etree._Element) -> bool:
+        return any(
+            _localname(child) != "authorialNote"
+            and (_localname(child) in {"p", "table"} or has_blocks(child))
+            for child in node
+            if isinstance(child.tag, str)
+        )
+
+    def visit(parent: etree._Element) -> None:
+        for child in parent:
+            if not isinstance(child.tag, str):
+                continue
+            name = _localname(child)
+            if name in {"authorialNote", "conclusions"}:
+                continue
+            if name == "p" or (name in {"td", "th"} and not has_blocks(child)):
+                if _p_has_text(child):
+                    slots.append(child)
+            else:
+                visit(child)
+
     for section in root.iter(f"{{{AKN_NS}}}conclusions"):
-        for el in section.iter(f"{{{AKN_NS}}}p", f"{{{AKN_NS}}}td", f"{{{AKN_NS}}}th"):
-            if any(is_lifted_note(a) for a in el.iterancestors()):
-                continue
-            if _localname(el) != "p" and not plain_text_paragraph(el, allow_lifted_notes=True):
-                continue
-            if _p_has_text(el):
-                slots.append(el)
+        if not any(_localname(a) in {"authorialNote", "p"} for a in section.iterancestors()):
+            visit(section)
     return slots
 
 

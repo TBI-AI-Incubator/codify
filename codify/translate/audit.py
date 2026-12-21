@@ -562,7 +562,11 @@ def conclusions_source_retained(
         root = etree.fromstring(xml.encode())
         lines = Counter[str]()
         for p in closing_paragraphs(root):
-            text = normalise_target_text(provision_text(p)).strip()
+            # A write can expose another layer of Markdown emphasis.
+            # Each nontrivial pass shortens the string or replaces separators.
+            text = provision_text(p).strip()
+            while (cleaned := normalise_target_text(text).strip()) != text:
+                text = cleaned
             # Fold letter ligatures, but never expand a currency sign into words.
             letters = "".join(c for c in text if c.isalpha())
             if _has_alien_letters(unicodedata.normalize("NFKC", letters), patterns):

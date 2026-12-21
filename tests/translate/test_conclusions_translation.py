@@ -352,3 +352,55 @@ def test_numbered_instrument_closing_table_from_slots_to_delivery_and_reader() -
             for row in rows
             for c in row.cells
         ] == cells
+
+
+def test_mixed_cell_reads_text_tails_nested_table_and_lifted_note_in_order() -> None:
+    from codify.storage.documents import InlineNote, InlineText, _walk_table, _walk_text_block
+
+    closing = etree.fromstring(
+        f'<conclusions xmlns="{NS}"><table eId="amounts"><tr>'
+        "<td>Subtotal<table><tr><td>12</td><td>34</td></tr></table>before tax</td>"
+        '<td><p>Signed</p><authorialNote placement="bottom"><p>Note</p></authorialNote></td>'
+        "</tr></table></conclusions>".encode()
+    )
+    first, second = _walk_table(closing[0]).rows[0].cells
+    assert "".join(n.text for n in first.content if isinstance(n, InlineText)) == (
+        "Subtotal\n\n12\n\n34\n\nbefore tax"
+    )
+    for nodes in (second.content, _walk_text_block(closing)):
+        (note,) = [n for n in nodes if isinstance(n, InlineNote)]
+        assert note.children == [InlineText(text="Note")]
+        plain = "".join(n.text for n in nodes if isinstance(n, InlineText)).strip()
+        assert plain.endswith("Signed") and "Note" not in plain
+    assert _walk_text_block(closing) == [*first.content, InlineText(text="\n\n"), *second.content]
+
+
+def test_repeated_cleanup_does_not_hide_a_retained_title() -> None:
+    from codify.translate.audit import conclusions_source_retained
+
+    source = _AKN.replace("نادر بن سالم", "****وزير الصحة****")
+    target = apply_translation_to_akn(
+        source,
+        [],
+        [],
+        target_language="English",
+        conclusions_lines=[*TestPatch._LINES[:2], "****وزير الصحة****", "Minister"],
+    )
+    assert conclusions_source_retained(source, target, "eng") == 1
+
+
+def test_audit_reads_inline_cells_once_and_does_not_offer_note_paragraphs_as_slots() -> None:
+    from codify.translate.audit import conclusions_source_retained
+
+    for mixed in (
+        "<p>هنا<authorialNote><p>إضافة</p></authorialNote></p>",
+        '<table><tr><td><ref href="#art_1">المادة الأولى</ref></td></tr></table>',
+        "<table><tr><td>هنا<authorialNote><p>إضافة</p></authorialNote></td></tr></table>",
+    ):
+        source = _AKN.replace("<conclusions>", "<conclusions>" + mixed)
+        assert _extract_conclusions_lines(source) == _extract_conclusions_lines(_AKN)
+        target = apply_translation_to_akn(
+            source, [], [], target_language="English", conclusions_lines=TestPatch._LINES
+        )
+        assert mixed in target
+        assert conclusions_source_retained(source, target, "eng") == 1

@@ -408,14 +408,7 @@ def _push_inline(el: etree._Element, out: list[InlineNode]) -> None:
         # Its own node, or the reader would read the footnote as a clause of
         # the sentence it hangs off. An inline note has no placement and falls
         # through to the flatten below, keeping it inside its sentence.
-        children: list[InlineNode] = []
-        for child in el:
-            if not isinstance(child.tag, str):
-                continue
-            if _local_name(child) == "table":
-                children.extend(_walk_text_block(child))
-            else:
-                children.extend(_walk_inline(child))
+        children = _walk_cell(el)
         out.append(
             InlineNote(children=children, inferred=el.get("refersTo") == "#inferred-binding")
         )
@@ -448,19 +441,41 @@ def _span_int(value: str | None) -> int:
         return 1
 
 
-def _inline_cell(cell: etree._Element) -> bool:
-    """A bare cell holds inline content in place of paragraph children."""
+def _walk_cell(cell: etree._Element) -> list[InlineNode]:
+    """Read inline runs around paragraphs and nested tables in source order.
 
-    def contains_block(parent: etree._Element) -> bool:
-        for child in parent:
-            name = _local_name(child)
-            if name == "authorialNote":
-                continue  # The note has its own structure, independent of the cell.
-            if name in {"p", "table"} or contains_block(child):
-                return True
-        return False
+    A footnote owns its own blocks. Keep it attached to the surrounding
+    text even when it follows a paragraph rather than living inside one.
+    """
+    out: list[InlineNode] = []
+    run: list[InlineNode] = []
 
-    return not contains_block(cell) and bool("".join(cell.itertext()).strip())
+    def paragraph(nodes: list[InlineNode]) -> None:
+        if not any(not isinstance(n, InlineText) or n.text.strip() for n in nodes):
+            return
+        if out and not all(isinstance(n, InlineNote) for n in nodes):
+            out.append(InlineText(text="\n\n"))
+        out.extend(nodes)
+
+    if cell.text:
+        run.append(InlineText(text=cell.text))
+    for child in cell:
+        name = _local_name(child)
+        if name in ("p", "table", "block", "blockContainer"):
+            paragraph(_collapse_text(run))
+            run.clear()
+            if name == "p":
+                paragraph(_walk_inline(child))
+            elif name == "table":
+                paragraph(_walk_text_block(child))
+            elif child.get("name") != "translation-notes":
+                paragraph(_walk_cell(child))
+        else:
+            _push_inline(child, run)
+        if child.tail:
+            run.append(InlineText(text=child.tail))
+    paragraph(_collapse_text(run))
+    return out
 
 
 def _walk_table(el: etree._Element) -> DocumentTable:
@@ -485,7 +500,7 @@ def _walk_table(el: etree._Element) -> DocumentTable:
                 continue
             # Use the same block walker as conclusions so nested cell values
             # keep their paragraph breaks even when the XML is minified.
-            content = _walk_inline(cell) if _inline_cell(cell) else _walk_text_block(cell)
+            content = _walk_cell(cell)
             cell_anchor_eid = next(
                 (p.get("eId") for p in cell if _local_name(p) == "p" and p.get("eId")), None
             )
@@ -854,12 +869,12 @@ def _walk_text_block(el: etree._Element, citable: frozenset[str] | None = None) 
         cname = _local_name(child)
         if cname == "block" and child.get("name") == "translation-notes":
             continue
-        if cname == "p" or (cname in ("th", "td") and _inline_cell(child)):
-            if out:
-                out.append(InlineText(text="\n\n"))
-            out.extend(_walk_inline(child))
-            continue
-        inner = _walk_text_block(child, citable)
+        if cname == "p":
+            inner = _walk_inline(child)
+        elif cname in ("th", "td"):
+            inner = _walk_cell(child)
+        else:
+            inner = _walk_text_block(child, citable)
         if inner:
             if out:
                 out.append(InlineText(text="\n\n"))
