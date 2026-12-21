@@ -563,7 +563,9 @@ def conclusions_source_retained(
         lines = Counter[str]()
         for p in closing_paragraphs(root):
             text = normalise_target_text(provision_text(p)).strip()
-            if _has_alien_letters(unicodedata.normalize("NFKC", text), patterns):
+            # Fold letter ligatures, but never expand a currency sign into words.
+            letters = "".join(c for c in text if c.isalpha())
+            if _has_alien_letters(unicodedata.normalize("NFKC", letters), patterns):
                 lines[text] += 1
         return lines
 

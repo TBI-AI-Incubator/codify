@@ -379,6 +379,8 @@ def _push_mod(el: etree._Element, out: list[InlineNode]) -> None:
 
 
 def _push_inline(el: etree._Element, out: list[InlineNode]) -> None:
+    if not isinstance(el.tag, str):  # Comments and processing instructions have no visible text.
+        return
     name = _local_name(el)
     text = "".join(el.itertext()).strip()
     if name == "ref":
@@ -439,6 +441,18 @@ def _span_int(value: str | None) -> int:
         return 1
 
 
+def _inline_cell(cell: etree._Element) -> bool:
+    """A bare cell holds inline content in place of paragraph children."""
+    if any(
+        isinstance(child.tag, str)
+        and not is_lifted_note(child)
+        and (_local_name(child) == "p" or child.find(".//{*}p") is not None)
+        for child in cell
+    ):
+        return False
+    return bool("".join(cell.itertext()).strip())
+
+
 def _walk_table(el: etree._Element) -> DocumentTable:
     """`<table><tr><th|td colspan= rowspan=><p>...</p></th|td></tr></table>` to
     `DocumentTable`. A cell's `<p>` children join on the same "\\n\\n" inline
@@ -459,7 +473,7 @@ def _walk_table(el: etree._Element) -> DocumentTable:
             cname = _local_name(cell)
             if cname not in ("th", "td"):
                 continue
-            content: list[InlineNode] = []
+            content: list[InlineNode] = _walk_inline(cell) if _inline_cell(cell) else []
             cell_anchor_eid: str | None = None
             for p in cell:
                 if _local_name(p) != "p":
@@ -834,7 +848,7 @@ def _walk_text_block(el: etree._Element, citable: frozenset[str] | None = None) 
         cname = _local_name(child)
         if cname == "block" and child.get("name") == "translation-notes":
             continue
-        if cname == "p":
+        if cname == "p" or (cname in ("th", "td") and _inline_cell(child)):
             if out:
                 out.append(InlineText(text="\n\n"))
             out.extend(_walk_inline(child))

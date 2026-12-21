@@ -229,3 +229,38 @@ def test_direct_cells_are_slots_and_presentation_forms_are_checked() -> None:
     assert "<th>Place</th>" in target
     assert conclusions_source_retained(source, target, "eng") == 1
     assert conclusions_source_retained(source, target.replace("ﷲ", "الله"), "eng") == 0
+
+
+def test_currency_sign_is_not_a_retained_word() -> None:
+    from codify.translate.audit import conclusions_source_retained
+
+    source = _AKN.replace("<conclusions>", "<conclusions><table><tr><td>٢٤ ﷼</td></tr></table>")
+    target = apply_translation_to_akn(
+        source, [], [], target_language="English", conclusions_lines=["٢٤ ﷼", *TestPatch._LINES]
+    )
+    assert conclusions_source_retained(source, target, "eng") == 0
+
+
+def test_translated_cells_reach_conclusions_and_typed_table() -> None:
+    from codify.storage.documents import InlineText, _walk_table, _walk_text_block
+
+    table = """<table eId="approval"><tr><th>الاسم</th><td>الوزير</td>
+        <td><p eId="date">التاريخ</p><p>اليوم</p></td><td/></tr></table>"""
+    source = _AKN.replace("<conclusions>", "<conclusions>" + table)
+    lines = ["Name", "Minister", "Date", "Today", *TestPatch._LINES]
+    target = apply_translation_to_akn(
+        source, [], [], target_language="English", conclusions_lines=lines
+    )
+    closing = etree.fromstring(target.encode()).find(f".//{{{NS}}}conclusions")
+    assert closing is not None
+    nodes = _walk_text_block(closing)
+    assert "".join(n.text for n in nodes if isinstance(n, InlineText)) == "\n\n".join(lines)
+    cells = _walk_table(closing[0]).rows[0].cells
+    assert [c.header for c in cells] == [True, False, False, False]
+    assert cells[2].akn_eid == "date"
+    assert ["".join(n.text for n in c.content if isinstance(n, InlineText)) for c in cells] == [
+        "Name",
+        "Minister",
+        "Date\n\nToday",
+        "",
+    ]
