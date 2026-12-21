@@ -139,3 +139,13 @@ def test_do_not_create_a_duplicate_sibling_label() -> None:
             etree.SubElement(point, f"{{{AKN_NS}}}num").text = label
     _canonicalise_num_text(root, "eng")
     assert _num_texts(root) == ["(a)", "(ب)", "b", "(أ)", "( أ )", "(c)"]
+
+
+def test_collision_guard_covers_list_aliases_and_mixed_siblings() -> None:
+    for first, second in [("indent", "point"), ("clause", "clause"), ("alinea", "subclause")]:
+        root = etree.Element(f"{{{AKN_NS}}}body")
+        for tag, value in [(first, "(أ)"), (second, "a")]:
+            item = etree.SubElement(root, f"{{{AKN_NS}}}{tag}")
+            etree.SubElement(item, f"{{{AKN_NS}}}num").text = value
+        _canonicalise_num_text(root, "eng")
+        assert _num_texts(root) == ["(أ)", "a"]

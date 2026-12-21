@@ -18,7 +18,7 @@ import structlog
 from lxml import etree
 
 from codify.akn import AKN_NS
-from codify.akn.vocabulary import is_lifted_note, provision_text
+from codify.akn.vocabulary import TAG_TO_KIND, is_lifted_note, provision_text
 from codify.frbr import build_frbr_expression_uri
 from codify.lang import to_iso639_3
 from codify.pipeline.enrich.arabic_normalise import (
@@ -579,7 +579,11 @@ _HIJAI = "ابتثجحخدذرزسشصضطظعغفقكلمنهوي"
 _ALEF_FORMS = str.maketrans("أإآ", "ااا")
 # Match the punctuation retained by point ingestion, including "( أ )" and "أ)".
 _LETTER_MARKER = re.compile(r"\(\s*(?P<enclosed>\w)\s*\)|(?P<bare>\w)[).‐-―:-]?")
-_LIST_ITEM_TAGS = {f"{{{AKN_NS}}}{name}" for name in ("point", "item", "paragraph", "subparagraph")}
+_LIST_ITEM_TAGS = {
+    f"{{{AKN_NS}}}{name}"
+    for name, kind in TAG_TO_KIND.items()
+    if kind in {"point", "paragraph", "subparagraph"}
+}
 
 
 def _marker_span(marker: str) -> tuple[int, int] | None:
