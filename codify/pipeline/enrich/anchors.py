@@ -1451,6 +1451,11 @@ def scan_anchors_with_ambiguity(
         fires["scan_attachment_outlines"] = len(outlines)
         raw.extend(outlines)
         raw.sort(key=lambda a: a.char_offset)
+    # A replacement can share a number with the host. Record its position
+    # before tail exclusion or deduplication can remove that evidence.
+    quoted_lines = frozenset(
+        _marker_line_start(text, a.char_offset) for a in raw if a.quoted_amendment
+    )
     # Before TOC dedup: an appended instrument restarts its numbers, and left in,
     # its twins would eject the body's own provisions.
     raw = _fire(
@@ -1521,7 +1526,7 @@ def scan_anchors_with_ambiguity(
         1 for sp in spans if sp.emitted_by == "declare_orphaned_drops"
     )
     mark = len(spans)
-    _declare_act_boundary_suspected(text, raw, spans, country)
+    _declare_act_boundary_suspected(text, raw, spans, country, doctype, quoted_lines, toc_end)
     fires["declare_act_boundary_suspected"] = len(spans) - mark
     assigned = _assign_eids(raw, rank_map, spans, _abbrev_map_for(country, doctype))
     # eIds assigned, not collisions raised: this pass runs on every document and
@@ -4584,15 +4589,54 @@ def _drop_boundaries(anchors: list[StructuralAnchor], dropped: list[AmbiguitySpa
 
 
 def _declare_act_boundary_suspected(
-    text: str, anchors: list[StructuralAnchor], spans: list[AmbiguitySpan], country: str
+    text: str,
+    anchors: list[StructuralAnchor],
+    spans: list[AmbiguitySpan],
+    country: str,
+    doctype: str = "",
+    quoted_lines: frozenset[int] = frozenset(),
+    toc_end: int = 0,
 ) -> None:
-    """A fold whose run closes one instrument and opens another: two acts numbered
-    from 1 read as one, and keep-last took the earlier. Declared, never undone."""
+    """Declare evidence of multiple instruments. Some sources restart at a
+    named heading without a closing formula, even if no marker was folded."""
     from codify.pipeline.enrich.closing import _phrase_pattern, closing_phrases_for
 
     config = load_config(country) if country else None
     segmentation = config.segmentation if config is not None else None
     headings = segmentation.act_heading_patterns if segmentation is not None else []
+    if config and segmentation and segmentation.guard_number_restarts and headings:
+        # A single-instrument ingest has no page evidence. Reuse the segmenter's
+        # citation and quotation vetoes, and require an actual numbering restart.
+        # The segmenter scans raw markers, never the anchor pipeline.
+        from codify.pipeline.segment import segment
+
+        # Respect the caller's known contents boundary even without dotted
+        # leaders. The segmenter works in body offsets, findings in source offsets.
+        offset = max(0, toc_end)
+        decision = segment(
+            text[offset:],
+            (),
+            config=config,
+            doctype=doctype,
+            quoted_lines=frozenset(max(0, line - offset) for line in quoted_lines),
+        )
+        restarts = [part for part in decision.segments if "restart" in part.signals]
+        if restarts:
+            for part in restarts:
+                spans.append(
+                    AmbiguitySpan(
+                        kind="act_boundary_suspected",
+                        start=offset + part.start,
+                        end=offset + part.end,
+                        emitted_by="declare_act_boundary_suspected",
+                        detail={
+                            "heading": part.heading,
+                            "heading_at": offset + part.start,
+                            "restart": True,
+                        },
+                    )
+                )
+            return
     phrases = [p for p in closing_phrases_for(country) if p.strip()]
     folds = [s for s in spans if s.emitted_by == "drop_toc_duplicates"]
     if not headings or not phrases or not folds:

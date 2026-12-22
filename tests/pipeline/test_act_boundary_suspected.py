@@ -85,6 +85,101 @@ def _suspected(text: str) -> list[AmbiguitySpan]:
     return [s for s in _scan(text).ambiguity if s.kind == "act_boundary_suspected"]
 
 
+def test_known_contents_end_excludes_undotted_listings_and_keeps_absolute_offsets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg = _config(segmentation={"act_heading_patterns": [HEADING], "guard_number_restarts": True})
+    cover = "Index\n" + "".join(f"Section {i}. Duty\n" for i in range(1, 6))
+    first = "\n".join(_act(1, "THE PORT ACT", 5)[:-3]) + "\n"
+    second = "\n".join(_act(2, "THE CHANNEL ACT", 4)[:-3])
+    with isolated_configs(monkeypatch, tmp_path / "jurisdictions", {COUNTRY: cfg}):
+        for body in (first, first + second):
+            scan = scan_anchors_with_ambiguity(
+                cover + body,
+                cached_regex(COUNTRY, DOCTYPE),
+                country=COUNTRY,
+                doctype=DOCTYPE,
+                toc_end=len(cover),
+            )
+            boundaries = [s for s in scan.ambiguity if s.kind == "act_boundary_suspected"]
+            if body == first:
+                assert not boundaries
+            else:
+                [boundary] = boundaries
+                assert boundary.start == boundary.detail["heading_at"] == len(cover + first)
+                assert boundary.end == len(cover + body)
+
+
+def test_restart_guard_without_a_closing_formula(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = "\n".join(_act(1, "THE PORT ACT", 5)[:-3]) + "\n"
+    second = "\n".join(_act(2, "THE CHANNEL ACT", 4)[:-3])
+    rules = {"act_heading_patterns": [HEADING], "guard_number_restarts": True}
+    rules["contents_keywords"] = ["Contents"]
+    cfg = _config(segmentation=rules)
+    cfg["closing_phrases"] = []
+    with isolated_configs(monkeypatch, tmp_path / "jurisdictions", {COUNTRY: cfg}):
+        [boundary] = _suspected(first + second)
+        assert boundary.detail["restart"]
+        assert (first + second)[boundary.start :].strip() == second.strip()
+        assert not _suspected(first)
+        assert not _suspected(second)
+        listing = "Contents\n" + "".join(f"Section {i}. Duty .... {i}\n" for i in range(1, 5))
+        assert not _suspected(listing + second)
+        assert _suspected(listing + first + second)
+        plain = "Contents\n" + "".join(f"Section {i}. Duty {i}\n" for i in range(1, 5))
+        assert not _suspected(plain + second)
+        [after_listing] = _suspected(plain + first + second)
+        assert after_listing.start == len(plain + first)
+        assert not _suspected(first + "ACT No. 3 OF 2020\nSection 6. Continuation")
+        quoted_heading = second.replace("THE CHANNEL ACT", "THE CHANNEL ACT»")
+        assert not _suspected(first + "The title reads «\n" + quoted_heading)
+        # A multi-section quotation across blank lines can exceed the quote
+        # mask's boundary. Preserve a review signal rather than folding it.
+        assert _suspected(first + "«\n" + second + "\n»")
+
+
+@pytest.mark.usefixtures("armed")
+def test_restart_guard_requires_opt_in() -> None:
+    first = "\n".join(_act(1, "THE PORT ACT", 5)[:-3]) + "\n"
+    assert not _suspected(first + "\n".join(_act(2, "THE CHANNEL ACT", 4)))
+
+
+def test_guard_ignores_an_amendment_replacing_the_first_article(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    code = "xw"
+    cfg = _config(segmentation={"act_heading_patterns": [HEADING], "guard_number_restarts": True})
+    cfg.update(
+        code=code,
+        amendments={
+            "style": "textual_commonwealth",
+            "trigger_phrases": ["substitute the following article"],
+        },
+    )
+    host = "Article 1\nFirst.\nArticle 2\nSecond.\nArticle 3\n"
+    replacement = "ACT No. 7 OF 2020\nArticle 1\nText.\n"
+    with isolated_configs(monkeypatch, tmp_path / "jurisdictions", {code: cfg}):
+        regex = cached_regex(code, "code")
+        text = host + "We substitute the following article:\n" + replacement + "Article 4\nEnd."
+        scan = scan_anchors_with_ambiguity(text, regex, country=code, doctype="code")
+        assert scan.fires["mark_embedded_amendment_articles"] == 1
+        assert not any(s.kind == "act_boundary_suspected" for s in scan.ambiguity)
+        prefix = host + "We substitute the following article:\n" + replacement
+        appended = "ACT No. 8 OF 2020\nArticle 1\nNext.\nArticle 2\nLast."
+        combined = scan_anchors_with_ambiguity(
+            prefix + appended, regex, country=code, doctype="code"
+        )
+        assert [s.start for s in combined.ambiguity if s.kind == "act_boundary_suspected"] == [
+            len(prefix)
+        ]
+        separate = scan_anchors_with_ambiguity(
+            host + "End.\n" + replacement, regex, country=code, doctype="code"
+        )
+        assert any(s.kind == "act_boundary_suspected" for s in separate.ambiguity)
+
+
 @pytest.mark.usefixtures("armed")
 def test_two_acts_numbered_from_one_declare_the_boundary() -> None:
     text = _two_acts()

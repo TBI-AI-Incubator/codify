@@ -179,6 +179,7 @@ source holds. Absent means the jurisdiction declares none, and nothing splits.
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `act_heading_patterns` | list of string | `[]` | Regexes matched at a line start; a `number` group, where present, is the label. |
+| `guard_number_restarts` | boolean | `false` | Flag a declared act heading corroborated by a numbering restart when a source is processed as one instrument, even if there is no formal closing phrase. |
 | `issue_heading_patterns` | list of string | `[]` | The level above acts: a gazette issue within a bound volume. |
 | `contents_keywords` | list of string | `[]` | Headings of a contents listing, matched case-insensitively at a line start. |
 | `printed_page_pattern` | string or null | `null` | A printed page number in a page's running header or footer; its first participating group is the number. |
