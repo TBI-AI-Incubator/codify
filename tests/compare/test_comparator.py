@@ -416,7 +416,10 @@ async def test_rerank_uses_full_pool_and_limits_citations(
     directive_doc: Document, domestic_doc: Document
 ) -> None:
     llm = AsyncMock()
-    llm.chat_json.return_value = _llm_answers("aligned", akn_eid="art_c")
+    llm.chat_json.return_value = {
+        **_llm_answers("aligned"),
+        "citations": [{"akn_eid": eid, "quote": "match"} for eid in ("art_a", "art_c")],
+    }
     rerank = AsyncMock(return_value=[(2, 0.76)])
     report = await compare(
         directive_doc,
@@ -432,9 +435,13 @@ async def test_rerank_uses_full_pool_and_limits_citations(
         assert provision.akn_eid in {"art_1", "art_2"}
         assert len(vector) == 8 and len(pool) == 3 and limit == 1
         assert pool[2].provision.akn_eid == "art_c"
+    for call in llm.chat_json.await_args_list:
+        prompt = call.args[0]
+        assert "eId: art_c" in prompt and "Similarity: 0.760" in prompt
+        assert "eId: art_a" not in prompt and "eId: art_b" not in prompt
     for result in report.results:
         assert result.citations[0].frbr_uri == domestic_doc.frbr_expression_uri
-        assert result.citations[0].akn_eid == "art_c"
+        assert [c.akn_eid for c in result.citations] == ["art_c"]
         assert not result.rejected_candidates
 
 
