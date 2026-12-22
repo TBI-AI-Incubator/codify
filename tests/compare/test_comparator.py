@@ -464,3 +464,21 @@ def test_invalid_ranking(ranking: list[tuple[int, float]], domestic_doc: Documen
 
     with pytest.raises(ValueError):
         apply_ranking([Candidate(p, 0.0) for p in domestic_doc.body], ranking, 2)
+
+
+def test_duplicate_quotes_prefer_the_best_matching_source() -> None:
+    def candidate(name: str, score: float, text: str) -> Candidate:
+        return Candidate(
+            Article(akn_eid="art_1", akn_type="article", position=1, text=text),
+            score,
+            f"/akn/xa/act/2024/{name}",
+        )
+
+    prefix = "Before publishing the licence, the registrar shall "
+    quote = prefix + "check the application."
+    lower = candidate("a", 0.2, quote)
+    best = candidate("b", 0.9, quote.replace("check the", "check\nthe"))
+    other = candidate("c", 0.95, prefix + "consult the board.")
+    for pool in ([lower, best, other], [other, best, lower]):
+        [citation] = _resolve_citations([LLMCitation(akn_eid="art_1", quote=quote)], pool, "base")
+        assert citation.frbr_uri == best.frbr

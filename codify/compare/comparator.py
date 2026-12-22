@@ -415,6 +415,15 @@ _REJECTED_FLOOR_K = 3
 _REJECTED_REASON_MAX = 400
 
 
+def _candidates_by_eid(candidates: list[Candidate]) -> dict[str, list[Candidate]]:
+    # The reranker controls prompt order. Resolve collisions by similarity
+    # without reordering the prompt, preserving prompt order on ties.
+    grouped: dict[str, list[Candidate]] = {}
+    for candidate in sorted(candidates, key=lambda c: c.score, reverse=True):
+        grouped.setdefault(candidate.provision.akn_eid, []).append(candidate)
+    return grouped
+
+
 def _resolve_rejected_candidates(
     verdict: LLMVerdict,
     candidates: list[Candidate],
@@ -425,11 +434,11 @@ def _resolve_rejected_candidates(
     if verdict.verdict != "gap":
         return []
 
-    by_eid: dict[str, Candidate] = {c.provision.akn_eid: c for c in candidates}
+    by_eid = _candidates_by_eid(candidates)
     resolved: list[RejectedCandidate] = []
     for rc in verdict.rejected_candidates:
-        cand = by_eid.get(rc.akn_eid)
-        if cand is None:
+        matches = by_eid.get(rc.akn_eid)
+        if not matches:
             logger.warning(
                 "comparator_rejected_candidate_eid_unknown",
                 directive_eid=directive_eid,
@@ -439,7 +448,7 @@ def _resolve_rejected_candidates(
         resolved.append(
             RejectedCandidate(
                 akn_eid=rc.akn_eid,
-                similarity=cand.score,
+                similarity=matches[0].score,
                 reason=rc.reason[:_REJECTED_REASON_MAX],
             )
         )
@@ -448,10 +457,8 @@ def _resolve_rejected_candidates(
         return resolved
 
     floor = [
-        RejectedCandidate(
-            akn_eid=c.provision.akn_eid, similarity=c.score, reason=_REJECTED_FLOOR_REASON
-        )
-        for c in candidates[:_REJECTED_FLOOR_K]
+        RejectedCandidate(akn_eid=eid, similarity=group[0].score, reason=_REJECTED_FLOOR_REASON)
+        for eid, group in list(by_eid.items())[:_REJECTED_FLOOR_K]
     ]
     if floor:
         logger.warning(
@@ -490,9 +497,7 @@ def _resolve_citations(
 ) -> list[Citation]:
     # Resolve against displayed candidates, disambiguating duplicate eIds by quote
     # before falling back to the highest-scoring candidate.
-    by_eid: dict[str, list[Candidate]] = {}
-    for c in candidates:
-        by_eid.setdefault(c.provision.akn_eid, []).append(c)
+    by_eid = _candidates_by_eid(candidates)
 
     out: list[Citation] = []
     for rc in raw_citations:
@@ -500,13 +505,17 @@ def _resolve_citations(
         if not matches:
             logger.warning("comparator_unresolved_citation", akn_eid=rc.akn_eid)
             continue
-        chosen = max(matches, key=lambda candidate: candidate.score)
-        if len(matches) > 1:
-            quote = (rc.quote or "").strip()[:40]
-            chosen = next(
-                (c for c in matches if quote and quote in provision_text(c.provision)),
-                chosen,
-            )
+        chosen = matches[0]
+        quote = " ".join(rc.quote.split())
+        if len(matches) > 1 and quote:
+            texts = [(c, " ".join(provision_text(c.provision).split())) for c in matches]
+            # Prefer a full match over shared boilerplate. Keep the legacy
+            # prefix match for quotations with an abbreviated ending.
+            for fragment in (quote, quote[:40]):
+                match = next((c for c, text in texts if fragment in text), None)
+                if match is not None:
+                    chosen = match
+                    break
         out.append(
             Citation(
                 frbr_uri=chosen.frbr or domestic_frbr_uri,
