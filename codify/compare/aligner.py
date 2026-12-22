@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
 from uuid import UUID
@@ -56,7 +57,12 @@ async def embed_provisions(
 
 
 def _dot(a: list[float], b: list[float]) -> float:
-    return sum(x * y for x, y in zip(a, b, strict=True))
+    score = sum(x * y for x, y in zip(a, b, strict=True))
+    if not math.isfinite(score):
+        raise ValueError("non-finite candidate similarity")
+    # Even a unit vector dotted with itself can round above one. A caller
+    # returning the supplied cosine unchanged must pass ranking validation.
+    return max(-1.0, min(1.0, score))
 
 
 def select_candidates(
