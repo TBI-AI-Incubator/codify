@@ -36,7 +36,8 @@ def test_resolve_citations_disambiguates_colliding_eids_by_quote() -> None:
     assert cites[0].frbr_uri == "/akn/al/act/2007/9723"
 
 
-def test_resolve_citations_falls_back_to_top_score_on_ambiguous_quote() -> None:
+@pytest.mark.parametrize("reverse", [False, True])
+def test_resolve_citations_falls_back_to_top_score_on_ambiguous_quote(reverse: bool) -> None:
     a = Candidate(
         provision=Article(akn_eid="art_5", akn_type="article", position=0, text="alpha"),
         score=0.9,
@@ -48,8 +49,9 @@ def test_resolve_citations_falls_back_to_top_score_on_ambiguous_quote() -> None:
         frbr="/akn/al/act/2007/9723",
     )
     # Quote matches neither text → fall back to the highest-scoring candidate.
+    candidates = [b, a] if reverse else [a, b]
     cites = _resolve_citations(
-        [LLMCitation(akn_eid="art_5", quote="unrelated")], [a, b], "/akn/al/act/2008/9901"
+        [LLMCitation(akn_eid="art_5", quote="unrelated")], candidates, "/akn/al/act/2008/9901"
     )
     assert cites[0].frbr_uri == "/akn/al/act/2008/9901"
 

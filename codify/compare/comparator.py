@@ -500,12 +500,12 @@ def _resolve_citations(
         if not matches:
             logger.warning("comparator_unresolved_citation", akn_eid=rc.akn_eid)
             continue
-        chosen = matches[0]
+        chosen = max(matches, key=lambda candidate: candidate.score)
         if len(matches) > 1:
             quote = (rc.quote or "").strip()[:40]
             chosen = next(
                 (c for c in matches if quote and quote in provision_text(c.provision)),
-                matches[0],
+                chosen,
             )
         out.append(
             Citation(
