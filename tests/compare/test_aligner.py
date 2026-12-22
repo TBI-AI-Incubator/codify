@@ -6,6 +6,8 @@ import math
 from typing import cast
 from unittest.mock import AsyncMock
 
+import pytest
+
 from codify.akn.document import Document
 from codify.akn.elements import BodyElement
 from codify.compare.aligner import apply_ranking, embed_provisions, select_candidates
@@ -44,6 +46,29 @@ def test_reranker_can_reuse_rounded_cosine_scores() -> None:
     pool = select_candidates(target, provisions, [target, [-x for x in target]], k=2)
     result = apply_ranking(pool, [(i, c.score) for i, c in enumerate(pool)], 2)
     assert [c.score for c in result] == [1.0, -1.0]
+
+
+def test_equal_scores_keep_pool_order() -> None:
+    from codify.akn.elements import Article
+
+    # Both dot products round to 0.42; rounding each term first puts the second above it.
+    target = [0.6, -0.1, 0.1]
+    vecs = [[0.5, -0.9, 0.3], [0.9, 0.5, -0.7]]
+    provisions: list[BodyElement] = [
+        Article(akn_eid=f"p{i}", akn_type="article", position=i, text="t") for i in range(2)
+    ]
+    cands = select_candidates(target, provisions, vecs, k=2)
+    assert [c.score for c in cands] == [0.42, 0.42]
+    assert [c.provision.akn_eid for c in cands] == ["p0", "p1"]
+
+
+@pytest.mark.parametrize("vec", [[1.0], [1.0, 0.0, 0.0], [math.nan, 0.0], [math.inf, 0.0]])
+def test_select_candidates_refuses_an_unusable_vector(vec: list[float]) -> None:
+    from codify.akn.elements import Article
+
+    provision: BodyElement = Article(akn_eid="p", akn_type="article", position=0, text="t")
+    with pytest.raises(ValueError):
+        select_candidates([1.0, 0.0], [provision], [vec], k=1)
 
 
 def test_select_candidates_respects_k() -> None:
