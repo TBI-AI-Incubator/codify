@@ -410,3 +410,48 @@ async def test_compare_threshold_for_callable_overrides_global_default(
     by_eid = {r.directive_eid: r for r in report.results}
     assert by_eid["art_1"].needs_review is True
     assert by_eid["art_2"].needs_review is False
+
+
+async def test_rerank_uses_full_pool_and_limits_citations(
+    directive_doc: Document, domestic_doc: Document
+) -> None:
+    llm = AsyncMock()
+    llm.chat_json.return_value = _llm_answers("aligned", akn_eid="art_c")
+    rerank = AsyncMock(return_value=[(2, 0.76)])
+    report = await compare(
+        directive_doc,
+        domestic_doc,
+        llm=llm,
+        embedding_client=_embedding_client(2, 3),
+        k_candidates=1,
+        rerank=rerank,
+    )
+    assert rerank.await_count == 2
+    for call in rerank.await_args_list:
+        provision, vector, pool, limit = call.args
+        assert provision.akn_eid in {"art_1", "art_2"}
+        assert len(vector) == 8 and len(pool) == 3 and limit == 1
+        assert pool[2].provision.akn_eid == "art_c"
+    for result in report.results:
+        assert result.citations[0].frbr_uri == domestic_doc.frbr_expression_uri
+        assert result.citations[0].akn_eid == "art_c"
+        assert not result.rejected_candidates
+
+
+@pytest.mark.parametrize(
+    "ranking",
+    [
+        [],
+        [(0, 1)] * 2,
+        [(-1, 1)],
+        [(3, 1)],
+        [(0, float("nan"))],
+        [(0, 2)],
+        [(0, 1), (1, 1), (2, 1)],
+    ],
+)
+def test_invalid_ranking(ranking: list[tuple[int, float]], domestic_doc: Document) -> None:
+    from codify.compare.aligner import apply_ranking
+
+    with pytest.raises(ValueError):
+        apply_ranking([Candidate(p, 0.0) for p in domestic_doc.body], ranking, 2)

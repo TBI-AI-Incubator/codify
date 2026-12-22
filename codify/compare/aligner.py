@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass, replace
 from uuid import UUID
 
 from codify.akn.elements import BodyElement
@@ -15,6 +16,29 @@ class Candidate:
     provision: BodyElement
     score: float  # cosine similarity (vectors are unit-normalised → dot product)
     frbr: str = ""  # source law (the pool may span several domestic laws)
+
+
+# Return (pool index, similarity) pairs. Only the comparator constructs candidates,
+# so a reranker cannot accidentally substitute another source for a provision.
+CandidateReranker = Callable[
+    [BodyElement, Sequence[float], Sequence[Candidate], int],
+    Awaitable[Sequence[tuple[int, float]]],
+]
+
+
+def apply_ranking(
+    pool: Sequence[Candidate], ranking: Sequence[tuple[int, float]], k: int
+) -> list[Candidate]:
+    if not 0 < len(ranking) <= k:
+        raise ValueError("reranker must select between one and k candidates")
+    seen: set[int] = set()
+    selected = []
+    for index, score in ranking:
+        if index in seen or not 0 <= index < len(pool) or not -1 <= score <= 1:
+            raise ValueError("invalid candidate index or similarity")
+        seen.add(index)
+        selected.append(replace(pool[index], score=score))
+    return selected
 
 
 async def embed_provisions(
@@ -59,4 +83,10 @@ def select_candidates(
     return scored[:k]
 
 
-__all__ = ["Candidate", "embed_provisions", "select_candidates"]
+__all__ = [
+    "Candidate",
+    "CandidateReranker",
+    "apply_ranking",
+    "embed_provisions",
+    "select_candidates",
+]

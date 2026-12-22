@@ -16,6 +16,8 @@ from codify.akn.elements import BodyElement
 from codify.akn.frbr import country_of
 from codify.compare.aligner import (
     Candidate,
+    CandidateReranker,
+    apply_ranking,
     embed_provisions,
     select_candidates,
 )
@@ -129,6 +131,7 @@ async def compare(
     threshold_for: Callable[[str, str], float] | None = None,
     seed: int | None = None,
     k_candidates: int = 5,
+    rerank: CandidateReranker | None = None,
     llm_concurrency: int = 25,
     on_progress: Callable[[ProgressEvent], None] | None = None,
     on_alignment: Callable[[ProvisionAlignment], None] | None = None,
@@ -145,6 +148,11 @@ async def compare(
     aligned (the EC assesses the whole framework, not a single act). The
     primary `domestic` law remains the report's anchor; citations record which
     law actually covers each provision.
+
+    Optional ``rerank`` receives the directive provision, its vector, all eligible
+    candidates in descending similarity order and the result limit. It returns
+    unique (zero-based index, cosine similarity) pairs in prompt order. It may
+    run concurrently, once per non-structural provision with a non-empty pool.
 
     Embeddings round-trip ``version_unit_embeddings`` when version ids and a
     session_factory are supplied; otherwise computed fresh.
@@ -262,6 +270,7 @@ async def compare(
                 directive_frbr_uri=directive.frbr_expression_uri,
                 llm=llm,
                 k_candidates=k_candidates,
+                rerank=rerank,
                 seed=seed,
                 threshold_for=resolved_threshold,
                 response_language=response_language,
@@ -318,6 +327,7 @@ async def _assess_provision(
     k_candidates: int,
     seed: int | None,
     threshold_for: Callable[[str, str], float],
+    rerank: CandidateReranker | None = None,
     response_language: str | None = None,
     directive_markers: tuple[str, ...] | None = None,
     domestic_markers: tuple[str, ...] | None = None,
@@ -346,11 +356,20 @@ async def _assess_provision(
     ) as span:
         candidates: list[Candidate] = (
             select_candidates(
-                directive_vec, domestic, domestic_vecs, k=k_candidates, sources=domestic_frbrs
+                directive_vec,
+                domestic,
+                domestic_vecs,
+                k=k_candidates if rerank is None else len(domestic),
+                sources=domestic_frbrs,
             )
             if domestic
             else []
         )
+        if rerank is not None and candidates:
+            ranking = await rerank(
+                directive_provision, directive_vec, tuple(candidates), k_candidates
+            )
+            candidates = apply_ranking(candidates, ranking, k_candidates)
         user_prompt = build_user_prompt(
             directive_provision,
             candidates,
