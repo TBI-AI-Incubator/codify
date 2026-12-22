@@ -249,6 +249,9 @@ Fixed:
   old eIds is replaced, not carried across. Elsewhere, existing eIds are
   unchanged. Only converting an act again from its stored HTML picks this up: a
   re-derive rebuilds rows from the stored AKN.
+- Comparison scores candidate provisions about three times faster, so it blocks the
+  event loop for less time between model calls, which still take most of a run. A
+  similarity can differ from earlier releases in its last digit.
 
 ## 0.7.0 (2026-11-13)
 

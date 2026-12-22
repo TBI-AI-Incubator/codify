@@ -57,7 +57,7 @@ async def embed_provisions(
 
 
 def _dot(a: list[float], b: list[float]) -> float:
-    score = sum(x * y for x, y in zip(a, b, strict=True))
+    score = math.sumprod(a, b)  # raises ValueError when the lengths differ
     if not math.isfinite(score):
         raise ValueError("non-finite candidate similarity")
     # Even a unit vector dotted with itself can round above one. A caller
