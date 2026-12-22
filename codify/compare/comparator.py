@@ -16,6 +16,8 @@ from codify.akn.elements import BodyElement
 from codify.akn.frbr import country_of
 from codify.compare.aligner import (
     Candidate,
+    CandidateReranker,
+    apply_ranking,
     embed_provisions,
     select_candidates,
 )
@@ -129,6 +131,7 @@ async def compare(
     threshold_for: Callable[[str, str], float] | None = None,
     seed: int | None = None,
     k_candidates: int = 5,
+    rerank: CandidateReranker | None = None,
     llm_concurrency: int = 25,
     on_progress: Callable[[ProgressEvent], None] | None = None,
     on_alignment: Callable[[ProvisionAlignment], None] | None = None,
@@ -145,6 +148,11 @@ async def compare(
     aligned (the EC assesses the whole framework, not a single act). The
     primary `domestic` law remains the report's anchor; citations record which
     law actually covers each provision.
+
+    Optional ``rerank`` receives the directive provision, its vector, all eligible
+    candidates in descending similarity order and the result limit. It returns
+    unique (zero-based index, cosine similarity) pairs in prompt order. It may
+    run concurrently, once per non-structural provision with a non-empty pool.
 
     Embeddings round-trip ``version_unit_embeddings`` when version ids and a
     session_factory are supplied; otherwise computed fresh.
@@ -262,6 +270,7 @@ async def compare(
                 directive_frbr_uri=directive.frbr_expression_uri,
                 llm=llm,
                 k_candidates=k_candidates,
+                rerank=rerank,
                 seed=seed,
                 threshold_for=resolved_threshold,
                 response_language=response_language,
@@ -318,6 +327,7 @@ async def _assess_provision(
     k_candidates: int,
     seed: int | None,
     threshold_for: Callable[[str, str], float],
+    rerank: CandidateReranker | None = None,
     response_language: str | None = None,
     directive_markers: tuple[str, ...] | None = None,
     domestic_markers: tuple[str, ...] | None = None,
@@ -346,11 +356,20 @@ async def _assess_provision(
     ) as span:
         candidates: list[Candidate] = (
             select_candidates(
-                directive_vec, domestic, domestic_vecs, k=k_candidates, sources=domestic_frbrs
+                directive_vec,
+                domestic,
+                domestic_vecs,
+                k=k_candidates if rerank is None else len(domestic),
+                sources=domestic_frbrs,
             )
             if domestic
             else []
         )
+        if rerank is not None and candidates:
+            ranking = await rerank(
+                directive_provision, directive_vec, tuple(candidates), k_candidates
+            )
+            candidates = apply_ranking(candidates, ranking, k_candidates)
         user_prompt = build_user_prompt(
             directive_provision,
             candidates,
@@ -396,6 +415,15 @@ _REJECTED_FLOOR_K = 3
 _REJECTED_REASON_MAX = 400
 
 
+def _candidates_by_eid(candidates: list[Candidate]) -> dict[str, list[Candidate]]:
+    # The reranker controls prompt order. Resolve collisions by similarity
+    # without reordering the prompt, preserving prompt order on ties.
+    grouped: dict[str, list[Candidate]] = {}
+    for candidate in sorted(candidates, key=lambda c: c.score, reverse=True):
+        grouped.setdefault(candidate.provision.akn_eid, []).append(candidate)
+    return grouped
+
+
 def _resolve_rejected_candidates(
     verdict: LLMVerdict,
     candidates: list[Candidate],
@@ -406,11 +434,11 @@ def _resolve_rejected_candidates(
     if verdict.verdict != "gap":
         return []
 
-    by_eid: dict[str, Candidate] = {c.provision.akn_eid: c for c in candidates}
+    by_eid = _candidates_by_eid(candidates)
     resolved: list[RejectedCandidate] = []
     for rc in verdict.rejected_candidates:
-        cand = by_eid.get(rc.akn_eid)
-        if cand is None:
+        matches = by_eid.get(rc.akn_eid)
+        if not matches:
             logger.warning(
                 "comparator_rejected_candidate_eid_unknown",
                 directive_eid=directive_eid,
@@ -420,7 +448,7 @@ def _resolve_rejected_candidates(
         resolved.append(
             RejectedCandidate(
                 akn_eid=rc.akn_eid,
-                similarity=cand.score,
+                similarity=matches[0].score,
                 reason=rc.reason[:_REJECTED_REASON_MAX],
             )
         )
@@ -429,10 +457,8 @@ def _resolve_rejected_candidates(
         return resolved
 
     floor = [
-        RejectedCandidate(
-            akn_eid=c.provision.akn_eid, similarity=c.score, reason=_REJECTED_FLOOR_REASON
-        )
-        for c in candidates[:_REJECTED_FLOOR_K]
+        RejectedCandidate(akn_eid=eid, similarity=group[0].score, reason=_REJECTED_FLOOR_REASON)
+        for eid, group in list(by_eid.items())[:_REJECTED_FLOOR_K]
     ]
     if floor:
         logger.warning(
@@ -471,9 +497,7 @@ def _resolve_citations(
 ) -> list[Citation]:
     # Resolve against displayed candidates, disambiguating duplicate eIds by quote
     # before falling back to the highest-scoring candidate.
-    by_eid: dict[str, list[Candidate]] = {}
-    for c in candidates:
-        by_eid.setdefault(c.provision.akn_eid, []).append(c)
+    by_eid = _candidates_by_eid(candidates)
 
     out: list[Citation] = []
     for rc in raw_citations:
@@ -482,12 +506,16 @@ def _resolve_citations(
             logger.warning("comparator_unresolved_citation", akn_eid=rc.akn_eid)
             continue
         chosen = matches[0]
-        if len(matches) > 1:
-            quote = (rc.quote or "").strip()[:40]
-            chosen = next(
-                (c for c in matches if quote and quote in provision_text(c.provision)),
-                matches[0],
-            )
+        quote = " ".join(rc.quote.split())
+        if len(matches) > 1 and quote:
+            texts = [(c, " ".join(provision_text(c.provision).split())) for c in matches]
+            # Prefer a full match over shared boilerplate. Keep the legacy
+            # prefix match for quotations with an abbreviated ending.
+            for fragment in (quote, quote[:40]):
+                match = next((c for c, text in texts if fragment in text), None)
+                if match is not None:
+                    chosen = match
+                    break
         out.append(
             Citation(
                 frbr_uri=chosen.frbr or domestic_frbr_uri,

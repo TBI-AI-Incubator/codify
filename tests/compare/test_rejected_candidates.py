@@ -119,3 +119,17 @@ def test_similarities_join_from_candidate_scores() -> None:
     resolved = _resolve_rejected_candidates(verdict, cands, directive_eid="dir_eid")
     by_eid = {r.akn_eid: r.similarity for r in resolved}
     assert by_eid == {"art_1": 0.82, "art_2": 0.41}
+
+
+def test_gap_resolves_shared_eid_and_floor_by_score() -> None:
+    pool = [_candidate("art_1", 0.9), _candidate("art_2", 0.8), _candidate("art_1", 0.2)]
+    explicit = _verdict(
+        verdict="gap", rejected=[LLMRejectedCandidate(akn_eid="art_1", reason="wrong scope")]
+    )
+    for candidates in (pool, pool[::-1]):
+        [item] = _resolve_rejected_candidates(explicit, candidates, directive_eid="dir")
+        assert item.similarity == 0.9
+        floor = _resolve_rejected_candidates(
+            _verdict(verdict="gap"), candidates, directive_eid="dir"
+        )
+        assert [r.similarity for r in floor] == [0.9, 0.8]
